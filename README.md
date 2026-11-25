@@ -17,7 +17,7 @@ app release and shows the current version. See [PACKAGING.md](PACKAGING.md).
 ## Quality
 
 - **`tests.html`** — integration suite: drives every tool in a live iframe with
-  known-answer vectors (207 assertions across all 130 tools). Open it to see a pass/fail report.
+  known-answer vectors (232 assertions across all 130 tools). Open it to see a pass/fail report.
 
 ## Tools
 

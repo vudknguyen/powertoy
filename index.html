@@ -232,9 +232,6 @@ input[type=datetime-local]:hover::-webkit-calendar-picker-indicator{opacity:1}
    matchMedia it also gates on. A second copy of the media query here could
    disagree with the script — and that failure mode is the bad one: the native
    button hidden while our panel declines to open, leaving no picker at all. */
-html.pt-fine{
-  --dp-on:1;
-}
 html.pt-fine input[type=date]::-webkit-calendar-picker-indicator,
 html.pt-fine input[type=datetime-local]::-webkit-calendar-picker-indicator{display:none}
 html.pt-fine input[type=date],html.pt-fine input[type=datetime-local]{
@@ -10561,9 +10558,9 @@ const ptDate = (() => {
       <div class="dp-grid dp-days"></div>
       <div class="dp-foot">
         <span class="lbl2 dp-tlabel">Time</span>
-        <input class="dp-time" id="dp-h" inputmode="numeric" maxlength="2" aria-label="Hour">
+        <input class="dp-time" id="dp-h" data-nosave inputmode="numeric" maxlength="2" aria-label="Hour">
         <span class="lbl2">:</span>
-        <input class="dp-time" id="dp-mi" inputmode="numeric" maxlength="2" aria-label="Minute">
+        <input class="dp-time" id="dp-mi" data-nosave inputmode="numeric" maxlength="2" aria-label="Minute">
         <span class="dp-sp"></span>
         <button type="button" class="dp-now">Today</button>
         <button type="button" class="dp-ok">Done</button>
@@ -10640,7 +10637,11 @@ const ptDate = (() => {
   const place = () => {
     const r = input.getBoundingClientRect(), h = box.offsetHeight, w = box.offsetWidth;
     const below = r.bottom + 6, above = r.top - h - 6;
-    box.style.top = (below + h < innerHeight || above < 0 ? below : above) + 'px';
+    const top = (below + h < innerHeight || above < 0) ? below : above;
+    /* Clamp both axes. Only `left` was clamped before: with the field scrolled
+       against the bottom of the viewport neither side of it has room, and the
+       panel hung off the screen with its Today/Done row unreachable. */
+    box.style.top  = Math.max(8, Math.min(top, innerHeight - h - 8)) + 'px';
     box.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
   };
   const onScroll = () => { if (box && box.classList.contains('open')) place(); };
@@ -10684,6 +10685,12 @@ const ptDate = (() => {
     const el = e.target.closest && e.target.closest('input[type=date],input[type=datetime-local]');
     if (el){ e.preventDefault(); open(el); }
   });
+  /* Switching tools hides the field being edited, but left the panel floating
+     over the tool that replaced it — and a click on a day then wrote into an
+     input nobody could see. Pointer-driven navigation already closed it through
+     onDocDown; this covers the keyboard and programmatic routes (the palette's
+     Enter, Send to →, hashchange). */
+  document.addEventListener('pt-tool-change', () => close(false));
   return { open, close };
 })();
 
@@ -10868,7 +10875,7 @@ const palRender = () => {
     `<div class="pal-item${i === palSel ? ' sel' : ''}" data-tool="${t.id}"><span>${esc(t.name)}</span><span class="g">${t.group}</span></div>`
   ).join('') || '<div class="pal-empty">no matching tool</div>';
 };
-const palOpen = () => { palOv.classList.add('open'); palQ.value = ''; palSel = 0; palRender(); palQ.focus(); };
+const palOpen = () => { ptDate.close(false); palOv.classList.add('open'); palQ.value = ''; palSel = 0; palRender(); palQ.focus(); };
 const palClose = () => palOv.classList.remove('open');
 document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k'){ e.preventDefault(); palOpen(); }
