@@ -654,6 +654,106 @@ t('date picker: its time fields are not persisted', async () => {
   eq(W().eval(`'dp-h' in saved.fields`), false);
 });
 
+/* ---------- tool layout + command bar ---------- */
+/* A tool body is a flat run of rows and fields, so layoutTool() groups it into
+   Input and Output columns - but only when every output follows every input.
+   99 of the 130 qualify; the rest keep the single column they were written as. */
+t('layout: outputs move into the Output column', async () => {
+  await go('base64'); await wait(40);
+  const sec = D().getElementById('tool-base64');
+  assert(sec.querySelector('.split'), 'base64 was not split');
+  const out = $('#b64-out'), inp = $('#b64-in');
+  assert(out.closest('.col-out'), 'the output is not in the Output column');
+  assert(inp.closest('.col') && !inp.closest('.col-out'), 'the input landed in the Output column');
+  // Send to finds an output's label as its previousElementSibling, so the
+  // split must never separate a label from the field it names.
+  assert(out.previousElementSibling.classList.contains('lbl'), 'the split broke a label/field pair');
+});
+t('layout: a tool that interleaves input and output is left alone', async () => {
+  await go('dmath'); await wait(40);
+  assert(!D().getElementById('tool-dmath').querySelector('.split'), 'date math should not be split');
+});
+
+t('command bar: slash opens it and leads with recents', async () => {
+  await go('base64'); await go('hmac'); await wait(50);
+  if (D().activeElement) D().activeElement.blur();
+  D().dispatchEvent(new (W().KeyboardEvent)('keydown', { key:'/', bubbles:true, cancelable:true }));
+  await wait(60);
+  assert(D().getElementById('pal-ov').classList.contains('open'), 'the command bar did not open');
+  eq([...D().querySelectorAll('#pal-list .pal-sec')][0].textContent, 'Recent');
+  inc(D().querySelector('#pal-list .pal-item').textContent, 'HMAC');   // most recent first
+  W().eval(`palClose()`);
+});
+/* Substring alone never gets from "b64" to Base64 - the old palette returned
+   nothing at all for it. */
+t('command bar: fuzzy match reaches Base64 from b64', async () => {
+  W().eval(`palOpen()`); await wait(40);
+  const q = D().getElementById('pal-q');
+  q.value = 'b64'; q.dispatchEvent(new (W().Event)('input', { bubbles:true }));
+  await wait(60);
+  const first = D().querySelector('#pal-list .pal-item[data-tool]');
+  assert(first && first.dataset.tool === 'base64', 'b64 did not reach Base64');
+  eq(first.querySelector('.pal-hit').textContent, 'B');   // each matched letter is marked
+  W().eval(`palClose()`);
+});
+t('command bar: shift+enter pipes the current output into the chosen tool', async () => {
+  await go('base64'); $$('#b64-mode button')[0].click();   // an earlier test may have left it decoding
+  set('#b64-in', 'hello'); await wait(60);
+  eq(val('#b64-out'), 'aGVsbG8=');
+  W().eval(`palOpen()`); await wait(40);
+  const q = D().getElementById('pal-q');
+  q.value = 'hex encode'; q.dispatchEvent(new (W().Event)('input', { bubbles:true }));
+  await wait(60);
+  q.dispatchEvent(new (W().KeyboardEvent)('keydown', { key:'Enter', shiftKey:true, bubbles:true, cancelable:true }));
+  await wait(160);
+  eq(W().eval(`currentTool`), 'hex');
+  eq(val('#hx-in'), 'aGVsbG8=');
+});
+/* buildNav() runs once at load, so the group has to redraw itself on a switch. */
+t('nav: the Recent group updates without a reload', async () => {
+  await go('cron'); await wait(60);
+  const head = D().querySelector('#navrecent .navhead');
+  assert(head, 'no Recent group in the sidebar');
+  inc(head.textContent, 'Recent');
+  eq(D().querySelector('#navrecent button[data-tool]').dataset.tool, 'cron');
+});
+
+/* ---------- catalogue ---------- */
+/* The catalogue used to reprint the sidebar. It now leads with recents (and
+   the input you left in them), then tasks, then folded group cards. */
+t('catalogue: recents show the last input and refresh on every visit', async () => {
+  await go('base64'); set('#b64-in', 'catalogue-probe'); await wait(40);
+  await go('home'); await wait(60);
+  const card = D().querySelector('#home-recent button[data-tool]');
+  assert(card, 'no recent cards on the catalogue');
+  eq(card.dataset.tool, 'base64');
+  inc(card.textContent, 'catalogue-probe');
+  await go('cron'); await go('home'); await wait(60);
+  eq(D().querySelector('#home-recent button[data-tool]').dataset.tool, 'cron');
+});
+t('catalogue: every task row points at real tools', async () => {
+  await go('home'); await wait(40);
+  const rows = [...D().querySelectorAll('#tool-home .home-task')];
+  assert(rows.length >= 6, 'expected the task rows');
+  const ids = new Set(W().eval('TOOLS.map(t => t.id)'));
+  for (const b of D().querySelectorAll('#tool-home .home-task button[data-tool]'))
+    assert(ids.has(b.dataset.tool), 'unknown tool ' + b.dataset.tool);
+});
+t('catalogue: big groups fold to four and expand in place', async () => {
+  await go('home'); await wait(40);
+  const card = D().querySelector('#tool-home .home-card[data-group="Encode"]');
+  const visible = () => [...card.querySelectorAll('button[data-tool]')].filter(b => b.offsetParent).length;
+  eq(visible(), 4);
+  card.querySelector('.home-more').click(); await wait(20);
+  eq(visible(), W().eval(`TOOLS.filter(t => t.group === 'Encode').length`));
+  card.querySelector('.home-more').click();
+});
+t('catalogue: a task chip opens its tool', async () => {
+  await go('home'); await wait(40);
+  D().querySelector('#tool-home .home-task button[data-tool="hmac"]').click(); await wait(60);
+  eq(W().eval('currentTool'), 'hmac');
+});
+
 /* ---------- regressions from the implementation review ---------- */
 t('radix: a lone "-" is an error, not 0', async () => {
   await go('radix'); set('#rad-in','-'); inc(txt('#rad-err'),'Not a valid number');   // BigInt('') is 0n
