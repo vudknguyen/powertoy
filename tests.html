@@ -1168,6 +1168,77 @@ t('printing clones the paper to a top-level container', async () => {
   await wait(1100); assert(!D().querySelector('#print-root'), 'print root should be removed'); assert(!D().body.classList.contains('print-paper'), 'class should be removed');
 });
 
+/* ---------- batch 7: images ---------- */
+const mkCanvas = (w, h, fill) => { const c = D().createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); if (fill){ x.fillStyle = fill; x.fillRect(0, 0, w, h); } return c; };
+const px = (c, x, y) => [...c.getContext('2d').getImageData(x, y, 1, 1).data].join();
+t('pixel adjustments: invert, grayscale, brightness', async () => {
+  const run = (rgb, a) => { const d = new (W().Uint8ClampedArray)([...rgb, 255]); W().adjustPixels(d, 1, 1, { ...W().eval('ADJ_DEFAULT'), ...a }); return [...d.slice(0, 3)].join(); };
+  eq(run([10, 100, 200], { inv:100 }), '245,155,55'); eq(run([255, 0, 0], { gray:100 }), '54,54,54'); eq(run([100, 100, 100], { b:20 }), '151,151,151');
+  eq(run([100, 150, 200], {}), '100,150,200');
+  const c = mkCanvas(20, 20, '#808080'), x = c.getContext('2d'), id = x.getImageData(0, 0, 20, 20); W().boxBlur(id.data, 20, 20, 3); eq([...id.data.slice(0, 4)].join(), '128,128,128,255');
+});
+t('transform: quarter turns swap size, flips mirror pixels, straighten crops', async () => {
+  const c = mkCanvas(40, 20, '#fff'); c.getContext('2d').fillStyle = '#f00'; c.getContext('2d').fillRect(0, 0, 10, 10);
+  const r = W().transformImage(c, { quarter:1 }); eq(`${r.width}x${r.height}`, '20x40'); eq(px(r, 15, 5), '255,0,0,255');
+  const f = W().transformImage(c, { fh:true }); eq(px(f, 35, 5), '255,0,0,255'); eq(px(f, 5, 5), '255,255,255,255');
+  const s = W().transformImage(c, { angle:10 }); assert(s.width < 40 && s.height < 20 && Math.abs(s.width / s.height - 2) < .1, 'straighten keeps aspect and shrinks');
+});
+t('crop tool keeps a locked ratio', async () => {
+  await go('imgcrop'); set('#icr-r', '1'); await wait(40); eq(val('#icr-w'), val('#icr-h')); set('#icr-r', '1.7778'); await wait(40); eq(Math.round(+val('#icr-w') / +val('#icr-h') * 100), 178);
+  click('#icr-rr'); await wait(40); eq($('#icr-cv').width, 420);
+});
+t('beautifier, watermark and meme draw onto the canvas', async () => {
+  const s = mkCanvas(100, 50, '#00f'), b = W().beautify(s, { frame:'mac', bg:'ocean', pad:10, radius:10, shadow:0, color:'#fff' });
+  eq(`${b.width}x${b.height}`, `${100 + 20}x${50 + 3 + 20}`); const p0 = px(b, 1, 1).split(',').map(Number); assert(p0[0] < 45 && p0[1] > 135 && p0[2] > 165, 'ocean gradient corner: ' + p0);
+  const w = mkCanvas(200, 100, '#000'), x = w.getContext('2d'); W().drawWatermark(x, 200, 100, { text:'HELLO', color:'#ffffff', pos:'m-c', size:20, op:100, rot:0, bold:true, stroke:false });
+  const d = x.getImageData(0, 0, 200, 100).data; let lit = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200) lit++; assert(lit > 200, 'watermark text should light pixels');
+  await go('meme'); set('#mme-a', 'TOP'); set('#mme-b', ''); assert($('#mme-cv').width > 0, 'meme canvas');
+});
+t('image diff counts changed pixels', async () => {
+  const a = mkCanvas(10, 10, '#fff'), b = mkCanvas(10, 10, '#fff'); b.getContext('2d').fillStyle = '#000'; b.getContext('2d').fillRect(0, 0, 2, 5);
+  const d = W().imageDiff(a, b, 16); eq(d.count, 10); eq(d.pct, 10);
+  await go('imgcompare'); inc(txt('#cmp-info'), 'pixels differ');
+});
+t('combine lays out rows, columns and grids', async () => {
+  const L = [mkCanvas(100, 50, '#f00'), mkCanvas(200, 100, '#0f0'), mkCanvas(50, 50, '#00f')];
+  const r = W().combineImages(L, { layout:'row', gap:10, pad:5, fit:true }); eq(`${r.canvas.width}x${r.canvas.height}`, `${5 + 100 + 10 + 100 + 10 + 50 + 5}x60`);
+  const c = W().combineImages(L, { layout:'col', gap:0, pad:0, fit:false }); eq(`${c.canvas.width}x${c.canvas.height}`, '200x200');
+  const g = W().combineImages([...L, ...L], { layout:'grid', cols:3, gap:0, pad:0, fit:false }); eq(`${g.canvas.width}x${g.canvas.height}`, '600x200');
+  await go('combine'); inc(val('#cb2-css'), 'background-position');
+});
+t('split, placeholder and pixelate', async () => {
+  const tiles = W().splitTiles(mkCanvas(100, 90, '#fff'), 3, 3); eq(tiles.length, 9); eq(tiles.reduce((a, t) => a + t.canvas.width, 0), 300); eq(tiles[8].canvas.height, 30);
+  const svg = W().placeholderSvg(300, 200, '#ccc', '#333', '300 × 200'); inc(svg, 'width="300"'); inc(svg, '300 × 200');
+  await go('placeholder'); set('#phd-w', '640'); set('#phd-h', '360'); inc(decodeURIComponent(val('#phd-uri')), '640 × 360');
+  const c = mkCanvas(4, 4, '#000'), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 2, 4); W().pixelateRect(x, 0, 0, 4, 4, 4); eq(px(c, 0, 0), '128,128,128,255');
+});
+t('pixel art: median cut is exact for few colours, quantize maps to nearest', async () => {
+  const d = new (W().Uint8ClampedArray)([255,0,0,255, 255,0,0,255, 0,0,255,255, 0,255,0,255]);
+  eq(W().medianCutPalette(d, 8).map(p => p.join('.')).sort().join(), '0.0.255,0.255.0,255.0.0');
+  const pal = [[0, 0, 0], [255, 255, 255]], q = W().quantize(new (W().Uint8ClampedArray)([10,10,10,255, 240,240,240,255]), 2, 1, pal, false); eq([...q].join(), '0,1');
+  await go('pixelart'); inc(txt('#pa-info'), 'colours');
+});
+t('GIF encoder writes a valid, lossless animated GIF', async () => {
+  const fr = ['#ff0000', '#00ff00'].map(c => mkCanvas(16, 8, c).getContext('2d').getImageData(0, 0, 16, 8).data);
+  const g = W().gifEncode(fr, 16, 8, { delay:200 }); eq(String.fromCharCode(...g.slice(0, 6)), 'GIF89a'); eq(g[g.length - 1], 0x3b);
+  if ('ImageDecoder' in W()){
+    const dec = new (W().ImageDecoder)({ data:g, type:'image/gif' }); await dec.tracks.ready; eq(dec.tracks.selectedTrack.frameCount, 2);
+    const { image } = await dec.decode({ frameIndex:1 }); const c = mkCanvas(16, 8); c.getContext('2d').drawImage(image, 0, 0); eq(px(c, 3, 3), '0,255,0,255'); eq(image.duration, 200000);
+  }
+  await go('gifmaker'); inc(txt('#gf-info'), 'frames'); assert($('#gf-img').src.startsWith('blob:'), 'gif preview');
+});
+t('app icons render at their exact sizes', async () => {
+  const s = mkCanvas(64, 32, '#f00'); eq(W().iconCanvas(s, 180, {}).width, 180);
+  const m = W().iconCanvas(s, 100, { mask:true }); eq(px(m, 2, 2), '255,255,255,255');
+  await go('appicons'); eq($$('#ai-pv canvas').length, 4); inc(val('#ai-man'), 'maskable');
+});
+t('filters, redact and watermark tools wire up', async () => {
+  await go('imgfilter'); set('#if-pre', 'noir'); eq(val('#if-gray'), '100'); click('#if-reset'); eq(val('#if-gray'), '0');
+  await go('imgredact'); const cv = $('#rdc-cv'), r = cv.getBoundingClientRect(), ev = (type, x, y) => cv.dispatchEvent(new (W().PointerEvent)(type, { clientX:r.left + x, clientY:r.top + y, pointerId:1, bubbles:true }));
+  ev('pointerdown', 10, 10); ev('pointermove', 80, 60); ev('pointerup', 80, 60); inc(txt('#rdc-n'), '1 region'); click('#rdc-u'); eq(txt('#rdc-n'), '');
+  await go('watermark'); set('#wm-p', 'b-r'); set('#wm-t', 'test'); assert($('#wm-cv').width > 0, 'watermark canvas');
+});
+
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */
