@@ -1447,6 +1447,33 @@ t('PDF attachments are listed from the EmbeddedFiles tree', async () => {
   const doc = await W().pdfLoad(Uint8Array.from(pdf, c => c.charCodeAt(0))), at = W().pdfAttachments(doc); eq(at.length, 1); eq(at[0].name, 'a.txt'); eq(at[0].desc, 'note'); eq(new TextDecoder().decode(await W().pdfDecode(at[0].st)), body);
 });
 
+/* ---------- media batch 2 ---------- */
+t('time-stretch keeps pitch; pitch shift keeps length', async () => {
+  const sr = 22050, n = sr, c = new Float32Array(n); for (let i = 0; i < n; i++) c[i] = .5 * Math.sin(2 * Math.PI * 440 * i / sr);
+  for (const s of [.5, 1.5]){ const r = W().timeStretch([c], sr, s)[0]; eq(r.length, Math.round(n / s)); const f = W().detectPitch(r.slice(r.length >> 2, (r.length >> 2) + 4096), sr); assert(Math.abs(f - 440) < 2, `tempo ${s}: ${f} Hz`); }
+  const pf = Math.pow(2, 12 / 12), x = W().resampleBy(W().timeStretch([c], sr, 1 / pf), pf)[0]; assert(Math.abs(x.length - n) < 4, 'length kept'); const f2 = W().detectPitch(x.slice(4000, 8096), sr); assert(Math.abs(f2 - 880) < 4, 'octave up: ' + f2);
+  eq(W().resampleBy([new Float32Array([0, 1, 2, 3])], 2)[0].join(), '0,2');
+});
+t('silence removal, joins and crossfades', async () => {
+  const m = W().demoMelody(), r = W().removeSilence(m.chs, m.sr, { db:-45, minGap:.5, keep:.2 }); eq(r.cuts, 2); assert(Math.abs(r.chs[0].length / m.sr - 1.8) < .02, 'about 1.8 s left');
+  eq(W().removeSilence([new Float32Array(1000).fill(.5)], 1000, {}).removed, 0);
+  const a = { chs:[new Float32Array(100).fill(1)], sr:100 }, b = { chs:[new Float32Array(100).fill(1), new Float32Array(100).fill(.5)], sr:100 };
+  const g = W().joinAudio([a, b], { gap:.5, sr:100 }); eq(g.length, 2); eq(g[0].length, 250); eq(g[1][149], 0); eq(g[1][160], .5); eq(W().joinAudio([a, b], { xfade:.2, sr:100 })[0].length, 180);
+  await go('audiojoin'); eq($$('#aj-list .ajrow').length, 2); $('#aj-list [data-dn="0"]').click(); inc(txt('#aj-list .ajrow b + span'), 'demo B');
+});
+t('FFT, spectrogram and DTMF round trip', async () => {
+  const n = 256, re = new Float32Array(n), im = new Float32Array(n); for (let i = 0; i < n; i++) re[i] = Math.cos(2 * Math.PI * 10 * i / n); const m = W().fftMag(re, im); eq(m.indexOf(Math.max(...m)), 10); eq(Math.round(m[10]), 128);
+  eq(W().dtmfDecode(W().dtmfEncode('0123456789*#ABCD', { sr:8000 }), 8000), '0123456789*#ABCD'); eq(W().dtmfDecode(W().dtmfEncode('1 1,22', { sr:44100, tone:.06, gap:.05 }), 44100), '1122'); eq(W().dtmfDecode(new Float32Array(8000), 8000), '');
+  const [L, R] = W().binauralChs({ carrier:200, beat:10, dur:1, sr:8000, vol:.5, fade:.01 }); eq(L.length, 8000); assert(Math.abs(W().detectPitch(L.slice(2000, 6000), 8000) - 195) < 1.5, 'left 195 Hz'); assert(Math.abs(W().detectPitch(R.slice(2000, 6000), 8000) - 205) < 1.5, 'right 205 Hz');
+  await go('spectrogram'); for (let i = 0; i < 40 && !/loudest/.test(txt('#spg-info')); i++) await wait(50); rx(txt('#spg-info'), /loudest at ≈ (9[5-9]\d|10[0-4]\d) Hz/);
+  await go('binaural'); inc(txt('#bb-info'), 'left 195.00 Hz · right 205.00 Hz'); $('#bb-pre [data-f="6"]').click(); inc(txt('#bb-info'), 'left 197.00 Hz');
+});
+t('PDF inspector escapes hostile names', async () => {
+  const pdf = `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Resources<</Font<</F1 4 0 R>>>>/Annots[5 0 R]>>endobj\n4 0 obj<</Type/Font/Subtype/#3Cimg#20src#3Dx#20onerror#3Dwindow.__pwn#3D1#3E/BaseFont/Evil>>endobj\n5 0 obj<</Type/Annot/Subtype/#3Cb#3Ehi#3C#2Fb#3E/Rect[0 0 1 1]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF`;
+  await go('pdfinspect'); const dt = new DataTransfer(); dt.items.add(new File([Uint8Array.from(pdf, c => c.charCodeAt(0))], 'evil.pdf', { type:'application/pdf' })); const f = $('#pin-file'); Object.defineProperty(f, 'files', { value: dt.files, configurable:true }); f.dispatchEvent(new Event('change'));
+  for (let i = 0; i < 40 && !/evil\.pdf/.test(txt('#pin-out')); i++) await wait(50); inc(txt('#pin-out'), '<img src=x'); eq($$('#pin-out img, #pin-out b:not(:empty)').filter(e => e.textContent === 'hi').length, 0); eq(W().__pwn, undefined);
+});
+
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */

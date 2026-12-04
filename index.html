@@ -365,6 +365,17 @@ button.rec{background:var(--bad) !important;border-color:var(--bad) !important}
 .pbl{border:1px solid var(--border);border-radius:var(--radius);padding:.4rem .6rem;background:var(--surface)}
 .pbl.on{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 8%,var(--surface))}
 .pbl small{color:var(--faint)}
+.ajlist{display:flex;flex-direction:column;gap:.35rem;margin:.6rem 0}
+.ajrow{display:flex;align-items:center;gap:.6rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);padding:.35rem .6rem}
+.ajrow b{width:1.4rem;color:var(--accent-2)}
+.ajrow span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ajrow button{padding:.15rem .55rem}
+.spg{border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;background:#000;margin:.6rem 0}
+.spg canvas{display:block}
+.spg .wave{margin:0;border:0;border-radius:0;background:var(--surface)}
+.spg .wave canvas{height:70px;cursor:default}
+.dtmfpad{display:grid;grid-template-columns:repeat(4,4rem);gap:.4rem;margin:.4rem 0 .8rem}
+.dtmfpad button{height:3rem;font-size:1.15rem;font-weight:600}
 .navhome{font-weight:600 !important}
 .brand{cursor:pointer}
 .navtoggle{display:none;background:none;border:1px solid var(--border-2);border-radius:var(--ctl-r);
@@ -17951,6 +17962,240 @@ tool({
       if (!keep.length){ $('#pbl-err').textContent = 'That would remove every page.'; return; } pdfSave(pdfBuild(keep.map(page => ({ doc, page })), { info: { ...pdfInfo(doc), Producer: 'powertoy', ModDate: pdfDate() } }), name + '-no-blanks'); });
     pdfLoad(textToPdf('Page one has words.\f\fPage three has words too.\f')).then(d => { if (!doc){ doc = d; run(); } });
     wirePdfIn('pbl', (l, e) => { $('#pbl-err').textContent = e.join('\n'); if (l[0]){ doc = l[0].doc; name = l[0].name; run(); } });
+  }
+});
+
+/* ═══════════════════════ media batch 2: effects, join, spectrogram, DTMF, binaural ═══════════════════════ */
+/* WSOLA time-stretch: tempo × s without changing pitch. Segment offsets
+   are chosen once on the mono mix (coarse search on a decimated signal,
+   then refined) and applied to every channel so stereo stays aligned. */
+function timeStretch(chs, sr, s){
+  if (Math.abs(s - 1) < 1e-3) return chs.map(c => c.slice());
+  const len = chs[0].length, N = 1 << Math.round(Math.log2(sr * .046)), Hs = N >> 1, Ha = Hs * s, D = N >> 2, win = new Float32Array(N);
+  for (let i = 0; i < N; i++) win[i] = .5 - .5 * Math.cos(2 * Math.PI * i / N);
+  const mono = new Float32Array(len); chs.forEach(c => { for (let i = 0; i < len; i++) mono[i] += c[i] / chs.length; });
+  const outLen = Math.ceil(len / s) + N, out = chs.map(() => new Float32Array(outLen)), norm = new Float32Array(outLen);
+  const at = i => i >= 0 && i < len ? mono[i] : 0;
+  const corr = (a, b, step) => { let r = 0; for (let k = 0; k < Hs; k += step) r += at(a + k) * at(b + k); return r; };
+  let prev = 0;
+  for (let k = 0; k * Hs < outLen - N; k++){
+    const ideal = Math.round(k * Ha); if (ideal >= len) break; let best = ideal;
+    if (k > 0){ const tpl = prev + Hs; let bv = -Infinity;
+      for (let d = -D; d <= D; d += 4){ const v = corr(tpl, ideal + d, 8); if (v > bv){ bv = v; best = ideal + d; } }
+      const c0 = best; bv = -Infinity; for (let d = -4; d <= 4; d++){ const v = corr(tpl, c0 + d, 2); if (v > bv){ bv = v; best = c0 + d; } } }
+    best = Math.max(0, best); const o = k * Hs;
+    for (let ch = 0; ch < chs.length; ch++){ const src = chs[ch], dst = out[ch]; for (let i = 0; i < N; i++){ const j = best + i; if (j < len) dst[o + i] += src[j] * win[i]; } }
+    for (let i = 0; i < N; i++) norm[o + i] += win[i];
+    prev = best;
+  }
+  const n = Math.min(outLen, Math.round(len / s)); return out.map(c => { const r = new Float32Array(n); for (let i = 0; i < n; i++) r[i] = norm[i] > 1e-3 ? c[i] / norm[i] : c[i]; return r; });
+}
+/* Linear-interpolating resample by factor f (>1 = shorter, higher). */
+function resampleBy(chs, f){ return chs.map(c => { const n = Math.max(1, Math.floor(c.length / f)), o = new Float32Array(n); for (let i = 0; i < n; i++){ const x = i * f, j = Math.floor(x), t = x - j; o[i] = (c[j] || 0) * (1 - t) + (c[j + 1] ?? c[j] ?? 0) * t; } return o; }); }
+/* Remove pauses longer than minGap seconds below threshold dB, leaving
+   keep seconds of silence, with 5 ms ramps at every cut. */
+function removeSilence(chs, sr, { db = -45, minGap = .5, keep = .2 } = {}){
+  const len = chs[0].length, win = Math.max(1, Math.round(sr * .01)), th = Math.pow(10, db / 20), nW = Math.ceil(len / win), loud = new Uint8Array(nW);
+  for (let w = 0; w < nW; w++){ let s = 0, n = 0; for (const c of chs) for (let i = w * win; i < Math.min(len, (w + 1) * win); i++){ s += c[i] * c[i]; n++; } loud[w] = Math.sqrt(s / Math.max(1, n)) >= th ? 1 : 0; }
+  const cuts = []; for (let w = 0; w < nW;){ if (loud[w]){ w++; continue; } let e = w; while (e < nW && !loud[e]) e++; const a = w * win, b = Math.min(len, e * win); if ((b - a) / sr > minGap){ const k = Math.round(keep * sr / 2); cuts.push([a + k, b - k]); } w = e; }
+  if (!cuts.length) return { chs: chs.map(c => c.slice()), removed: 0 };
+  const ramp = Math.round(sr * .005), keepLen = len - cuts.reduce((a, [x, y]) => a + (y - x), 0);
+  const out = chs.map(c => { const o = new Float32Array(keepLen); let p = 0, from = 0; for (const [x, y] of [...cuts, [len, len]]){ for (let i = from; i < x; i++){ let g = 1; if (x < len && x - i < ramp) g = (x - i) / ramp; if (from > 0 && i - from < ramp) g = Math.min(g, (i - from) / ramp); o[p++] = c[i] * g; } from = y; } return o; });
+  return { chs: out, removed: (len - keepLen) / sr, cuts: cuts.length };
+}
+function demoMelody(sr = 44100){
+  const notes = [[523.25, .3], [0, .9], [659.25, .3], [783.99, .3], [0, 1.2], [1046.5, .5]], len = Math.round(notes.reduce((a, n) => a + n[1], 0) * sr), L = new Float32Array(len), R = new Float32Array(len); let p = 0;
+  for (const [f, d] of notes){ const n = Math.round(d * sr); if (f) for (let i = 0; i < n; i++){ const t = i / sr, env = Math.min(1, t / .01) * Math.exp(-3 * t), v = .45 * env * (Math.sin(2 * Math.PI * f * t) + .3 * Math.sin(4 * Math.PI * f * t)); L[p + i] = v; R[p + i] = v * .8; } p += n; }
+  return { chs: [L, R], sr };
+}
+const audioFromFile = async f => { const ab = await actxGet().decodeAudioData((await f.arrayBuffer()).slice(0)); return { chs: Array.from({ length: ab.numberOfChannels }, (_, i) => ab.getChannelData(i).slice()), sr: ab.sampleRate, name: baseName(f) }; };
+function playChs(chs, sr, prev){ try { prev?.stop(); } catch {} const ctx = actxGet(), b = ctx.createBuffer(chs.length, chs[0].length, sr); chs.forEach((c, i) => b.copyToChannel(c, i)); const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start(); return s; }
+tool({
+  id:'audiofx', name:'Audio speed, pitch & silence', group:'Media',
+  blurb:'Change the tempo without the chipmunk effect, shift the pitch by semitones without changing the length, play it faster or slower like a turntable, reverse it, or cut out long pauses from a recording. Saved as WAV.',
+  html: `
+    <div class="drop slim" id="afx-drop">Drop an audio or video file, or click to choose (a demo melody is loaded)</div><input type="file" id="afx-file" accept="audio/*,video/*" style="display:none">
+    <div class="rngs">${rng('afx-t','Tempo (pitch kept)',50,200,100,1,'%')}${rng('afx-p','Pitch (length kept)',-12,12,0,1,' st')}${rng('afx-s','Speed (turntable)',50,200,100,1,'%')}</div>
+    <div class="row"><label class="check"><input type="checkbox" id="afx-r"> reverse</label><label class="check"><input type="checkbox" id="afx-sil"> remove pauses longer than</label><input id="afx-gap" type="text" value="0.5" style="width:4rem" aria-label="Minimum pause"><span class="hint">s, quieter than</span><input id="afx-db" type="text" value="-45" style="width:4rem" aria-label="Threshold dB"><span class="hint">dB</span></div>
+    <div class="outs">${outRow('Input','afx-in')}${outRow('Output','afx-out')}</div>
+    <p id="afx-err" class="err"></p>
+    <div class="row"><button class="ghost" id="afx-play">▶ Preview</button><button class="ghost" id="afx-orig">▶ Original</button><button class="act" id="afx-save">Save WAV</button><span class="hint" id="afx-info"></span></div>`,
+  wire(){
+    let src = { ...demoMelody(), name: 'demo' }, out = null, playing = null, dirty = true;
+    const process = () => { let chs = src.chs, sr = src.sr; const t = rv('afx-t') / 100, p = rv('afx-p'), s = rv('afx-s') / 100, notes = [];
+      if ($('#afx-sil').checked){ const r = removeSilence(chs, sr, { db: numIn('#afx-db') || -45, minGap: numIn('#afx-gap') || .5 }); chs = r.chs; if (r.removed) notes.push(`${r.cuts} pause${r.cuts > 1 ? 's' : ''} cut (${r.removed.toFixed(1)} s)`); }
+      const pf = Math.pow(2, p / 12), stretch = t / pf; if (Math.abs(stretch - 1) > 1e-3) chs = timeStretch(chs, sr, stretch);
+      const rf = pf * s; if (Math.abs(rf - 1) > 1e-3) chs = resampleBy(chs, rf);
+      if ($('#afx-r').checked) chs = chs.map(c => c.slice().reverse());
+      out = { chs, sr }; dirty = false; $('#afx-out').textContent = `${fmtSec(chs[0].length / sr)}${notes.length ? ' · ' + notes.join(' · ') : ''}`; };
+    const info = () => { $('#afx-in').textContent = `${src.name} · ${fmtSec(src.chs[0].length / src.sr)} · ${src.sr} Hz · ${src.chs.length === 1 ? 'mono' : 'stereo'}`; const t = rv('afx-t') / 100, s = rv('afx-s') / 100; $('#afx-out').textContent = `≈ ${fmtSec(src.chs[0].length / src.sr / t / s)} (preview to process)`; dirty = true; };
+    const run = fn => { $('#afx-err').textContent = ''; $('#afx-info').textContent = 'processing…'; setTimeout(() => { try { if (dirty) process(); fn(); $('#afx-info').textContent = ''; } catch (e){ $('#afx-err').textContent = e.message; $('#afx-info').textContent = ''; } }, 20); };
+    wireRng(['afx-t','afx-p','afx-s'], info); onAny(['afx-r','afx-sil','afx-gap','afx-db'], info);
+    $('#afx-play').addEventListener('click', () => run(() => playing = playChs(out.chs, out.sr, playing)));
+    $('#afx-orig').addEventListener('click', () => playing = playChs(src.chs, src.sr, playing));
+    $('#afx-save').addEventListener('click', () => run(() => saveBlob(encodeWav(out.chs, out.sr), `${src.name}-edited.wav`)));
+    wireDrop('#afx-drop', '#afx-file', async fs => { try { src = await audioFromFile(fs[0]); info(); } catch (e){ $('#afx-err').textContent = `Could not decode ${fs[0].name}: ${e.message || 'unsupported format'}`; } });
+    info();
+  }
+});
+
+/* ── Join audio ─────────────────────────────────────────────── */
+function joinAudio(clips, { gap = 0, xfade = 0, sr }){
+  const nCh = Math.max(...clips.map(c => c.chs.length)), g = Math.round(gap * sr), x = Math.round(xfade * sr);
+  let total = 0; clips.forEach((c, i) => total += c.chs[0].length + (i ? (x ? -Math.min(x, c.chs[0].length, clips[i - 1].chs[0].length) : g) : 0));
+  const out = Array.from({ length: nCh }, () => new Float32Array(Math.max(0, total))); let pos = 0;
+  clips.forEach((c, i) => { const L = c.chs[0].length, ov = i && x ? Math.min(x, L, clips[i - 1].chs[0].length) : 0; if (i) pos += x ? -ov : g;
+    for (let ch = 0; ch < nCh; ch++){ const s = c.chs[Math.min(ch, c.chs.length - 1)], d = out[ch];
+      for (let k = 0; k < L; k++){ let v = s[k]; if (ov && k < ov){ const t = k / ov; v *= Math.sin(t * Math.PI / 2); d[pos + k] *= Math.cos(t * Math.PI / 2); }
+        d[pos + k] += v; } }
+    pos += L; });
+  return out;
+}
+async function resampleTo(clip, sr){ if (clip.sr === sr) return clip; const n = Math.ceil(clip.chs[0].length * sr / clip.sr), oc = new OfflineAudioContext(clip.chs.length, n, sr), b = oc.createBuffer(clip.chs.length, clip.chs[0].length, clip.sr); clip.chs.forEach((c, i) => b.copyToChannel(c, i)); const s = oc.createBufferSource(); s.buffer = b; s.connect(oc.destination); s.start(); const r = await oc.startRendering(); return { ...clip, sr, chs: Array.from({ length: r.numberOfChannels }, (_, i) => r.getChannelData(i).slice()) }; }
+tool({
+  id:'audiojoin', name:'Join audio files', group:'Media',
+  blurb:'Stitch several audio clips (or video soundtracks) into one WAV — in the order you set, with a gap of silence or a smooth crossfade between them. Mixed sample rates are converted.',
+  html: `
+    <div class="drop slim" id="aj-drop">Drop audio files, or click to choose several</div><input type="file" id="aj-file" accept="audio/*,video/*" multiple style="display:none">
+    <div id="aj-list" class="ajlist"></div>
+    <div class="row"><div class="seg" id="aj-m"><button data-m="gap" class="on">Gap</button><button data-m="xfade">Crossfade</button></div><input id="aj-sec" type="text" value="0.5" style="width:5rem" aria-label="Seconds"><span class="hint">seconds</span></div>
+    <p id="aj-err" class="err"></p>
+    <div class="row"><button class="ghost" id="aj-play">▶ Preview</button><button class="act" id="aj-save">Save WAV</button><span class="hint" id="aj-info"></span></div>`,
+  wire(){
+    const demo = demoMelody(); let clips = [{ ...demo, name: 'demo A' }, { chs: demo.chs.map(c => c.slice().reverse()), sr: demo.sr, name: 'demo B (reversed)' }], playing = null;
+    const list = () => { $('#aj-list').innerHTML = clips.map((c, i) => `<div class="ajrow"><b>${i + 1}</b><span>${esc(c.name)}</span><small class="hint">${fmtSec(c.chs[0].length / c.sr)} · ${c.sr / 1000} kHz</small><button class="ghost" data-up="${i}" ${i ? '' : 'disabled'}>↑</button><button class="ghost" data-dn="${i}" ${i < clips.length - 1 ? '' : 'disabled'}>↓</button><button class="ghost" data-rm="${i}">✕</button></div>`).join('') || '<p class="hint">No clips yet.</p>';
+      $('#aj-info').textContent = clips.length ? `${clips.length} clips · ${fmtSec(clips.reduce((a, c) => a + c.chs[0].length / c.sr, 0))} before gaps` : ''; };
+    $('#aj-list').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+      if (d.up) { const i = +d.up; [clips[i - 1], clips[i]] = [clips[i], clips[i - 1]]; } else if (d.dn){ const i = +d.dn; [clips[i + 1], clips[i]] = [clips[i], clips[i + 1]]; } else if (d.rm) clips.splice(+d.rm, 1); list(); });
+    const build = async () => { const sr = Math.max(...clips.map(c => c.sr)), rs = []; for (const c of clips) rs.push(await resampleTo(c, sr)); const m = segVal('#aj-m', 'm'), sec = Math.max(0, numIn('#aj-sec') || 0); return { chs: joinAudio(rs, { gap: m === 'gap' ? sec : 0, xfade: m === 'xfade' ? sec : 0, sr }), sr }; };
+    const go = async fn => { if (!clips.length) return; $('#aj-err').textContent = ''; try { fn(await build()); } catch (e){ $('#aj-err').textContent = e.message; } };
+    $('#aj-play').addEventListener('click', () => go(o => playing = playChs(o.chs, o.sr, playing)));
+    $('#aj-save').addEventListener('click', () => go(o => saveBlob(encodeWav(o.chs, o.sr), 'joined.wav')));
+    wireSeg('#aj-m', 'm', () => {});
+    wireDrop('#aj-drop', '#aj-file', async fs => { if (clips[0]?.name === 'demo A') clips = []; const errs = []; for (const f of fs){ try { clips.push(await audioFromFile(f)); } catch { errs.push(`${f.name}: could not decode`); } } $('#aj-err').textContent = errs.join('\n'); list(); });
+    list();
+  }
+});
+
+/* ── Spectrogram ────────────────────────────────────────────── */
+function fftMag(re, im){
+  const n = re.length; for (let i = 1, j = 0; i < n; i++){ let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j){ [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+  for (let len = 2; len <= n; len <<= 1){ const a = -2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a);
+    for (let i = 0; i < n; i += len){ let cr = 1, ci = 0; for (let k = 0; k < len / 2; k++){ const p = i + k, q = p + len / 2, tr = re[q] * cr - im[q] * ci, ti = re[q] * ci + im[q] * cr; re[q] = re[p] - tr; im[q] = im[p] - ti; re[p] += tr; im[p] += ti; const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t; } } }
+  const m = new Float32Array(n / 2); for (let i = 0; i < n / 2; i++) m[i] = Math.hypot(re[i], im[i]); return m;
+}
+const MAGMA = [[0,0,4],[28,16,68],[79,18,123],[129,37,129],[181,54,122],[229,80,100],[251,135,97],[254,194,135],[252,253,191]];
+const magma = t => { t = Math.max(0, Math.min(1, t)) * (MAGMA.length - 1); const i = Math.min(MAGMA.length - 2, Math.floor(t)), f = t - i; return MAGMA[i].map((v, k) => v + (MAGMA[i + 1][k] - v) * f); };
+function drawSpectrogram(cv, ch, sr, { size = 2048, log = true, floor = -90, maxF = sr / 2 } = {}){
+  const W = cv.width, H = cv.height, x = cv.getContext('2d'), img = x.createImageData(W, H), re = new Float32Array(size), im = new Float32Array(size), hann = new Float32Array(size), fmin = 30;
+  for (let i = 0; i < size; i++) hann[i] = .5 - .5 * Math.cos(2 * Math.PI * i / size);
+  const binOf = y => { const t = 1 - y / (H - 1), f = log ? fmin * Math.pow(maxF / fmin, t) : t * maxF; return f / sr * size; };
+  const rowBins = Array.from({ length: H }, (_, y) => binOf(y)); let peak = { f: 0, v: -Infinity };
+  for (let col = 0; col < W; col++){ const c0 = Math.floor((ch.length - size) * col / Math.max(1, W - 1)); re.fill(0); im.fill(0); for (let i = 0; i < size; i++) re[i] = (ch[c0 + i] || 0) * hann[i];
+    const m = fftMag(re, im); for (let y = 0; y < H; y++){ const b = rowBins[y], j = Math.floor(b), f = b - j, v = (m[j] || 0) * (1 - f) + (m[j + 1] || 0) * f, db = 20 * Math.log10(v / (size / 4) + 1e-12); if (db > peak.v){ peak = { v: db, f: b * sr / size }; } const [r, g, bl] = magma((db - floor) / -floor), q = (y * W + col) * 4; img.data[q] = r; img.data[q + 1] = g; img.data[q + 2] = bl; img.data[q + 3] = 255; } }
+  x.putImageData(img, 0, 0);
+  x.font = '11px system-ui, sans-serif'; x.fillStyle = 'rgba(255,255,255,.85)'; x.textBaseline = 'middle';
+  for (const f of log ? [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000] : [1000, 2000, 5000, 10000, 15000, 20000]){ if (f > maxF) continue; const t = log ? Math.log(f / fmin) / Math.log(maxF / fmin) : f / maxF, y = (1 - t) * (H - 1); x.fillRect(0, y, 6, 1); x.fillText(f >= 1000 ? f / 1000 + 'k' : String(f), 9, y); }
+  return peak;
+}
+tool({
+  id:'spectrogram', name:'Spectrogram & frequency view', group:'Media',
+  blurb:'See sound: a spectrogram (frequency over time) of any audio or video file — spot hum, hiss, clipping, a hidden message or where the bass sits — with linear or log frequency, adjustable detail and dynamic range. Save as PNG.',
+  html: `
+    <div class="drop slim" id="spg-drop">Drop an audio or video file, or click to choose</div><input type="file" id="spg-file" accept="audio/*,video/*" style="display:none">
+    <div class="row"><select id="spg-n" style="width:auto" aria-label="FFT size"><option value="512">fast (512)</option><option value="2048" selected>balanced (2048)</option><option value="8192">fine pitch (8192)</option></select><label class="check"><input type="checkbox" id="spg-log" checked> log frequency</label><select id="spg-ch" style="width:auto" aria-label="Channel"><option value="mix">mix</option><option value="0">left</option><option value="1">right</option></select>${rng('spg-fl','Range',-140,-40,-90,5,' dB')}</div>
+    <div class="spg"><canvas id="spg-cv" width="1200" height="420"></canvas><div class="wave"><canvas id="spg-wv" width="1200" height="70"></canvas></div></div>
+    <p id="spg-err" class="err"></p>
+    <div class="row"><button class="act" id="spg-save">Save PNG</button><span class="hint" id="spg-info"></span></div>`,
+  wire(){
+    const sweep = () => { const sr = 44100, n = sr * 4, c = new Float32Array(n); let ph = 0; for (let i = 0; i < n; i++){ const t = i / n, f = 100 * Math.pow(100, t); ph += 2 * Math.PI * f / sr; c[i] = .4 * Math.sin(ph) + .1 * Math.sin(2 * Math.PI * 1000 * i / sr) + (Math.random() - .5) * .01; } return { chs: [c], sr, name: 'demo sweep' }; };
+    let src = sweep(); const cv = $('#spg-cv'); cv.style.width = '100%'; $('#spg-wv').style.width = '100%';
+    const render = () => { const ch = $('#spg-ch').value, data = ch === 'mix' || src.chs.length === 1 ? (src.chs.length === 1 ? src.chs[0] : src.chs[0].map((v, i) => (v + src.chs[1][i]) / 2)) : src.chs[+ch] || src.chs[0];
+      const t0 = performance.now(), pk = drawSpectrogram(cv, data, src.sr, { size: +$('#spg-n').value, log: $('#spg-log').checked, floor: rv('spg-fl') });
+      const wv = $('#spg-wv'), wx = wv.getContext('2d'), pk2 = wavePeaks(data, wv.width); wx.clearRect(0, 0, wv.width, wv.height); wx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent') || '#5b5bd6';
+      for (let i = 0; i < wv.width; i++){ const a = pk2[i * 2], b = pk2[i * 2 + 1], h = wv.height / 2; wx.fillRect(i, h - Math.max(a, b) * h, 1, Math.max(1, (Math.max(a, b) - Math.min(a, b)) * h)); }
+      $('#spg-info').textContent = `${src.name} · ${fmtSec(data.length / src.sr)} · ${src.sr} Hz · loudest at ≈ ${Math.round(pk.f)} Hz · ${Math.round(performance.now() - t0)} ms`; };
+    let t = 0; const later = () => { clearTimeout(t); t = setTimeout(render, 60); };
+    wireRng(['spg-fl'], later); onAny(['spg-n','spg-log','spg-ch'], later);
+    $('#spg-save').addEventListener('click', () => saveCanvas(cv, 'png', src.name + '-spectrogram'));
+    wireDrop('#spg-drop', '#spg-file', async fs => { try { src = await audioFromFile(fs[0]); render(); } catch { $('#spg-err').textContent = `Could not decode ${fs[0].name}`; } });
+  }
+});
+
+/* ── DTMF ───────────────────────────────────────────────────── */
+const DTMF_KEYS = '123A456B789C*0#D', DTMF_R = [697, 770, 852, 941], DTMF_C = [1209, 1336, 1477, 1633];
+function dtmfEncode(digits, { sr = 8000, tone = .1, gap = .08, vol = .4 } = {}){
+  const ks = [...digits.toUpperCase()].filter(c => DTMF_KEYS.includes(c) || c === ',' || c === ' '), nT = Math.round(tone * sr), nG = Math.round(gap * sr);
+  const out = new Float32Array(ks.reduce((a, k) => a + (k === ',' ? nT * 4 : k === ' ' ? nT * 2 : nT + nG), 0)); let p = 0;
+  for (const k of ks){ if (k === ',' || k === ' '){ p += k === ',' ? nT * 4 : nT * 2; continue; } const i = DTMF_KEYS.indexOf(k), fr = DTMF_R[i >> 2], fc = DTMF_C[i & 3];
+    for (let n = 0; n < nT; n++){ const e = Math.min(1, n / (sr * .004), (nT - n) / (sr * .004)); out[p + n] = vol / 2 * e * (Math.sin(2 * Math.PI * fr * n / sr) + Math.sin(2 * Math.PI * fc * n / sr)); } p += nT + nG; }
+  return out;
+}
+const goertzel = (x, from, n, f, sr) => { const k = 2 * Math.cos(2 * Math.PI * f / sr); let s1 = 0, s2 = 0; for (let i = 0; i < n; i++){ const s = x[from + i] + k * s1 - s2; s2 = s1; s1 = s; } return s1 * s1 + s2 * s2 - k * s1 * s2; };
+function dtmfDecode(x, sr){
+  const n = Math.round(sr * .02), out = []; let last = null, run = 0, gapRun = 99;
+  let energy = 0; for (let i = 0; i < x.length; i++) energy = Math.max(energy, Math.abs(x[i])); const floor = Math.pow(energy * n / 8, 2) * .05;
+  for (let p = 0; p + n <= x.length; p += n){
+    const r = DTMF_R.map(f => goertzel(x, p, n, f, sr)), c = DTMF_C.map(f => goertzel(x, p, n, f, sr)), ri = r.indexOf(Math.max(...r)), ci = c.indexOf(Math.max(...c));
+    const ok = r[ri] > floor && c[ci] > floor && r.every((v, i) => i === ri || v * 6 < r[ri]) && c.every((v, i) => i === ci || v * 6 < c[ci]) && r[ri] / c[ci] < 16 && c[ci] / r[ri] < 16;
+    const k = ok ? DTMF_KEYS[ri * 4 + ci] : null;
+    if (k && k === last) { run++; if (run === 2 && gapRun >= 1) { out.push(k); gapRun = 0; } }
+    else { if (!k) gapRun++; run = k ? 1 : 0; }
+    last = k;
+  }
+  return out.join('');
+}
+tool({
+  id:'dtmf', name:'DTMF tones (phone keypad)', group:'Media',
+  blurb:'Play the touch-tones for any number, save them as a WAV — or decode the digits dialled in a recording. Standard dual-tone frequencies, Goertzel detection.',
+  html: `
+    <div class="dtmfpad" id="dt-pad">${[...DTMF_KEYS].map(k => `<button class="ghost" data-k="${k}">${k}</button>`).join('')}</div>
+    <div class="fields">${fld('dt-n','Number','+1 555 0100')}${fld('dt-t','Tone',100,'ms')}${fld('dt-g','Gap',80,'ms')}</div>
+    <div class="row"><button class="act" id="dt-play">▶ Dial</button><button class="ghost" id="dt-save">Save WAV</button></div>
+    <label class="lbl">Decode a recording</label>
+    <div class="drop slim" id="dt-drop">Drop a recording with touch-tones</div><input type="file" id="dt-file" accept="audio/*,video/*" style="display:none">
+    <div class="outs">${outRow('Digits heard','dt-out')}</div><p id="dt-err" class="err"></p>`,
+  wire(){
+    $('#dt-n').removeAttribute('inputmode'); let playing = null;
+    const enc = () => dtmfEncode($('#dt-n').value, { sr: 44100, tone: (numIn('#dt-t') || 100) / 1000, gap: (numIn('#dt-g') || 80) / 1000 });
+    $('#dt-pad').addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (!b) return; playing = playChs([dtmfEncode(b.dataset.k, { sr: 44100, tone: .15, gap: 0 })], 44100, playing); });
+    $('#dt-play').addEventListener('click', () => { const s = enc(); if (s.length) playing = playChs([s], 44100, playing); });
+    $('#dt-save').addEventListener('click', () => { const s = enc(); if (s.length) saveBlob(encodeWav([s], 44100), 'dtmf-' + $('#dt-n').value.replace(/[^\dA-D*#]/gi, '') + '.wav'); });
+    wireDrop('#dt-drop', '#dt-file', async fs => { try { const a = await audioFromFile(fs[0]), m = a.chs[0]; const d = dtmfDecode(m, a.sr); $('#dt-out').textContent = d || 'no DTMF tones found'; } catch { $('#dt-err').textContent = 'Could not decode that file.'; } });
+    $('#dt-out').textContent = '—';
+  }
+});
+
+/* ── Binaural beats ─────────────────────────────────────────── */
+const BINAURAL = [['Delta · deep sleep', 2], ['Theta · meditation', 6], ['Alpha · relaxed focus', 10], ['Beta · alert', 18], ['Gamma', 40]];
+function binauralChs({ carrier = 200, beat = 10, dur = 60, sr = 22050, vol = .3, noise = 0, fade = 3 }){
+  const n = Math.round(dur * sr), L = new Float32Array(n), R = new Float32Array(n), fl = carrier - beat / 2, fr = carrier + beat / 2; let b0 = 0, b1 = 0, b2 = 0;
+  for (let i = 0; i < n; i++){ const t = i / sr, e = Math.min(1, t / fade, (dur - t) / fade); let pn = 0; if (noise){ const w = Math.random() * 2 - 1; b0 = .99765 * b0 + w * .099046; b1 = .963 * b1 + w * .2965164; b2 = .57 * b2 + w * 1.0526913; pn = (b0 + b1 + b2 + w * .1848) * .05 * noise; }
+    L[i] = e * (vol * Math.sin(2 * Math.PI * fl * t) + pn); R[i] = e * (vol * Math.sin(2 * Math.PI * fr * t) + pn); }
+  return [L, R];
+}
+tool({
+  id:'binaural', name:'Binaural beats', group:'Media',
+  blurb:'Two slightly different tones, one per ear, that your brain hears as a slow beat. Pick a beat rate and carrier, add soft pink noise, play it live (headphones needed) or save a WAV of any length.',
+  html: `
+    <div class="row" id="bb-pre">${BINAURAL.map(([l, f]) => `<button class="ghost" data-f="${f}">${l} — ${f} Hz</button>`).join('')}</div>
+    <div class="rngs">${rng('bb-b','Beat',1,40,10,.5,' Hz')}${rng('bb-c','Carrier',60,500,200,1,' Hz')}${rng('bb-v','Volume',0,100,30,1,'%')}${rng('bb-n','Pink noise',0,100,0,1,'%')}</div>
+    <div class="row"><button class="act" id="bb-play">▶ Play</button><label class="check">save <input id="bb-m" type="text" value="10" style="width:4rem"> minutes</label><button class="ghost" id="bb-save">Save WAV</button><span class="hint" id="bb-info"></span></div>
+    <p class="hint">Use headphones: each ear must hear only its own tone. Not a medical device.</p>`,
+  wire(){
+    let nodes = null;
+    const info = () => { const c = rv('bb-c'), b = rv('bb-b'), m = Math.min(60, Math.max(.1, numIn('#bb-m') || 10)); $('#bb-info').textContent = `left ${(c - b / 2).toFixed(2)} Hz · right ${(c + b / 2).toFixed(2)} Hz · WAV ≈ ${humanBytes(m * 60 * 22050 * 4)}`;
+      if (nodes){ const t = actxGet().currentTime; nodes.l.frequency.setTargetAtTime(c - b / 2, t, .05); nodes.r.frequency.setTargetAtTime(c + b / 2, t, .05); nodes.g.gain.setTargetAtTime(rv('bb-v') / 100 * .5, t, .05); nodes.ng.gain.setTargetAtTime(rv('bb-n') / 100 * .3, t, .05); } };
+    const stop = () => { if (!nodes) return; const t = actxGet().currentTime; nodes.g.gain.setTargetAtTime(0, t, .1); nodes.ng.gain.setTargetAtTime(0, t, .1); const n = nodes; setTimeout(() => { n.l.stop(); n.r.stop(); n.ns.stop(); }, 400); nodes = null; $('#bb-play').textContent = '▶ Play'; };
+    $('#bb-play').addEventListener('click', () => { if (nodes) return stop(); const ctx = actxGet(); ctx.resume(); const m = ctx.createChannelMerger(2), g = ctx.createGain(), l = ctx.createOscillator(), r = ctx.createOscillator(); g.gain.value = 0;
+      l.connect(m, 0, 0); r.connect(m, 0, 1); m.connect(g); g.connect(ctx.destination);
+      const nb = ctx.createBuffer(2, ctx.sampleRate * 4, ctx.sampleRate), pn = binauralChs({ carrier: 1, beat: 0, dur: 4, sr: ctx.sampleRate, vol: 0, noise: 1, fade: .001 }); nb.copyToChannel(pn[0], 0); nb.copyToChannel(pn[1], 1);
+      const ns = ctx.createBufferSource(); ns.buffer = nb; ns.loop = true; const ng = ctx.createGain(); ng.gain.value = 0; ns.connect(ng); ng.connect(ctx.destination);
+      nodes = { l, r, g, ns, ng }; l.start(); r.start(); ns.start(); info(); $('#bb-play').textContent = '■ Stop'; });
+    $('#bb-pre').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; $('#bb-b').value = b.dataset.f; $('#bb-b-o').textContent = b.dataset.f + ' Hz'; info(); });
+    $('#bb-save').addEventListener('click', () => { const m = Math.min(60, Math.max(.1, numIn('#bb-m') || 10)); saveBlob(encodeWav(binauralChs({ carrier: rv('bb-c'), beat: rv('bb-b'), dur: m * 60, vol: rv('bb-v') / 100, noise: rv('bb-n') / 100 }), 22050), `binaural-${rv('bb-b')}hz-${m}min.wav`); });
+    wireRng(['bb-b','bb-c','bb-v','bb-n'], info); onAny(['bb-m'], info);
+    document.addEventListener('visibilitychange', () => { if (document.hidden && currentTool !== 'binaural') stop(); });
   }
 });
 
