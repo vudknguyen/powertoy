@@ -335,6 +335,32 @@ button.rec{background:var(--bad) !important;border-color:var(--bad) !important}
 .tappad small{font-size:.8rem;color:var(--muted);font-weight:400}
 .tappad.hit{animation:tapflash .18s ease-out}
 @keyframes tapflash{from{background:var(--tint);border-color:var(--accent)}}
+.reftable tr.over td{color:var(--bad)}
+.bt.lim{display:block;height:.45rem;background:var(--inset);border-radius:99px;overflow:hidden}
+.bt.lim i{display:block;height:100%;background:var(--accent)}
+.reftable tr.over .bt.lim i{background:var(--bad)}
+.posts{display:flex;flex-direction:column;gap:.5rem;margin-top:.5rem}
+.post{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);padding:.6rem .75rem}
+.post .ph{display:flex;align-items:center;gap:.6rem;margin-bottom:.3rem}
+.post .ph b{display:inline-flex;align-items:center;justify-content:center;width:1.5rem;height:1.5rem;border-radius:50%;background:var(--tint);color:var(--accent-2);font-size:.75rem}
+.post .ph .cpy{margin-left:auto}
+.post p{margin:0;white-space:normal;font-size:.9rem;line-height:1.5}
+.thumbs.ss img{height:8rem}
+.ogprev{display:grid;grid-template-columns:repeat(auto-fit,minmax(18rem,1fr));gap:.8rem;margin:.6rem 0}
+.serp{padding:.8rem 1rem;border:1px solid var(--border);border-radius:var(--radius);background:#fff;color:#202124;font-family:Arial,sans-serif}
+.serp small{color:#4d5156;font-size:12px}
+.serp b{display:block;color:#1a0dab;font-size:19px;font-weight:400;margin:.2rem 0}
+.serp p{margin:0;color:#4d5156;font-size:13.5px;line-height:1.45}
+.ogcard{border:1px solid #d0d7de;border-radius:12px;overflow:hidden;background:#fff;color:#0f1419;font-family:system-ui,sans-serif}
+.ogcard .ci{aspect-ratio:1.91/1;background:linear-gradient(135deg,#c7d2fe,#fbcfe8);display:flex;align-items:center;justify-content:center;color:#475569;font-size:.78rem}
+.ogcard .cb{padding:.6rem .8rem}
+.ogcard small{color:#536471;font-size:12px}
+.ogcard b{display:block;font-size:15px;margin:.15rem 0}
+.ogcard p{margin:0;color:#536471;font-size:13px}
+.chip.warn{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad)}
+.chip.ok{background:color-mix(in srgb,var(--good) 14%,transparent);color:var(--good)}
+.chips.soc .chip{text-transform:none;letter-spacing:0;font-size:.8rem;font-weight:500}
+.chips.soc .chip b{font-weight:700}
 .navhome{font-weight:600 !important}
 .brand{cursor:pointer}
 .navtoggle{display:none;background:none;border:1px solid var(--border-2);border-radius:var(--ctl-r);
@@ -16906,8 +16932,259 @@ tool({
   }
 });
 
+/* ═══════════════════════ social ═══════════════════════ */
+const graphemes = s => { try { return [...new Intl.Segmenter(undefined, { granularity:'grapheme' }).segment(s)].map(x => x.segment); } catch { return [...s]; } };
+const URL_RE = /\bhttps?:\/\/[^\s<>"']+|\bwww\.[^\s<>"']+/gi;
+/* X (Twitter) weighted length: URLs count 23; CJK, emoji and most
+   non-Latin characters count 2; Latin-1, general punctuation 1. */
+function xLength(s){
+  let n = 0; const rest = s.replace(URL_RE, () => { n += 23; return ''; });
+  for (const g of graphemes(rest)){ const c = g.codePointAt(0); n += (c <= 0x10ff || (c >= 0x2000 && c <= 0x200d) || (c >= 0x2010 && c <= 0x201f) || (c >= 0x2032 && c <= 0x2037)) && g.length <= 2 && !/\p{Extended_Pictographic}/u.test(g) ? 1 : 2; }
+  return n;
+}
+const mastodonLength = s => graphemes(s.replace(URL_RE, 'x'.repeat(23))).length;
+const SOCIAL_LIMITS = [
+  ['X / Twitter', 280, xLength, 'URLs count 23; emoji and CJK count 2'],
+  ['X Premium', 25000, xLength, ''],
+  ['Bluesky', 300, s => graphemes(s).length, 'graphemes'],
+  ['Threads', 500, s => graphemes(s).length, ''],
+  ['Mastodon', 500, mastodonLength, 'URLs count 23'],
+  ['LinkedIn post', 3000, s => s.length, '"…see more" after ~210'],
+  ['LinkedIn headline', 220, s => s.length, ''],
+  ['Instagram caption', 2200, s => s.length, '"…more" after 125; max 30 hashtags'],
+  ['TikTok caption', 4000, s => s.length, ''],
+  ['Facebook post', 63206, s => s.length, 'truncates around 477'],
+  ['YouTube title', 100, s => s.length, '~70 show in search'],
+  ['YouTube description', 5000, s => s.length, ''],
+  ['Pinterest description', 500, s => s.length, ''],
+  ['Google title tag', 60, s => s.length, 'about 600 px'],
+  ['Meta description', 160, s => s.length, '~155 shown'],
+  ['SMS (one segment)', 160, s => /^[\x20-\x7e\n\r£¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ¤¡ÄÖÑÜ§¿äöñüà]*$/.test(s) ? s.length : s.length * 160 / 70, 'GSM-7, or 70 with Unicode'],
+];
+tool({
+  id:'postcheck', name:'Social post length checker', group:'Social',
+  blurb:'Write once, check everywhere: live counts against X (with its weighted URL and emoji rules), Bluesky, Threads, Mastodon, LinkedIn, Instagram, TikTok, YouTube, Pinterest, SEO titles and SMS — plus hashtags, mentions and links.',
+  html: `
+    <label class="lbl" for="pc2-in">Post</label>
+    <textarea id="pc2-in" style="min-height:140px">Just shipped 50+ new offline tools 🚀 PDFs, images, audio and calculators — all running in your browser, nothing uploaded. Try it: https://example.com/powertoy #webdev #privacy @friend</textarea>
+    <div class="chips soc" id="pc2-stats"></div>
+    <div id="pc2-tbl"></div>`,
+  wire(){
+    const run = () => {
+      const s = $('#pc2-in').value, tags = s.match(/(^|\s)#[\p{L}\p{N}_]+/gu) || [], ments = s.match(/(^|\s)@[\w.]+/g) || [], urls = s.match(URL_RE) || [];
+      $('#pc2-stats').innerHTML = [[graphemes(s).length, 'characters'], [s.trim() ? s.trim().split(/\s+/).length : 0, 'words'], [tags.length, 'hashtags'], [ments.length, 'mentions'], [urls.length, 'links'], [new TextEncoder().encode(s).length, 'bytes']].map(([n, l]) => `<span class="chip"><b>${n}</b> ${l}</span>`).join('');
+      $('#pc2-tbl').innerHTML = `<div class="reftable"><table><thead><tr><th>Platform</th><th>Used</th><th></th><th>Left</th></tr></thead><tbody>${SOCIAL_LIMITS.map(([n, lim, f, note]) => { const u = Math.ceil(f(s)), left = lim - u, pc = Math.min(100, u / lim * 100);
+        return `<tr class="${left < 0 ? 'over' : ''}"><td>${n}${note ? `<br><small class="hint">${note}</small>` : ''}</td><td>${fmtN(u, 0)} / ${fmtN(lim, 0)}</td><td style="width:30%"><span class="bt lim"><i style="width:${pc}%"></i></span></td><td>${left < 0 ? `<b>${fmtN(-left, 0)} over</b>` : fmtN(left, 0)}</td></tr>`; }).join('')}</tbody></table></div>`;
+    };
+    onAny(['pc2-in'], run);
+  }
+});
+
+/* ── Thread splitter ────────────────────────────────────────── */
+/* Greedy packing at paragraph, then sentence, then word boundaries,
+   reserving room for the " 1/12" counter on every post. */
+function splitThread(text, limit, { counter = 'n/t', lenFn = s => graphemes(s).length } = {}){
+  const units = []; text.trim().split(/\n\s*\n/).forEach((p, pi) => { const sents = p.replace(/\s+/g, ' ').trim().match(/[^.!?…]+[.!?…]+["'’”)\]]*\s*|[^.!?…]+$/g) || [p]; sents.forEach((x, i) => units.push({ t: x.trim(), br: i === 0 && pi > 0 })); });
+  const pack = room => {
+    const posts = []; let cur = '';
+    const pushWords = t => { for (const w of t.split(' ')){ const c = cur ? cur + ' ' + w : w; if (lenFn(c) <= room) cur = c; else { if (cur) posts.push(cur); if (lenFn(w) <= room) cur = w; else { let piece = ''; for (const g of graphemes(w)){ if (lenFn(piece + g) > room){ posts.push(piece); piece = ''; } piece += g; } cur = piece; } } } };
+    for (const u of units){ const sep = cur ? (u.br ? '\n\n' : ' ') : '', c = cur + sep + u.t; if (lenFn(c) <= room) cur = c; else { if (cur){ posts.push(cur); cur = ''; } if (lenFn(u.t) <= room) cur = u.t; else pushWords(u.t); } }
+    if (cur) posts.push(cur); return posts;
+  };
+  if (counter === 'none') return pack(limit);
+  let total = 1, posts;
+  for (let k = 0; k < 4; k++){ const tag = ` ${counter === 'n/t' ? `${total}/${total}` : counter === 'emoji' ? '🧵' + total : `(${total}/${total})`}`; posts = pack(limit - lenFn(tag)); if (posts.length <= total) break; total = posts.length; }
+  return posts.map((p, i) => p + (counter === 'n/t' ? ` ${i + 1}/${posts.length}` : counter === 'emoji' ? (i === 0 ? ' 🧵' : ` ${i + 1}/${posts.length}`) : ` (${i + 1}/${posts.length})`));
+}
+tool({
+  id:'thread', name:'Thread splitter', group:'Social',
+  blurb:'Paste a long post and get a numbered thread for X, Bluesky, Threads or Mastodon — split at paragraphs and sentences first, words only when it must, with room left for the counter.',
+  html: `
+    <label class="lbl" for="th-in">Long text</label>
+    <textarea id="th-in" style="min-height:160px">Most "free" online tools upload your files to a server you know nothing about. That's fine for a meme. It's not fine for a contract, a passport scan or your company's financials.
+
+So I built the opposite: a single HTML file with hundreds of tools that never leave your machine. PDFs are merged with a hand-written PDF engine. Images are edited on a canvas. Audio is decoded by your browser.
+
+It works offline, on a plane, behind a corporate proxy, or from a USB stick. No accounts, no tracking, no cookie banner. Just tools.</textarea>
+    <div class="row"><select id="th-p" style="width:auto" aria-label="Platform"><option value="280">X (280)</option><option value="300">Bluesky (300)</option><option value="500">Threads / Mastodon (500)</option><option value="custom">custom…</option></select><input id="th-l" type="number" value="280" style="width:6rem;display:none" aria-label="Limit">
+      <select id="th-c" style="width:auto" aria-label="Counter"><option value="n/t">1/5</option><option value="paren">(1/5)</option><option value="emoji">🧵 then 2/5</option><option value="none">no counter</option></select><button class="ghost" id="th-cp">Copy all</button></div>
+    <div id="th-out" class="posts"></div>`,
+  wire(){
+    let posts = [];
+    const run = () => {
+      const pv = $('#th-p').value; $('#th-l').style.display = pv === 'custom' ? '' : 'none'; const lim = pv === 'custom' ? Math.max(20, Math.round(numIn('#th-l')) || 280) : +pv;
+      const lenFn = lim === 280 ? xLength : s => graphemes(s).length;
+      posts = splitThread($('#th-in').value, lim, { counter: $('#th-c').value, lenFn });
+      $('#th-out').innerHTML = posts.map((p, i) => `<div class="post"><div class="ph"><b>${i + 1}</b><span class="hint">${lenFn(p)} / ${lim}</span><button class="cpy" data-copy-text="${esc(p)}">Copy</button></div><p>${esc(p).replace(/\n/g, '<br>')}</p></div>`).join('');
+    };
+    $('#th-cp').addEventListener('click', async e => { if (await copyText(posts.join('\n\n---\n\n'))){ e.target.textContent = 'Copied'; setTimeout(() => e.target.textContent = 'Copy all', 900); } });
+    onAny(['th-in','th-p','th-l','th-c'], run);
+  }
+});
+
+/* ── Hashtag & caption formatter ────────────────────────────── */
+const STOP_WORDS = new Set('a an and are as at be but by for from has have i if in into is it its of on or our so that the their this to was we were what when which who will with you your just more than then them they very can all also about out up not no'.split(' '));
+function toHashtag(s, style = 'camel'){
+  const words = s.normalize('NFKC').replace(/^#+/, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean); if (!words.length) return '';
+  const w = style === 'lower' ? words.map(x => x.toLowerCase()) : style === 'camel' ? words.map(x => x[0].toUpperCase() + x.slice(1)) : words;
+  return '#' + w.join('');
+}
+function suggestTags(text, n = 10){
+  const cnt = new Map(); (text.toLowerCase().match(/[\p{L}][\p{L}\p{N}'’-]{2,}/gu) || []).forEach(w => { w = w.replace(/['’]s$/, ''); if (!STOP_WORDS.has(w)) cnt.set(w, (cnt.get(w) || 0) + 1); });
+  return [...cnt].sort((a, b) => b[1] - a[1] || b[0].length - a[0].length).slice(0, n).map(([w]) => w);
+}
+tool({
+  id:'hashtags', name:'Hashtag & caption formatter', group:'Social',
+  blurb:'Turn phrases into clean, deduplicated #CamelCase hashtags (readable for screen readers), suggest tags from your caption, and keep Instagram line breaks with an invisible spacer.',
+  html: `
+    <label class="lbl" for="hsh-c">Caption</label>
+    <textarea id="hsh-c" style="min-height:110px">Sunrise hike up the old fire road this morning.
+
+Cold hands, warm coffee, and the whole valley in fog below us.</textarea>
+    <label class="lbl" for="hsh-t">Hashtag ideas — phrases, one per line or comma-separated</label>
+    <textarea id="hsh-t" style="min-height:70px">hiking, sunrise hike, fog, outdoor coffee, trail running, Hiking</textarea>
+    <div class="row"><select id="hsh-s" style="width:auto" aria-label="Style"><option value="camel">#CamelCase</option><option value="lower">#lowercase</option><option value="keep">#AsTyped</option></select><label class="check">max <input id="hsh-n" type="number" min="1" max="60" value="30" style="width:4.5rem"></label>
+      <label class="check"><input type="checkbox" id="hsh-ig" checked> keep line breaks (Instagram)</label><select id="hsh-pos" style="width:auto" aria-label="Placement"><option value="end">tags at the end</option><option value="gap">tags after a gap</option><option value="none">tags only</option></select><button class="ghost" id="hsh-sug">Suggest from caption</button></div>
+    <div class="chips soc" id="hsh-chips"></div>
+    <label class="lbl" for="hsh-out">Ready to paste ${cpyBtn('#hsh-out')}</label><textarea id="hsh-out" readonly style="min-height:140px"></textarea>`,
+  wire(){
+    const run = () => {
+      const seen = new Set(), tags = [];
+      for (const p of $('#hsh-t').value.split(/[\n,]+/)){ const t = toHashtag(p.trim(), $('#hsh-s').value); if (t.length > 1 && !seen.has(t.toLowerCase())){ seen.add(t.toLowerCase()); tags.push(t); } }
+      const max = Math.max(1, Math.round(numIn('#hsh-n')) || 30), use = tags.slice(0, max);
+      $('#hsh-chips').innerHTML = use.map(t => `<span class="chip">${esc(t)}</span>`).join('') + (tags.length > max ? `<span class="hint">+${tags.length - max} over the limit</span>` : '');
+      let cap = $('#hsh-c').value.replace(/\s+$/, ''); const SP = '⠀';
+      if ($('#hsh-ig').checked) cap = cap.split('\n').map(l => l.trim() === '' ? SP : l.replace(/\s+$/, '')).join('\n');
+      const pos = $('#hsh-pos').value, tagLine = use.join(' ');
+      $('#hsh-out').value = pos === 'none' ? tagLine : pos === 'gap' ? `${cap}\n${SP}\n${SP}\n${SP}\n${tagLine}` : `${cap}\n\n${tagLine}`.replace(/\n\n/, $('#hsh-ig').checked ? `\n${SP}\n` : '\n\n');
+    };
+    $('#hsh-sug').addEventListener('click', () => { const cur = $('#hsh-t').value.trim(); $('#hsh-t').value = (cur ? cur + ', ' : '') + suggestTags($('#hsh-c').value, 8).join(', '); run(); });
+    onAny(['hsh-c','hsh-t','hsh-s','hsh-n','hsh-ig','hsh-pos'], run);
+  }
+});
+
+/* ── Social image templates ─────────────────────────────────── */
+const SOCIAL_SIZES = { og:[1200, 630, 'Open Graph / link preview'], x:[1600, 900, 'X / Twitter post'], igsq:[1080, 1080, 'Instagram square'], igp:[1080, 1350, 'Instagram portrait'], story:[1080, 1920, 'Story / Reel / TikTok'], li:[1200, 627, 'LinkedIn post'], yt:[1280, 720, 'YouTube thumbnail'], pin:[1000, 1500, 'Pinterest pin'], fbcover:[1640, 624, 'Facebook cover'], licover:[1584, 396, 'LinkedIn banner'], xhdr:[1500, 500, 'X header'] };
+const SI_THEMES = { midnight:{ bg:['#0f172a','#312e81'], fg:'#ffffff', ac:'#a5b4fc' }, sunrise:{ bg:['#f97316','#db2777'], fg:'#ffffff', ac:'#fde68a' }, paper:{ bg:['#faf7f2','#efe9df'], fg:'#1f2937', ac:'#b45309' }, mint:{ bg:['#ecfdf5','#a7f3d0'], fg:'#064e3b', ac:'#059669' }, mono:{ bg:['#111111','#111111'], fg:'#f5f5f5', ac:'#facc15' }, ocean:{ bg:['#0ea5e9','#1e3a8a'], fg:'#ffffff', ac:'#bae6fd' } };
+function wrapLines(x, text, maxW){
+  const out = []; for (const para of text.split('\n')){ let cur = ''; for (const w of para.split(/\s+/).filter(Boolean)){ const t = cur ? cur + ' ' + w : w; if (x.measureText(t).width > maxW && cur){ out.push(cur); cur = w; } else cur = t; } out.push(cur); } return out;
+}
+function drawSocial(c, o){
+  const [W, H] = SOCIAL_SIZES[o.size], x = c.getContext('2d'), th = SI_THEMES[o.theme], u = Math.min(W, H) / 100; c.width = W; c.height = H;
+  if (o.bgImg){ const iw = o.bgImg.naturalWidth || o.bgImg.width, ih = o.bgImg.naturalHeight || o.bgImg.height, k = Math.max(W / iw, H / ih); x.drawImage(o.bgImg, (W - iw * k) / 2, (H - ih * k) / 2, iw * k, ih * k); x.fillStyle = `rgba(0,0,0,${o.dim / 100})`; x.fillRect(0, 0, W, H); }
+  else { const g = x.createLinearGradient(0, 0, W, H); g.addColorStop(0, th.bg[0]); g.addColorStop(1, th.bg[1]); x.fillStyle = g; x.fillRect(0, 0, W, H); }
+  const fg = o.bgImg ? '#ffffff' : th.fg, pad = u * 8, maxW = W - pad * 2, font = o.serif ? 'Georgia, "Times New Roman", serif' : 'system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif';
+  const layout = o.layout, quote = layout === 'quote';
+  // Title: shrink until it fits in the space left.
+  let ts = u * (H > W ? 9 : 11), lines;
+  const avail = H - pad * 2 - (o.sub ? u * 14 : 0) - (o.author ? u * 10 : 0) - (o.kicker ? u * 8 : 0);
+  for (;; ts *= .92){ x.font = `${quote ? 500 : 800} ${ts}px ${font}`; lines = wrapLines(x, quote ? `“${o.title}”` : o.title, maxW); if (lines.length * ts * 1.15 <= avail || ts < u * 2.5) break; }
+  x.font = `600 ${u * 3.4}px ${font}`; const subLines = o.sub ? wrapLines(x, o.sub, maxW) : [];
+  const blockH = (o.kicker ? u * 7 : 0) + lines.length * ts * 1.15 + (subLines.length ? u * 3 + subLines.length * u * 4.6 : 0);
+  let y = layout === 'top' ? pad : (H - blockH) / 2 - (o.author ? u * 3 : 0), align = layout === 'center' || quote ? 'center' : 'left', X = align === 'center' ? W / 2 : pad;
+  x.textAlign = align; x.textBaseline = 'top';
+  if (o.kicker){ x.font = `700 ${u * 3}px ${font}`; x.fillStyle = o.bgImg ? '#ffffff' : th.ac; x.fillText(o.kicker.toUpperCase(), X, y); y += u * 7; }
+  x.fillStyle = fg; x.font = `${quote ? 500 : 800} ${ts}px ${font}`; lines.forEach(l => { x.fillText(l, X, y); y += ts * 1.15; });
+  if (subLines.length){ y += u * 3; x.font = `500 ${u * 3.4}px ${font}`; x.globalAlpha = .85; subLines.forEach(l => { x.fillText(l, X, y); y += u * 4.6; }); x.globalAlpha = 1; }
+  const by = H - pad - u * 4;
+  if (o.logo){ const lh = u * 8, lw = lh * (o.logo.naturalWidth || o.logo.width) / (o.logo.naturalHeight || o.logo.height); x.drawImage(o.logo, align === 'center' ? (W - lw) / 2 : W - pad - lw, by - lh * .55, lw, lh); }
+  if (o.author){ x.font = `600 ${u * 3.2}px ${font}`; x.fillStyle = o.bgImg ? '#ffffff' : th.ac; x.textAlign = align === 'center' && !o.logo ? 'center' : 'left'; x.fillText(o.author, align === 'center' && !o.logo ? W / 2 : pad, by - (align === 'center' && o.logo ? u * 8 : 0)); }
+  x.fillStyle = o.bgImg ? '#ffffff' : th.ac; if (!quote) x.fillRect(align === 'center' ? W / 2 - u * 5 : pad, pad - u * 2.4, u * 10, u * .8);
+}
+tool({
+  id:'socialimg', name:'Social image maker', group:'Social',
+  blurb:'Quote cards, announcement banners and link-preview (Open Graph) images at the exact sizes each platform wants — themes, your own background photo and logo, text that shrinks to fit.',
+  html: `
+    <div class="row"><select id="smi-sz" style="width:auto" aria-label="Size">${Object.entries(SOCIAL_SIZES).map(([k, [w, h, l]]) => `<option value="${k}">${l} — ${w}×${h}</option>`).join('')}</select>
+      <select id="smi-th" style="width:auto" aria-label="Theme">${Object.keys(SI_THEMES).map(k => `<option>${k}</option>`).join('')}</select>
+      <select id="smi-ly" style="width:auto" aria-label="Layout"><option value="left">left aligned</option><option value="center">centred</option><option value="quote">quote card</option><option value="top">top aligned</option></select><label class="check"><input type="checkbox" id="smi-serif"> serif</label></div>
+    <div class="fields">${fld('smi-k','Kicker','NEW RELEASE')}${fld('smi-a','Author / handle','@powertoy')}</div>
+    <label class="lbl" for="smi-t">Title</label><textarea id="smi-t" style="min-height:60px">Hundreds of tools. One file. Nothing uploaded.</textarea>
+    <label class="lbl" for="smi-s">Subtitle</label><input id="smi-s" type="text" value="PDFs, images, audio, calculators and more — all offline.">
+    <div class="row"><button class="ghost" id="smi-bgb">Background photo</button><input type="file" id="smi-bg" accept="image/*" style="display:none">${rng('smi-dim','Darken photo',0,90,45,1,'%')}<button class="ghost" id="smi-lgb">Logo</button><input type="file" id="smi-lg" accept="image/*" style="display:none"></div>
+    <div class="pv checker imgpv"><canvas id="smi-cv"></canvas></div>
+    <div class="row">${fmtSel('smi')}<button class="act" id="smi-save">Download</button><span class="hint" id="smi-info"></span></div>`,
+  wire(){
+    let bgImg = null, logo = null; const cv = $('#smi-cv'); pvFit(cv);
+    const render = () => { drawSocial(cv, { size: $('#smi-sz').value, theme: $('#smi-th').value, layout: $('#smi-ly').value, serif: $('#smi-serif').checked, kicker: $('#smi-k').value.trim(), author: $('#smi-a').value.trim(), title: $('#smi-t').value.trim() || 'Your title', sub: $('#smi-s').value.trim(), bgImg, logo, dim: rv('smi-dim') }); $('#smi-info').textContent = `${cv.width} × ${cv.height}`; };
+    const pick = (btn, inp, set, label) => { $(btn).addEventListener('click', () => { if (set()){ set(null); $(btn).textContent = label; render(); } else $(inp).click(); });
+      $(inp).addEventListener('change', async () => { const f = $(inp).files[0]; if (!f) return; set(await fileImage(f)); $(inp).value = ''; $(btn).textContent = 'Remove ' + label.toLowerCase(); render(); }); };
+    pick('#smi-bgb', '#smi-bg', v => v === undefined ? bgImg : (bgImg = v), 'Background photo'); pick('#smi-lgb', '#smi-lg', v => v === undefined ? logo : (logo = v), 'Logo');
+    wireRng(['smi-dim'], render); onAny(['smi-sz','smi-th','smi-ly','smi-serif','smi-k','smi-a','smi-t','smi-s'], render);
+    $('#smi-save').addEventListener('click', () => saveCanvas(cv, $('#smi-fmt').value, `social-${$('#smi-sz').value}`));
+  }
+});
+
+/* ── Resize for every platform ──────────────────────────────── */
+/* Cover-crop to the target ratio around a focal point (fx, fy in 0–1). */
+function coverCrop(src, W, H, fx = .5, fy = .5){
+  const iw = src.naturalWidth || src.width, ih = src.naturalHeight || src.height, k = Math.max(W / iw, H / ih), sw = W / k, sh = H / k;
+  const sx = Math.max(0, Math.min(iw - sw, fx * iw - sw / 2)), sy = Math.max(0, Math.min(ih - sh, fy * ih - sh / 2));
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, sx, sy, sw, sh, 0, 0, W, H); return c;
+}
+tool({
+  id:'socialsizes', name:'Resize for social media', group:'Social',
+  blurb:'One photo in, every platform size out — Open Graph, X, Instagram square/portrait/story, LinkedIn, YouTube, Pinterest and the cover banners — cropped around a focal point you set, zipped together.',
+  html: `
+    ${imgDrop('ss')}
+    <div class="row">${rng('ss-x','Focus left↔right',0,100,50,1,'%')}${rng('ss-y','Focus top↕bottom',0,100,50,1,'%')}</div>
+    <div class="row" id="ss-pick">${Object.entries(SOCIAL_SIZES).map(([k, [w, h, l]]) => `<label class="check"><input type="checkbox" data-k="${k}" checked> ${l}</label>`).join('')}</div>
+    <div id="ss-grid" class="thumbs ss"></div>
+    <div class="row">${fmtSel('ss', 'jpeg')}<button class="act" id="ss-save">Download ZIP</button><span class="hint" id="ss-info"></span></div>`,
+  wire(){
+    let src = sampleImage(1600, 1000, 6), name = 'image';
+    const keys = () => $$('#ss-pick input:checked').map(i => i.dataset.k);
+    const render = () => {
+      const fx = rv('ss-x') / 100, fy = rv('ss-y') / 100;
+      $('#ss-grid').innerHTML = keys().map(k => { const [w, h, l] = SOCIAL_SIZES[k], s = 200 / Math.max(w, h); return `<figure><img src="${coverCrop(src, Math.round(w * s), Math.round(h * s), fx, fy).toDataURL()}" alt=""><figcaption>${l} · ${w}×${h}</figcaption></figure>`; }).join('');
+      const iw = src.naturalWidth || src.width, ih = src.naturalHeight || src.height, small = keys().filter(k => SOCIAL_SIZES[k][0] > iw || SOCIAL_SIZES[k][1] > ih);
+      $('#ss-info').textContent = `${keys().length} sizes from ${iw} × ${ih}${small.length ? ` · ${small.length} will be upscaled` : ''}`;
+    };
+    let t = 0; const later = () => { clearTimeout(t); t = setTimeout(render, 60); };
+    wireRng(['ss-x','ss-y'], later); $('#ss-pick').addEventListener('change', render);
+    wireImgIn('ss', 'socialsizes', ({ img, name: n }) => { src = img; name = n; render(); });
+    $('#ss-save').addEventListener('click', async () => {
+      const fmt = $('#ss-fmt').value, ext = fmt === 'jpeg' ? 'jpg' : fmt, entries = [];
+      for (const k of keys()){ const [w, h, l] = SOCIAL_SIZES[k], c = coverCrop(src, w, h, rv('ss-x') / 100, rv('ss-y') / 100); const b = await new Promise(r => c.toBlob(r, 'image/' + fmt, .9));
+        entries.push({ name: `${name}-${l.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-$/, '')}-${w}x${h}.${ext}`, data: new Uint8Array(await b.arrayBuffer()) }); }
+      if (entries.length) saveBlob(await zipBuild(entries, false), `${name}-social.zip`);
+    });
+    render();
+  }
+});
+
+/* ── Open Graph & meta tags ─────────────────────────────────── */
+tool({
+  id:'ogmeta', name:'Meta & Open Graph tags', group:'Social',
+  blurb:'Write the title, description and share image once and get the HTML meta, Open Graph and Twitter Card tags — with previews of how the link looks in Google, on X and on LinkedIn/Facebook/Slack.',
+  html: `
+    <div class="fields">${fld('og-t','Title','Powertoy — offline developer tools')}${fld('og-u','Page URL','https://example.com/powertoy')}${fld('og-i','Image URL (1200×630)','https://example.com/og.png')}${fld('og-s','Site name','Powertoy')}${fld('og-x','X / Twitter handle','@powertoy')}${fsel('og-ty','Type',[['website','website'],['article','article'],['product','product'],['profile','profile']],'website')}</div>
+    <label class="lbl" for="og-d">Description</label><textarea id="og-d" style="min-height:60px">Hundreds of tools in one HTML file — PDFs, images, audio, calculators, encoders. Works offline; nothing is uploaded.</textarea>
+    <div class="chips soc" id="og-warn"></div>
+    <div class="ogprev">
+      <div class="serp"><small id="og-pu"></small><b id="og-pt"></b><p id="og-pd"></p></div>
+      <div class="ogcard"><div class="ci" id="og-ci"></div><div class="cb"><small id="og-cd"></small><b id="og-ct"></b><p id="og-cdd"></p></div></div>
+    </div>
+    <label class="lbl" for="og-out">HTML ${cpyBtn('#og-out')}</label><textarea id="og-out" readonly style="min-height:220px"></textarea>`,
+  wire(){
+    const run = () => {
+      const v = k => $('#og-' + k).value.trim(), t = v('t'), d = v('d'), u = v('u'), img = v('i'), host = (() => { try { return new URL(u).host; } catch { return u; } })();
+      const q = s => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+      $('#og-out').value = [`<title>${q(t)}</title>`, `<meta name="description" content="${q(d)}">`, u && `<link rel="canonical" href="${q(u)}">`, '', `<meta property="og:type" content="${q(v('ty'))}">`, `<meta property="og:title" content="${q(t)}">`, `<meta property="og:description" content="${q(d)}">`,
+        u && `<meta property="og:url" content="${q(u)}">`, img && `<meta property="og:image" content="${q(img)}">`, img && `<meta property="og:image:width" content="1200">`, img && `<meta property="og:image:height" content="630">`, v('s') && `<meta property="og:site_name" content="${q(v('s'))}">`, '',
+        `<meta name="twitter:card" content="${img ? 'summary_large_image' : 'summary'}">`, v('x') && `<meta name="twitter:site" content="${q(v('x'))}">`, `<meta name="twitter:title" content="${q(t)}">`, `<meta name="twitter:description" content="${q(d)}">`, img && `<meta name="twitter:image" content="${q(img)}">`].filter(x => x !== false && x !== '' || x === '').join('\n').replace(/\n{3,}/g, '\n\n');
+      const cut = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
+      $('#og-pu').textContent = u.replace(/^https?:\/\//, '').replace(/\//g, ' › '); $('#og-pt').textContent = cut(t, 60); $('#og-pd').textContent = cut(d, 158);
+      $('#og-cd').textContent = host.toUpperCase(); $('#og-ct').textContent = cut(t, 70); $('#og-cdd').textContent = cut(d, 110); $('#og-ci').textContent = img ? 'image: ' + img.split('/').pop() : 'no image';
+      const w = []; if (t.length > 60) w.push(`title is ${t.length} chars — Google shows about 60`); if (d.length > 160) w.push(`description is ${d.length} chars — about 155 show`); if (d.length < 50) w.push('description is short'); if (img && !/^https:\/\//.test(img)) w.push('og:image should be an absolute https URL'); if (u && !/^https?:\/\//.test(u)) w.push('URL should be absolute');
+      $('#og-warn').innerHTML = w.map(x => `<span class="chip warn">⚠ ${esc(x)}</span>`).join('') || '<span class="chip ok">✓ lengths look good</span>';
+    };
+    onAny(['og-t','og-u','og-i','og-s','og-x','og-ty','og-d'], run);
+  }
+});
+
 /* ═══════════════════════ shell: nav, routing, search ═══════════════════════ */
-const GROUPS = ['Encode','Code','Convert','Design','Image','Time','Units','Math','Money','Ops','Crypto','Files','PDF','Media','Text','Reference','Toys'];
+const GROUPS = ['Encode','Code','Convert','Design','Image','Time','Units','Math','Money','Ops','Crypto','Files','PDF','Media','Social','Text','Reference','Toys'];
 const nav = $('#nav'), main = $('#main');
 
 /* pinned favorites */
@@ -16971,6 +17248,7 @@ const INTENTS = [
   ['Network and systems',        ['cidr','chmod','curl','ua','http','ports']],
   ['Money and maths',            ['percent','loan','compound','tip','statistics','fraction']],
   ['Work with PDFs',             ['pdfmerge','pdfsplit','pdforganize','pdfnumbers','img2pdf','pdfmeta']],
+  ['Post on social media',       ['postcheck','thread','hashtags','socialimg','socialsizes','ogmeta']],
 ];
 const toolById = id => TOOLS.find(t => t.id === id);
 /* What you last typed into a tool, read from the same saved fields that

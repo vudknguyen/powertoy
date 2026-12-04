@@ -1325,6 +1325,48 @@ t('media tools explain missing capabilities instead of failing', async () => {
   eq(W().eval("extOf('audio/webm;codecs=opus')"), 'webm'); eq(W().eval("extOf('video/mp4')"), 'mp4'); eq(W().eval("extOf('audio/mp4')"), 'm4a');
 });
 
+/* ---------- social ---------- */
+t('X weighting counts URLs as 23 and emoji/CJK as 2', async () => {
+  const x = s => W().eval('xLength')(s);
+  eq(x('hello'), 5); eq(x('héllo — “ok”'), 12); eq(x('日本語'), 6); eq(x('👍🏽'), 2); eq(x('go https://example.com/a/very/long/path?q=1 now'), 3 + 23 + 4);
+  eq(W().eval('mastodonLength')('a https://x.co b'), 27); eq(W().eval('graphemes')('é👨‍👩‍👧').length, 2);
+  await go('postcheck'); set('#pc2-in', 'x'.repeat(290)); const over = $$('#pc2-tbl tr.over').map(r => r.cells[0].textContent); assert(over.some(s => s.startsWith('X / Twitter')), 'X flagged'); assert(!over.some(s => s.startsWith('Bluesky')), 'Bluesky fits');
+  set('#pc2-in', 'hi #one #Two @me https://a.co'); inc(txt('#pc2-stats'), '2 hashtags'); inc(txt('#pc2-stats'), '1 mentions'); inc(txt('#pc2-stats'), '1 links');
+});
+t('thread splitter keeps every word, fits the limit and numbers posts', async () => {
+  const split = W().splitThread, len = s => [...s].length;
+  const src = 'One short sentence. ' + 'Lorem ipsum dolor sit amet consectetur. '.repeat(30) + '\n\nNew paragraph here!';
+  for (const lim of [50, 140, 280]){ const ps = split(src, lim); assert(ps.every(p => len(p) <= lim), `fits ${lim}`); ps.forEach((p, i) => assert(p.endsWith(` ${i + 1}/${ps.length}`), 'counter ' + p));
+    eq(ps.map(p => p.replace(/ \d+\/\d+$/, '')).join(' ').replace(/\s+/g, ' '), src.replace(/\s+/g, ' ').trim()); }
+  eq(split('x'.repeat(120), 50, { counter:'none' }).map(len).join(), '50,50,20');
+  eq(split('Short.', 280).join(), 'Short. 1/1'); const em = split('a. '.repeat(100), 40, { counter:'emoji' }); assert(em[0].endsWith(' 🧵') && em[1].endsWith(` 2/${em.length}`), 'emoji counter');
+  await go('thread'); set('#th-p', '500'); assert($$('#th-out .post').length >= 1, 'renders posts');
+});
+t('hashtag formatter normalises, dedupes and keeps Instagram line breaks', async () => {
+  const h = W().toHashtag; eq(h('sunrise hike'), '#SunriseHike'); eq(h('Café au lait', 'lower'), '#caféaulait'); eq(h('##already Tag', 'keep'), '#alreadyTag'); eq(h(' - '), '');
+  eq(W().suggestTags('The coffee was great. Coffee and hiking, hiking again, hiking!', 2).join(), 'hiking,coffee');
+  await go('hashtags'); set('#hsh-c', 'Line one\n\nLine two'); set('#hsh-t', 'fog, Fog, morning walk\nfog'); set('#hsh-s', 'camel');
+  eq($('#hsh-out').value, 'Line one\n⠀\nLine two\n⠀\n#Fog #MorningWalk'); set('#hsh-n', '1'); inc(txt('#hsh-chips'), '+1 over');
+});
+t('social image maker renders every platform size', async () => {
+  await go('socialimg');
+  for (const [k, [w, h]] of Object.entries(W().eval('SOCIAL_SIZES'))){ set('#smi-sz', k); eq(txt('#smi-info'), `${w} × ${h}`); }
+  set('#smi-sz', 'og'); set('#smi-t', 'word '.repeat(80)); const cv = $('#smi-cv'), d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; let lit = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] > 200 && d[i + 2] > 200) lit++;
+  assert(lit > 1000, 'title text drawn'); const c = W().coverCrop(W().sampleImage(400, 200), 90, 160, 0, .5); eq(`${c.width}x${c.height}`, '90x160');
+});
+t('social resizer previews and zips the chosen sizes', async () => {
+  await go('socialsizes'); await wait(150); eq($$('#ss-grid img').length, Object.keys(W().eval('SOCIAL_SIZES')).length);
+  $$('#ss-pick input').slice(2).forEach(i => i.checked = false); $('#ss-pick').dispatchEvent(new Event('change')); eq($$('#ss-grid img').length, 2); inc(txt('#ss-info'), '2 sizes');
+  let got; const orig = W().saveBlob; W().saveBlob = (b, n) => got = { b, n }; $('#ss-save').click(); for (let i = 0; i < 50 && !got; i++) await wait(50); W().saveBlob = orig;
+  const u = new Uint8Array(await got.b.arrayBuffer()); eq(String.fromCharCode(u[0], u[1]), 'PK'); const names = new TextDecoder().decode(u); inc(names, '-1200x630.jpg'); inc(names, '-1600x900.jpg');
+});
+t('meta tag generator escapes values and warns on lengths', async () => {
+  await go('ogmeta'); set('#og-t', 'A "quoted" <title> & more'); const o = $('#og-out').value;
+  inc(o, '<meta property="og:title" content="A &quot;quoted&quot; &lt;title> &amp; more">'); inc(o, 'twitter:card" content="summary_large_image"');
+  set('#og-i', ''); inc($('#og-out').value, 'content="summary"'); assert(!$('#og-out').value.includes('og:image'), 'no image tags');
+  set('#og-d', 'x'.repeat(200)); inc(txt('#og-warn'), 'description is 200 chars'); set('#og-i', 'http://a/b.png'); inc(txt('#og-warn'), 'absolute https');
+});
+
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */
