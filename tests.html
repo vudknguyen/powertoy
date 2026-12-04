@@ -934,6 +934,84 @@ t('exif: parse GPS + camera, strip keeps only orientation', async () => {
   eq(JSON.stringify(r), JSON.stringify(['Cam', 6, 10, 1, 6, 'Orientation']));
 });
 
+/* ---------- batch 3: design ---------- */
+t('border radius emits the shortest shorthand', async () => {
+  await go('radius'); chk('#br-link', false); chk('#br-ell', false); $('#br-u').value = 'px';
+  const setR = (id, v) => { $('#' + id).value = v; $('#' + id).dispatchEvent(new (W().Event)('input', { bubbles:true })); };
+  setR('br-tl', 10); setR('br-tr', 20); setR('br-br', 10); setR('br-bl', 20); eq(val('#br-out'), 'border-radius: 10px 20px;');
+  setR('br-tr', 10); setR('br-bl', 10); eq(val('#br-out'), 'border-radius: 10px;'); chk('#br-link', true);
+});
+t('clamp() is linear between the two viewports, in rem', async () => {
+  eq(W().clampCss(16, 32, 320, 1280), 'clamp(1rem, 0.6667rem + 1.6667vw, 2rem)');
+  await go('clamp'); set('#cl-a', '16'); set('#cl-b', '32'); set('#cl-v1', '320'); set('#cl-v2', '1280'); set('#cl-r', '16');
+  inc($('#cl-tb').textContent, '1280px32.0px'); inc($('#cl-tb').textContent, '320px16.0px');
+});
+t('px ↔ rem converts mixed units', async () => {
+  await go('pxrem'); set('#pr-r', '16'); set('#pr-p', '16'); set('#pr-in', '24px, 1.5rem, 12pt, 50%');
+  eq(val('#pr-out'), '1.5rem, 1.5rem, 1rem, 0.5rem');
+});
+t('type scale steps by the ratio', async () => {
+  await go('typescale'); set('#tsc-b', '16'); $('#tsc-r').value = '1.25'; set('#tsc-u', '2'); set('#tsc-d', '1'); chk('#tsc-rem', false);
+  eq(val('#tsc-out'), ':root {\n  --text-xl: 25px;\n  --text-lg: 20px;\n  --text-base: 16px;\n  --text-sm: 12.8px;\n}');
+});
+t('svg optimizer strips editor junk and rounds numbers', async () => {
+  const out = W().svgOptimize('<?xml version="1.0"?><!-- c --><svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" version="1.1" viewBox="0 0 10 10"><metadata>m</metadata><g inkscape:label="L"><circle id="c1" cx="5.00001" cy="5" r="4.56789" fill-opacity="1"/></g></svg>', { prec:2, ids:true, keepTitle:false, dims:false });
+  eq(out, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><g><circle cx="5" cy="5" r="4.57"/></g></svg>');
+  const kept = W().svgOptimize('<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g"/></defs><rect fill="url(#g)"/></svg>', { prec:2, ids:true });
+  inc(kept, 'id="g"');
+});
+t('svg size reads width/height or the viewBox', async () => {
+  eq(W().svgSize('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32"/>').join('x'), '64x32');
+  eq(W().svgSize('<svg xmlns="http://www.w3.org/2000/svg" width="100" viewBox="0 0 50 25"/>').join('x'), '100x50');
+});
+t('svg → png renders at 2×', async () => {
+  await go('svg2png'); $('#sp2-s').value = '2'; set('#sp2-in', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"><rect width="30" height="20" fill="red"/></svg>'); await wait(150);
+  eq(txt('#sp2-info'), '60 × 40 px');
+  const px = W().eval(`[...document.getElementById('sp2-cv').getContext('2d').getImageData(30, 20, 1, 1).data].join()`); eq(px, '255,0,0,255');
+});
+t('colour-blindness simulation follows Machado and flags confusable pairs', async () => {
+  eq(W().cvdPixel(255, 255, 255, 'deuteranopia').join(), '255,255,255');
+  const [r, g] = [W().cvdPixel(214, 39, 40, 'deuteranopia'), W().cvdPixel(44, 160, 44, 'deuteranopia')];
+  assert(Math.abs(r[0] - g[0]) < 60 && Math.abs(r[1] - g[1]) < 60, 'red/green should converge for deuteranopia');
+  await go('cblind'); set('#cb-p', '#d62728 #2ca02c'); inc(txt('#cb-warn'), 'look alike');
+  set('#cb-p', '#000000 #ffffff'); inc(txt('#cb-warn'), 'No pair');
+});
+t('blob path is closed and deterministic per seed', async () => {
+  const a = W().blobPath(6, .5, 42, 200), b = W().blobPath(6, .5, 42, 200);
+  eq(a, b); assert(/^M[\d.]+,[\d.]+(C[\d., ]+){6}Z$/.test(a), 'not a closed 6-curve path');
+});
+t('css patterns produce gradients', async () => {
+  inc(W().cssPattern('checks', '#000', '#fff', 20, 2).bg, 'conic-gradient');
+  await go('pattern'); $('#pt-k').value = 'dots'; $('#pt-k').dispatchEvent(new (W().Event)('change')); inc(val('#pt-out'), 'radial-gradient');
+});
+t('neumorphism derives light and dark shadows', async () => {
+  await go('neumorph'); $('#nm-c').value = '#808080'; $('#nm-c').dispatchEvent(new (W().Event)('input'));
+  const css = val('#nm-out'); inc(css, 'box-shadow'); assert(/#[0-9a-f]{6}, -\d+px -\d+px \d+px #[0-9a-f]{6}/.test(css), 'two shadows expected');
+});
+t('css button reports contrast', async () => {
+  await go('cssbtn'); $('#bt-st').value = 'solid'; $('#bt-bg').value = '#000000'; $('#bt-fg').value = '#ffffff'; $('#bt-fg').dispatchEvent(new (W().Event)('input'));
+  inc(txt('#bt-cr'), '21.00:1'); inc(txt('#bt-cr'), 'AAA');
+});
+t('css grid lays out fixed columns', async () => {
+  await go('cssgrid'); $('#cg-m').value = 'fixed'; set('#cg-c', '4'); set('#cg-r', '2'); set('#cg-t', '');
+  inc(val('#cg-out'), 'repeat(4, minmax(0, 1fr))'); eq($$('#cg-pv .cg-cell').length, 8);
+});
+t('spacing tokens double the base unit', async () => {
+  await go('spacing'); set('#spc-b', '8'); $('#spc-m').value = 'dbl'; $('#spc-o').value = 'css'; $('#spc-o').dispatchEvent(new (W().Event)('change'));
+  inc(val('#spc-out'), '--space-3: 2rem; /* 32px */');
+});
+t('glass, text shadow, brutal, mesh and noise produce CSS', async () => {
+  await go('glass'); inc(val('#gl-out'), '-webkit-backdrop-filter: blur(');
+  await go('textshadow'); $('#ts-p').value = 'glow'; $('#ts-p').dispatchEvent(new (W().Event)('change')); eq((val('#ts-out').match(/0 0 \d+px/g) || []).length, 3);
+  await go('brutal'); inc(val('#nb-out'), 'box-shadow: 6px 6px 0');
+  await go('mesh'); eq((val('#mg-out').match(/radial-gradient/g) || []).length, 4);
+  await go('noise'); inc(val('#nz-out'), 'feTurbulence');
+});
+t('font stacks and font inspector errors', async () => {
+  await go('fontstack'); eq($$('#fs-list .fstack').length, 15);
+  let e = ''; try { await W().fontParse(new (W().Uint8Array)([1, 2, 3, 4, 5, 6, 7, 8])); } catch (x){ e = x.message; } inc(e, 'Not a TTF');
+});
+
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */

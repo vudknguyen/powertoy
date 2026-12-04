@@ -176,6 +176,34 @@ header.top{
 .bar .bt{height:.55rem;background:var(--inset);border-radius:99px;overflow:hidden}
 .bar .bt i{display:block;height:100%;background:var(--accent);border-radius:99px}
 .bar .bv{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.rngs{display:grid;grid-template-columns:repeat(auto-fill,minmax(13rem,1fr));gap:.35rem 1.2rem;margin:.6rem 0}
+.rng{display:grid;grid-template-columns:6.5rem minmax(0,1fr) 3.4rem;align-items:center;gap:.5rem;font-size:.8rem;color:var(--muted)}
+.rng input[type=range]{width:100%;accent-color:var(--accent)}
+.rng output{font-family:var(--mono);font-size:.76rem;color:var(--ink);text-align:right}
+.pv{display:flex;align-items:center;justify-content:center;min-height:180px;padding:1.5rem;margin-top:.7rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--inset);overflow:hidden}
+.pv.checker,.svgpv{background:repeating-conic-gradient(var(--check1) 0 25%, var(--check2) 0 50%) 0 0/16px 16px}
+.svgpv{min-height:140px}.svgpv img{max-width:100%;max-height:200px}
+.glass-bg{background:radial-gradient(at 20% 20%,#f06ab0,transparent 55%),radial-gradient(at 80% 30%,#22d3ee,transparent 55%),radial-gradient(at 50% 90%,#fbbf24,transparent 55%),#5a5fd4}
+#cg-pv{width:100%}
+.cg-cell{background:var(--tint);border:1px dashed var(--accent);border-radius:6px;min-height:56px;display:flex;align-items:center;justify-content:center;font:600 .85rem var(--mono);color:var(--accent-2)}
+.tscale{display:flex;flex-direction:column;gap:.5rem;margin-top:.6rem;overflow:hidden}
+.tscale > div{display:flex;flex-direction:column;gap:.1rem;border-bottom:1px solid var(--border);padding-bottom:.4rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tscale .k{font:500 .7rem var(--mono);color:var(--faint)}
+.cvd{display:flex;flex-direction:column;gap:.45rem;margin-top:.6rem}
+.cvd-row{display:grid;grid-template-columns:minmax(9rem,16rem) minmax(0,1fr);gap:.8rem;align-items:center;font-size:.8rem;color:var(--muted)}
+.cvd-row > span:last-child{display:flex;gap:4px;flex-wrap:wrap}
+.cvd-row i{width:2.4rem;height:1.6rem;border-radius:5px;border:1px solid var(--border)}
+.cvd-imgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:.8rem;margin-top:.7rem}
+.cvd-imgs figure{margin:0}.cvd-imgs canvas{width:100%;border-radius:6px;border:1px solid var(--border)}
+.cvd-imgs figcaption{font-size:.74rem;color:var(--muted);margin-top:.25rem}
+.fontpv{margin-top:.6rem;padding:1rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--inset);overflow-wrap:anywhere}
+.glyphs{display:grid;grid-template-columns:repeat(auto-fill,minmax(2.4rem,1fr));gap:2px;font-size:1.3rem;margin-top:.4rem;max-height:22rem;overflow:auto}
+.glyphs span{display:flex;align-items:center;justify-content:center;height:2.6rem;background:var(--inset);border-radius:4px}
+.fstacks{display:grid;grid-template-columns:repeat(auto-fill,minmax(19rem,1fr));gap:.7rem;margin-top:.6rem}
+.fstack{border:1px solid var(--border);border-radius:var(--radius);padding:.7rem .8rem;background:var(--surface);min-width:0}
+.fsh{display:flex;justify-content:space-between;align-items:center;font-size:.8rem;margin-bottom:.35rem}
+.fss{font-size:1.35rem;line-height:1.3;color:var(--ink);margin-bottom:.4rem;overflow-wrap:anywhere}
+.fstack code{display:block;font:.7rem/1.4 var(--mono);color:var(--faint);overflow-wrap:anywhere}
 .navhome{font-weight:600 !important}
 .brand{cursor:pointer}
 .navtoggle{display:none;background:none;border:1px solid var(--border-2);border-radius:var(--ctl-r);
@@ -351,7 +379,7 @@ html.pt-fine[data-theme="dark"] input[type=datetime-local]{background-image:url(
    2.4rem x 1.9rem across five tools. */
 input[type=color]{
   appearance:none;-webkit-appearance:none;
-  width:2.75rem;height:var(--ctl-h);padding:2px;cursor:pointer;
+  width:2.75rem;height:var(--ctl-h);padding:2px;cursor:pointer;flex:0 0 auto;min-width:2.75rem;
   background:var(--surface);border:1px solid var(--border-2);border-radius:var(--ctl-r);
 }
 input[type=color]::-webkit-color-swatch-wrapper{padding:0}
@@ -12845,8 +12873,736 @@ tool({
   }
 });
 
+/* ═══════════════════════ design ═══════════════════════ */
+/* Slider + number pair: <input type=range> mirrored into a small number box. */
+const rng = (id, label, min, max, val, step = 1, unit = '') => `<label class="rng"><span>${label}</span><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"><output id="${id}-o">${val}${unit}</output></label>`;
+function wireRng(ids, fn){
+  ids.forEach(id => { const el = $('#' + id), o = $('#' + id + '-o'), unit = o ? o.textContent.replace(/^-?[\d.]+/, '') : '';
+    el.addEventListener('input', () => { if (o) o.textContent = el.value + unit; fn(); }); });
+  fn();
+}
+const rv = id => +$('#' + id).value;
+
+/* ── border radius ─────────────────────────────────────────── */
+tool({
+  id:'radius', name:'Border radius', group:'Design',
+  blurb:'Shape corners visually — all four together or each on its own, round or elliptical — and copy the shortest border-radius CSS that produces it.',
+  html: `
+    <div class="row"><label class="check"><input type="checkbox" id="br-link" checked> same on all corners</label><label class="check"><input type="checkbox" id="br-ell"> elliptical (x / y)</label>
+      <label class="check">unit <select id="br-u"><option>px</option><option>%</option><option>rem</option></select></label></div>
+    <div class="rngs">${rng('br-tl','Top left',0,200,24)}${rng('br-tr','Top right',0,200,24)}${rng('br-br','Bottom right',0,200,24)}${rng('br-bl','Bottom left',0,200,24)}</div>
+    <div class="rngs" id="br-yb" style="display:none">${rng('br-tly','TL y',0,200,48)}${rng('br-try','TR y',0,200,48)}${rng('br-bry','BR y',0,200,48)}${rng('br-bly','BL y',0,200,48)}</div>
+    <div class="pv"><div id="br-pv" style="width:220px;height:150px;background:linear-gradient(135deg,var(--accent),#c56bd6)"></div></div>
+    <label class="lbl" for="br-out">CSS ${cpyBtn('#br-out')}</label>
+    <textarea id="br-out" readonly style="min-height:44px"></textarea>`,
+  wire(){
+    const short = a => a[1] === a[3] ? (a[0] === a[2] ? (a[0] === a[1] ? [a[0]] : [a[0], a[1]]) : [a[0], a[1], a[2]]) : a;
+    const run = e => {
+      const link = $('#br-link').checked, u = $('#br-u').value;
+      if (link && e && e.target && /^br-(tl|tr|br|bl)y?$/.test(e.target.id)){ const y = e.target.id.endsWith('y'), v = e.target.value;
+        (y ? ['br-tly','br-try','br-bry','br-bly'] : ['br-tl','br-tr','br-br','br-bl']).forEach(id => { $('#' + id).value = v; $('#' + id + '-o').textContent = v; }); }
+      $('#br-yb').style.display = $('#br-ell').checked ? '' : 'none';
+      const x = ['br-tl','br-tr','br-br','br-bl'].map(id => rv(id) + (rv(id) ? u : '')), y = ['br-tly','br-try','br-bry','br-bly'].map(id => rv(id) + (rv(id) ? u : ''));
+      const css = short(x).join(' ') + ($('#br-ell').checked ? ' / ' + short(y).join(' ') : '');
+      $('#br-pv').style.borderRadius = css; $('#br-out').value = `border-radius: ${css};`;
+    };
+    $$('#tool-radius input[type=range]').forEach(el => el.addEventListener('input', e => { $('#' + el.id + '-o').textContent = el.value; run(e); }));
+    onAny(['br-link','br-ell','br-u'], run);
+  }
+});
+
+/* ── text shadow ───────────────────────────────────────────── */
+tool({
+  id:'textshadow', name:'Text shadow', group:'Design',
+  blurb:'Design text-shadow effects — soft drop shadows, glows, long shadows and retro 3D — with live preview and copyable CSS.',
+  html: `
+    <div class="row"><label class="check">preset <select id="ts-p"><option value="">custom</option><option value="soft">soft drop</option><option value="glow">neon glow</option><option value="3d">retro 3D</option><option value="long">long shadow</option><option value="outline">outline</option></select></label>
+      <label class="check">text colour <input type="color" id="ts-tc" value="#ffffff"></label><label class="check">shadow colour <input type="color" id="ts-c" value="#000000"></label>
+      <label class="check">background <input type="color" id="ts-bg" value="#5a5fd4"></label></div>
+    <div class="rngs">${rng('ts-x','Offset x',-40,40,4)}${rng('ts-y','Offset y',-40,40,4)}${rng('ts-b','Blur',0,60,8)}${rng('ts-a','Opacity',0,100,45,1,'%')}</div>
+    <label class="lbl">Sample text</label><input id="ts-t" type="text" value="powertoy">
+    <div class="pv" id="ts-pvb"><div id="ts-pv" style="font:800 64px/1.1 system-ui,sans-serif;letter-spacing:-.02em">powertoy</div></div>
+    <label class="lbl" for="ts-out">CSS ${cpyBtn('#ts-out')}</label>
+    <textarea id="ts-out" readonly style="min-height:60px"></textarea>`,
+  wire(){
+    const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${+(a).toFixed(2)})`; };
+    const run = () => {
+      const p = $('#ts-p').value, c = $('#ts-c').value, a = rv('ts-a') / 100, x = rv('ts-x'), y = rv('ts-y'), b = rv('ts-b');
+      let sh;
+      if (p === 'glow') sh = [4, 12, 28].map(r => `0 0 ${r}px ${rgba(c, a)}`).join(', ');
+      else if (p === '3d') sh = Array.from({ length:6 }, (_, i) => `${i + 1}px ${i + 1}px 0 ${rgba(c, Math.max(.15, a))}`).join(', ');
+      else if (p === 'long') sh = Array.from({ length:24 }, (_, i) => `${i + 1}px ${i + 1}px 0 ${rgba(c, a * (1 - i / 24))}`).join(', ');
+      else if (p === 'outline') sh = [[-1,-1],[1,-1],[-1,1],[1,1],[0,2],[2,0],[0,-2],[-2,0]].map(([u, v]) => `${u}px ${v}px 0 ${rgba(c, 1)}`).join(', ');
+      else if (p === 'soft') sh = `0 1px 2px ${rgba(c, a * .6)}, 0 ${Math.abs(y) || 6}px ${b || 18}px ${rgba(c, a)}`;
+      else sh = `${x}px ${y}px ${b}px ${rgba(c, a)}`;
+      $('#ts-pv').style.textShadow = sh; $('#ts-pv').style.color = $('#ts-tc').value; $('#ts-pvb').style.background = $('#ts-bg').value;
+      $('#ts-pv').textContent = $('#ts-t').value || ' ';
+      $('#ts-out').value = `color: ${$('#ts-tc').value};\ntext-shadow: ${sh};`;
+    };
+    onAny(['ts-p','ts-tc','ts-c','ts-bg','ts-t'], run); wireRng(['ts-x','ts-y','ts-b','ts-a'], run);
+  }
+});
+
+/* ── glassmorphism ─────────────────────────────────────────── */
+tool({
+  id:'glass', name:'Glassmorphism', group:'Design',
+  blurb:'Frosted-glass panels: tune blur, tint, transparency, saturation and the hairline border over a busy background, then copy the CSS (with the -webkit- prefix Safari still needs).',
+  html: `
+    <div class="row"><label class="check">tint <input type="color" id="gl-c" value="#ffffff"></label></div>
+    <div class="rngs">${rng('gl-b','Blur',0,40,14,1,'px')}${rng('gl-a','Transparency',0,100,18,1,'%')}${rng('gl-s','Saturation',100,250,160,1,'%')}${rng('gl-r','Radius',0,48,18,1,'px')}${rng('gl-o','Border',0,100,30,1,'%')}</div>
+    <div class="pv glass-bg"><div id="gl-pv" style="width:260px;padding:22px;color:#fff;font:600 15px/1.45 system-ui"><div style="font-size:20px;margin-bottom:6px">Glass card</div>Backdrop blur makes the panel readable over anything behind it.</div></div>
+    <label class="lbl" for="gl-out">CSS ${cpyBtn('#gl-out')}</label>
+    <textarea id="gl-out" readonly style="min-height:110px"></textarea>`,
+  wire(){
+    const run = () => {
+      const n = parseInt($('#gl-c').value.slice(1), 16), rgb = `${n >> 16}, ${(n >> 8) & 255}, ${n & 255}`;
+      const css = { background:`rgba(${rgb}, ${(rv('gl-a') / 100).toFixed(2)})`, 'backdrop-filter':`blur(${rv('gl-b')}px) saturate(${rv('gl-s')}%)`, '-webkit-backdrop-filter':`blur(${rv('gl-b')}px) saturate(${rv('gl-s')}%)`,
+        'border-radius':`${rv('gl-r')}px`, border:`1px solid rgba(${rgb}, ${(rv('gl-o') / 100).toFixed(2)})`, 'box-shadow':'0 8px 32px rgba(0, 0, 0, 0.18)' };
+      Object.entries(css).forEach(([k, v]) => $('#gl-pv').style.setProperty(k, v));
+      $('#gl-out').value = Object.entries(css).map(([k, v]) => `${k}: ${v};`).join('\n');
+    };
+    onAny(['gl-c'], run); wireRng(['gl-b','gl-a','gl-s','gl-r','gl-o'], run);
+  }
+});
+
+/* ── neumorphism ───────────────────────────────────────────── */
+tool({
+  id:'neumorph', name:'Neumorphism', group:'Design',
+  blurb:'Soft-UI surfaces that look pressed into or raised out of the background: flat, concave, convex or inset, with light and dark shadows derived from one base colour.',
+  html: `
+    <div class="row"><label class="check">base colour <input type="color" id="nm-c" value="#e0e5ec"></label>
+      <div class="seg" id="nm-s"><button class="on" data-s="flat">Flat</button><button data-s="concave">Concave</button><button data-s="convex">Convex</button><button data-s="pressed">Pressed</button></div></div>
+    <div class="rngs">${rng('nm-sz','Size',60,260,150,1,'px')}${rng('nm-r','Radius',0,130,40,1,'px')}${rng('nm-d','Distance',2,40,14,1,'px')}${rng('nm-i','Intensity',5,50,18,1,'%')}${rng('nm-b','Blur',0,80,28,1,'px')}</div>
+    <div class="pv" id="nm-bg"><div id="nm-pv"></div></div>
+    <label class="lbl" for="nm-out">CSS ${cpyBtn('#nm-out')}</label>
+    <textarea id="nm-out" readonly style="min-height:90px"></textarea>`,
+  wire(){
+    const shade = (hex, f) => { const n = parseInt(hex.slice(1), 16); const ch = [n >> 16, (n >> 8) & 255, n & 255].map(c => Math.round(Math.min(255, Math.max(0, f > 0 ? c + (255 - c) * f : c * (1 + f)))));
+      return '#' + ch.map(hex2).join(''); };
+    const run = () => {
+      const c = $('#nm-c').value, st = segVal('#nm-s', 's'), d = rv('nm-d'), i = rv('nm-i') / 100, b = rv('nm-b');
+      const dark = shade(c, -i), light = shade(c, i), ins = st === 'pressed' ? 'inset ' : '';
+      const bg = st === 'concave' ? `linear-gradient(145deg, ${shade(c, -i / 3)}, ${shade(c, i / 3)})` : st === 'convex' ? `linear-gradient(145deg, ${shade(c, i / 3)}, ${shade(c, -i / 3)})` : c;
+      const css = { width:rv('nm-sz') + 'px', height:rv('nm-sz') + 'px', 'border-radius':rv('nm-r') + 'px', background:bg, 'box-shadow':`${ins}${d}px ${d}px ${b}px ${dark}, ${ins}-${d}px -${d}px ${b}px ${light}` };
+      $('#nm-bg').style.background = c; Object.entries(css).forEach(([k, v]) => $('#nm-pv').style.setProperty(k, v));
+      $('#nm-out').value = Object.entries(css).map(([k, v]) => `${k}: ${v};`).join('\n');
+    };
+    wireSeg('#nm-s', 's', run); onAny(['nm-c'], run); wireRng(['nm-sz','nm-r','nm-d','nm-i','nm-b'], run);
+  }
+});
+
+/* ── neo-brutalism ─────────────────────────────────────────── */
+tool({
+  id:'brutal', name:'Neo-brutalism', group:'Design',
+  blurb:'Bold, flat, unapologetic: thick borders, hard offset shadows and loud fills for buttons and cards — with a press-down hover state included in the CSS.',
+  html: `
+    <div class="row"><label class="check">fill <input type="color" id="nb-f" value="#ffd23f"></label><label class="check">ink <input type="color" id="nb-k" value="#111111"></label>
+      <label class="check">page <input type="color" id="nb-pg" value="#fff4e0"></label><label class="check">label <input id="nb-t" value="Get started" style="width:9rem"></label></div>
+    <div class="rngs">${rng('nb-w','Border',1,8,3,1,'px')}${rng('nb-o','Shadow offset',0,16,6,1,'px')}${rng('nb-r','Radius',0,24,4,1,'px')}${rng('nb-p','Padding',6,28,14,1,'px')}</div>
+    <div class="pv" id="nb-bg"><button type="button" id="nb-pv" class="nb-demo">Get started</button></div>
+    <label class="lbl" for="nb-out">CSS ${cpyBtn('#nb-out')}</label>
+    <textarea id="nb-out" readonly style="min-height:200px"></textarea>`,
+  wire(){
+    const st = document.createElement('style'); document.head.appendChild(st);
+    const run = () => {
+      const f = $('#nb-f').value, k = $('#nb-k').value, w = rv('nb-w'), o = rv('nb-o'), r = rv('nb-r'), p = rv('nb-p');
+      const css = `.btn {\n  font: 700 16px/1 system-ui, sans-serif;\n  padding: ${p}px ${Math.round(p * 1.7)}px;\n  color: ${k};\n  background: ${f};\n  border: ${w}px solid ${k};\n  border-radius: ${r}px;\n  box-shadow: ${o}px ${o}px 0 ${k};\n  cursor: pointer;\n  transition: transform .08s, box-shadow .08s;\n}\n.btn:hover { transform: translate(${Math.round(o / 3)}px, ${Math.round(o / 3)}px); box-shadow: ${o - Math.round(o / 3)}px ${o - Math.round(o / 3)}px 0 ${k}; }\n.btn:active { transform: translate(${o}px, ${o}px); box-shadow: 0 0 0 ${k}; }`;
+      st.textContent = css.replace(/\.btn/g, '#nb-pv'); $('#nb-bg').style.background = $('#nb-pg').value; $('#nb-pv').textContent = $('#nb-t').value;
+      $('#nb-out').value = css;
+    };
+    onAny(['nb-f','nb-k','nb-pg','nb-t'], run); wireRng(['nb-w','nb-o','nb-r','nb-p'], run);
+  }
+});
+
+/* ── CSS button ────────────────────────────────────────────── */
+tool({
+  id:'cssbtn', name:'CSS button', group:'Design',
+  blurb:'Build a button style — size, radius, colours, border, shadow and a hover/focus state with a sensible contrast check — and copy clean, accessible CSS.',
+  html: `
+    <div class="row"><label class="check">background <input type="color" id="bt-bg" value="#5a5fd4"></label><label class="check">text <input type="color" id="bt-fg" value="#ffffff"></label>
+      <label class="check">style <select id="bt-st"><option value="solid">solid</option><option value="outline">outline</option><option value="soft">soft</option><option value="gradient">gradient</option></select></label>
+      <label class="check">label <input id="bt-t" value="Save changes" style="width:9rem"></label></div>
+    <div class="rngs">${rng('bt-fs','Font size',11,24,15,1,'px')}${rng('bt-px','Padding x',6,48,20,1,'px')}${rng('bt-py','Padding y',4,24,10,1,'px')}${rng('bt-r','Radius',0,40,8,1,'px')}${rng('bt-sh','Shadow',0,24,4,1,'px')}</div>
+    <div class="pv"><button type="button" id="bt-pv">Save changes</button></div>
+    <div class="outs">${outRow('Contrast','bt-cr')}</div>
+    <label class="lbl" for="bt-out">CSS ${cpyBtn('#bt-out')}</label>
+    <textarea id="bt-out" readonly style="min-height:200px"></textarea>`,
+  wire(){
+    const st = document.createElement('style'); document.head.appendChild(st);
+    const mix = (hex, f) => { const n = parseInt(hex.slice(1), 16); return '#' + [n >> 16, (n >> 8) & 255, n & 255].map(c => hex2(Math.round(Math.max(0, Math.min(255, c * (1 - f)))))).join(''); };
+    const run = () => {
+      const bg = $('#bt-bg').value, fg = $('#bt-fg').value, s = $('#bt-st').value, sh = rv('bt-sh');
+      const base = s === 'outline' ? `  color: ${bg};\n  background: transparent;\n  border: 2px solid ${bg};` : s === 'soft' ? `  color: ${mix(bg, .35)};\n  background: ${bg}22;\n  border: 1px solid transparent;` :
+        s === 'gradient' ? `  color: ${fg};\n  background: linear-gradient(135deg, ${bg}, ${mix(bg, .3)});\n  border: 0;` : `  color: ${fg};\n  background: ${bg};\n  border: 1px solid ${mix(bg, .12)};`;
+      const hov = s === 'outline' ? `background: ${bg}; color: ${fg};` : s === 'soft' ? `background: ${bg}38;` : `background: ${mix(bg, .12)};`;
+      const css = `.button {\n  display: inline-flex;\n  align-items: center;\n  gap: .5em;\n  font: 600 ${rv('bt-fs')}px/1.2 system-ui, sans-serif;\n  padding: ${rv('bt-py')}px ${rv('bt-px')}px;\n${base}\n  border-radius: ${rv('bt-r')}px;\n${sh ? `  box-shadow: 0 ${Math.ceil(sh / 3)}px ${sh}px rgba(0, 0, 0, .18);\n` : ''}  cursor: pointer;\n  transition: background .15s, transform .05s;\n}\n.button:hover { ${hov} }\n.button:active { transform: translateY(1px); }\n.button:focus-visible { outline: 2px solid ${bg}; outline-offset: 2px; }`;
+      st.textContent = css.replace(/\.button/g, '#bt-pv'); $('#bt-pv').textContent = $('#bt-t').value;
+      $('#bt-out').value = css;
+      const lum = h => { const n = parseInt(h.slice(1), 16); return relLum(n >> 16, (n >> 8) & 255, n & 255); };
+      const [a, b] = s === 'outline' ? [bg, '#ffffff'] : s === 'soft' ? [mix(bg, .35), '#ffffff'] : [fg, bg];
+      const r = (Math.max(lum(a), lum(b)) + .05) / (Math.min(lum(a), lum(b)) + .05);
+      $('#bt-cr').textContent = `${r.toFixed(2)}:1 — ${r >= 7 ? 'AAA' : r >= 4.5 ? 'AA' : r >= 3 ? 'AA large text only' : 'fails WCAG'}`;
+    };
+    onAny(['bt-bg','bt-fg','bt-st','bt-t'], run); wireRng(['bt-fs','bt-px','bt-py','bt-r','bt-sh'], run);
+  }
+});
+
+/* ── blob ──────────────────────────────────────────────────── */
+function blobPath(n, rand, seed, size){
+  let s = seed >>> 0; const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  const c = size / 2, pts = Array.from({ length:n }, (_, i) => { const a = i / n * Math.PI * 2, r = c * (0.62 + (rnd() - 0.5) * rand * 0.6); return [c + Math.cos(a) * r, c + Math.sin(a) * r]; });
+  /* closed Catmull-Rom → cubic Béziers */
+  let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  for (let i = 0; i < n; i++){
+    const p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
+    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6], c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+    d += `C${c1.map(v => v.toFixed(1)).join(',')} ${c2.map(v => v.toFixed(1)).join(',')} ${p2.map(v => v.toFixed(1)).join(',')}`;
+  }
+  return d + 'Z';
+}
+tool({
+  id:'blob', name:'Blob shapes', group:'Design',
+  blurb:'Organic blob shapes for backgrounds and avatars: pick complexity and randomness, shuffle until you like it, then copy the SVG or download it.',
+  html: `
+    <div class="row"><label class="check">fill <input type="color" id="bl-c" value="#7c82f0"></label><label class="check">to <input type="color" id="bl-c2" value="#f06ab0"></label>
+      <label class="check"><input type="checkbox" id="bl-g" checked> gradient</label><button class="act" id="bl-new">Shuffle</button><button class="ghost" id="bl-dl">Download SVG</button></div>
+    <div class="rngs">${rng('bl-n','Points',3,12,6)}${rng('bl-r','Randomness',0,100,55,1,'%')}</div>
+    <div class="pv"><div id="bl-pv" style="width:240px;height:240px"></div></div>
+    <label class="lbl" for="bl-out">SVG ${cpyBtn('#bl-out')}</label>
+    <textarea id="bl-out" readonly style="min-height:110px"></textarea>`,
+  wire(){
+    let seed = 7;
+    const run = () => {
+      const d = blobPath(rv('bl-n'), rv('bl-r') / 100, seed, 200), g = $('#bl-g').checked;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">${g ? `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${$('#bl-c').value}"/><stop offset="1" stop-color="${$('#bl-c2').value}"/></linearGradient></defs>` : ''}<path d="${d}" fill="${g ? 'url(#g)' : $('#bl-c').value}"/></svg>`;
+      $('#bl-pv').innerHTML = svg.replace('width="200" height="200"', 'width="100%" height="100%"'); $('#bl-out').value = svg;
+    };
+    $('#bl-new').addEventListener('click', () => { seed = (Math.random() * 1e9) | 0; run(); });
+    $('#bl-dl').addEventListener('click', () => saveBlob(new Blob([$('#bl-out').value], { type:'image/svg+xml' }), 'blob.svg'));
+    onAny(['bl-c','bl-c2','bl-g'], run); wireRng(['bl-n','bl-r'], run);
+  }
+});
+
+/* ── fluid clamp() ─────────────────────────────────────────── */
+function clampCss(minPx, maxPx, vwMin, vwMax, root = 16){
+  const slope = (maxPx - minPx) / (vwMax - vwMin), icpt = minPx - slope * vwMin;
+  const r = v => +(v / root).toFixed(4);
+  return `clamp(${r(Math.min(minPx, maxPx))}rem, ${r(icpt)}rem + ${+(slope * 100).toFixed(4)}vw, ${r(Math.max(minPx, maxPx))}rem)`;
+}
+tool({
+  id:'clamp', name:'Fluid clamp()', group:'Design',
+  blurb:'Fluid type and spacing: give a size at a small and a large viewport and get the clamp() that scales linearly between them — in rem, so it respects the user’s font-size setting.',
+  html: `
+    <div class="row">
+      <label class="check">min size <input id="cl-a" type="number" value="18" style="width:4.5rem">px</label>
+      <label class="check">max size <input id="cl-b" type="number" value="40" style="width:4.5rem">px</label>
+      <label class="check">from viewport <input id="cl-v1" type="number" value="360" style="width:5rem">px</label>
+      <label class="check">to <input id="cl-v2" type="number" value="1280" style="width:5rem">px</label>
+      <label class="check">root <input id="cl-r" type="number" value="16" style="width:4rem">px</label>
+      <label class="check">property <input id="cl-p" value="font-size" style="width:8rem"></label>
+    </div>
+    <label class="lbl" for="cl-out">CSS ${cpyBtn('#cl-out')}</label>
+    <input id="cl-out" type="text" readonly>
+    <label class="lbl">At common widths</label>
+    <div class="reftable"><table><thead><tr><th>Viewport</th><th>Size</th><th>Preview</th></tr></thead><tbody id="cl-tb"></tbody></table></div>`,
+  wire(){
+    const run = () => {
+      const a = numIn('#cl-a'), b = numIn('#cl-b'), v1 = numIn('#cl-v1'), v2 = numIn('#cl-v2'), r = numIn('#cl-r') || 16;
+      if ([a, b, v1, v2].some(isNaN) || v1 === v2){ $('#cl-out').value = ''; return; }
+      $('#cl-out').value = `${$('#cl-p').value || 'font-size'}: ${clampCss(a, b, Math.min(v1, v2), Math.max(v1, v2), r)};`;
+      const at = w => Math.min(Math.max(a, b), Math.max(Math.min(a, b), a + (b - a) * (w - v1) / (v2 - v1)));
+      $('#cl-tb').innerHTML = [320, 375, 768, 1024, 1280, 1440, 1920].map(w => `<tr><td>${w}px</td><td>${at(w).toFixed(1)}px</td><td><span style="font-size:${Math.min(at(w), 48)}px;line-height:1.1">Aa</span></td></tr>`).join('');
+    };
+    onAny(['cl-a','cl-b','cl-v1','cl-v2','cl-r','cl-p'], run);
+  }
+});
+
+/* ── px ↔ rem ──────────────────────────────────────────────── */
+tool({
+  id:'pxrem', name:'px ↔ rem', group:'Design',
+  blurb:'Convert between px, rem, em, pt and percent at any root size — one value, or a whole list of px values pasted from a design file.',
+  html: `
+    <div class="row"><label class="check">root font size <input id="pr-r" type="number" value="16" style="width:4.5rem">px</label>
+      <label class="check">parent (for em) <input id="pr-p" type="number" value="16" style="width:4.5rem">px</label></div>
+    <label class="lbl">Values (px, rem, em, pt or % — one per line or comma-separated)</label>
+    <textarea id="pr-in" spellcheck="false" style="min-height:90px">12px, 14px, 16px, 1.5rem, 24pt, 125%</textarea>
+    <div class="reftable"><table><thead><tr><th>Input</th><th>px</th><th>rem</th><th>em</th><th>pt</th><th>%</th></tr></thead><tbody id="pr-tb"></tbody></table></div>
+    <label class="lbl" for="pr-out">As rem ${cpyBtn('#pr-out')}</label>
+    <input id="pr-out" type="text" readonly>`,
+  wire(){
+    const run = () => {
+      const R = numIn('#pr-r') || 16, P = numIn('#pr-p') || R, f = v => String(+v.toFixed(4));
+      const rows = $('#pr-in').value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean).map(s => {
+        const m = s.match(/^(-?[\d.]+)\s*(px|rem|em|pt|%)?$/i); if (!m) return [s, NaN];
+        const v = +m[1], u = (m[2] || 'px').toLowerCase();
+        return [s, u === 'px' ? v : u === 'rem' ? v * R : u === 'em' ? v * P : u === 'pt' ? v * 4 / 3 : v / 100 * P];
+      });
+      $('#pr-tb').innerHTML = rows.map(([s, px]) => isNaN(px) ? `<tr><td>${esc(s)}</td><td colspan="5">not a CSS length</td></tr>` :
+        `<tr><td><code>${esc(s)}</code></td><td>${f(px)}px</td><td>${f(px / R)}rem</td><td>${f(px / P)}em</td><td>${f(px * .75)}pt</td><td>${f(px / P * 100)}%</td></tr>`).join('');
+      $('#pr-out').value = rows.filter(r => !isNaN(r[1])).map(([, px]) => f(px / R) + 'rem').join(', ');
+    };
+    onAny(['pr-r','pr-p','pr-in'], run);
+  }
+});
+
+/* ── type scale ────────────────────────────────────────────── */
+const SCALES = [['1.067','Minor second'],['1.125','Major second'],['1.2','Minor third'],['1.25','Major third'],['1.333','Perfect fourth'],['1.414','Augmented fourth'],['1.5','Perfect fifth'],['1.618','Golden ratio']];
+tool({
+  id:'typescale', name:'Type scale', group:'Design',
+  blurb:'A modular type scale from a base size and a musical ratio (major third, perfect fourth, golden ratio…), previewed live and exported as CSS custom properties.',
+  html: `
+    <div class="row">
+      <label class="check">base <input id="tsc-b" type="number" value="16" style="width:4.5rem">px</label>
+      <label class="check">ratio <select id="tsc-r">${SCALES.map(([v, n]) => `<option value="${v}"${v === '1.25' ? ' selected' : ''}>${v} — ${n}</option>`).join('')}</select></label>
+      <label class="check">steps up <input id="tsc-u" type="number" min="1" max="10" value="6" style="width:4rem"></label>
+      <label class="check">steps down <input id="tsc-d" type="number" min="0" max="4" value="2" style="width:4rem"></label>
+      <label class="check"><input type="checkbox" id="tsc-rem" checked> rem</label>
+    </div>
+    <label class="lbl">Sample</label><input id="tsc-t" type="text" value="The quick brown fox">
+    <div id="tsc-pv" class="tscale"></div>
+    <label class="lbl" for="tsc-out">CSS ${cpyBtn('#tsc-out')}</label>
+    <textarea id="tsc-out" readonly style="min-height:160px"></textarea>`,
+  wire(){
+    const run = () => {
+      const b = numIn('#tsc-b') || 16, r = +$('#tsc-r').value, up = Math.min(10, Math.max(1, +$('#tsc-u').value || 6)), dn = Math.min(4, Math.max(0, +$('#tsc-d').value || 0)), rem = $('#tsc-rem').checked;
+      const names = i => i === 0 ? 'base' : i > 0 ? (['lg','xl','2xl','3xl','4xl','5xl','6xl','7xl','8xl','9xl'][i - 1]) : (['sm','xs','2xs','3xs'][-i - 1]);
+      const steps = []; for (let i = up; i >= -dn; i--) steps.push([i, b * r ** i]);
+      $('#tsc-pv').innerHTML = steps.map(([i, px]) => `<div><span class="k">${names(i)} · ${px.toFixed(1)}px</span><span style="font-size:${px}px;line-height:1.15">${esc($('#tsc-t').value)}</span></div>`).join('');
+      $('#tsc-out').value = `:root {\n${steps.map(([i, px]) => `  --text-${names(i)}: ${rem ? +(px / 16).toFixed(4) + 'rem' : +px.toFixed(2) + 'px'};`).join('\n')}\n}`;
+    };
+    onAny(['tsc-b','tsc-r','tsc-u','tsc-d','tsc-rem','tsc-t'], run);
+  }
+});
+
+/* ── spacing scale ─────────────────────────────────────────── */
+tool({
+  id:'spacing', name:'Spacing scale', group:'Design',
+  blurb:'Spacing tokens on a 4- or 8-point grid (linear, doubling or Fibonacci steps) as CSS variables, Tailwind-style config or plain values, with a visual ruler.',
+  html: `
+    <div class="row"><label class="check">base unit <input id="spc-b" type="number" value="4" style="width:4rem">px</label>
+      <label class="check">progression <select id="spc-m"><option value="t">t-shirt (0.5,1,1.5,2,3,4,6,8,12,16)</option><option value="lin">linear (1–12)</option><option value="dbl">doubling (1,2,4,8…)</option><option value="fib">Fibonacci</option></select></label>
+      <label class="check">output <select id="spc-o"><option value="css">CSS variables</option><option value="tw">Tailwind theme</option><option value="json">JSON tokens</option></select></label></div>
+    <div id="spc-pv" class="bars"></div>
+    <label class="lbl" for="spc-out">Tokens ${cpyBtn('#spc-out')}</label>
+    <textarea id="spc-out" readonly style="min-height:160px"></textarea>`,
+  wire(){
+    const run = () => {
+      const b = numIn('#spc-b') || 4, m = $('#spc-m').value;
+      const mult = m === 't' ? [0.5,1,1.5,2,3,4,6,8,12,16] : m === 'lin' ? [1,2,3,4,5,6,7,8,9,10,11,12] : m === 'dbl' ? [1,2,4,8,16,32,64] : [1,2,3,5,8,13,21,34];
+      const tok = mult.map((x, i) => [m === 't' ? ['3xs','2xs','xs','sm','md','lg','xl','2xl','3xl','4xl'][i] : String(i + 1), x * b]);
+      $('#spc-pv').innerHTML = tok.map(([k, v]) => `<div class="bar"><span class="bk">${k}</span><span class="bt" style="background:none"><i style="width:${Math.min(100, v / (tok[tok.length - 1][1]) * 100)}%"></i></span><span class="bv">${v}px · ${+(v / 16).toFixed(4)}rem</span></div>`).join('');
+      const o = $('#spc-o').value;
+      $('#spc-out').value = o === 'css' ? `:root {\n${tok.map(([k, v]) => `  --space-${k}: ${+(v / 16).toFixed(4)}rem; /* ${v}px */`).join('\n')}\n}` :
+        o === 'tw' ? `// tailwind.config.js\nmodule.exports = {\n  theme: {\n    extend: {\n      spacing: {\n${tok.map(([k, v]) => `        '${k}': '${+(v / 16).toFixed(4)}rem',`).join('\n')}\n      },\n    },\n  },\n};` :
+        JSON.stringify({ space: Object.fromEntries(tok.map(([k, v]) => [k, { value:`${v}px`, type:'spacing' }])) }, null, 2);
+    };
+    onAny(['spc-b','spc-m','spc-o'], run);
+  }
+});
+
+/* ── CSS grid ──────────────────────────────────────────────── */
+tool({
+  id:'cssgrid', name:'CSS grid', group:'Design',
+  blurb:'Lay out a CSS grid — columns, rows, gaps, fixed or fluid tracks, auto-fit responsive cards — and see the cells numbered before you copy the CSS.',
+  html: `
+    <div class="row">
+      <label class="check">mode <select id="cg-m"><option value="fixed">fixed columns</option><option value="auto">responsive auto-fit</option></select></label>
+      <label class="check">columns <input id="cg-c" type="number" min="1" max="12" value="3" style="width:4rem"></label>
+      <label class="check">rows <input id="cg-r" type="number" min="1" max="12" value="2" style="width:4rem"></label>
+      <label class="check">min card <input id="cg-min" type="number" value="220" style="width:5rem">px</label>
+      <label class="check">column gap <input id="cg-gx" type="number" value="16" style="width:4.5rem">px</label>
+      <label class="check">row gap <input id="cg-gy" type="number" value="16" style="width:4.5rem">px</label>
+    </div>
+    <label class="lbl">Column tracks (optional, e.g. “200px 1fr 2fr”)</label><input id="cg-t" type="text" placeholder="repeat(3, 1fr)">
+    <div class="pv" style="display:block"><div id="cg-pv"></div></div>
+    <label class="lbl" for="cg-out">CSS ${cpyBtn('#cg-out')}</label>
+    <textarea id="cg-out" readonly style="min-height:110px"></textarea>`,
+  wire(){
+    const run = () => {
+      const m = $('#cg-m').value, c = Math.max(1, +$('#cg-c').value || 1), r = Math.max(1, +$('#cg-r').value || 1);
+      const cols = m === 'auto' ? `repeat(auto-fit, minmax(min(${+$('#cg-min').value || 200}px, 100%), 1fr))` : ($('#cg-t').value.trim() || `repeat(${c}, minmax(0, 1fr))`);
+      const css = { display:'grid', 'grid-template-columns':cols, ...(m === 'fixed' ? { 'grid-template-rows':`repeat(${r}, auto)` } : {}), 'column-gap':(+$('#cg-gx').value || 0) + 'px', 'row-gap':(+$('#cg-gy').value || 0) + 'px' };
+      const pv = $('#cg-pv'); pv.removeAttribute('style'); Object.entries(css).forEach(([k, v]) => pv.style.setProperty(k, v));
+      pv.innerHTML = Array.from({ length: m === 'auto' ? 7 : c * r }, (_, i) => `<div class="cg-cell">${i + 1}</div>`).join('');
+      $('#cg-out').value = `.grid {\n${Object.entries(css).map(([k, v]) => `  ${k}: ${v};`).join('\n')}\n}`;
+    };
+    onAny(['cg-m','cg-c','cg-r','cg-min','cg-gx','cg-gy','cg-t'], run);
+  }
+});
+
+/* ── SVG optimizer ─────────────────────────────────────────── */
+const SVG_DEFAULTS = { 'fill-opacity':'1', 'stroke-opacity':'1', opacity:'1', 'stroke-width':'1', 'stroke-dasharray':'none', 'fill-rule':'nonzero', 'stroke-linecap':'butt', 'stroke-linejoin':'miter', 'stroke-miterlimit':'4', visibility:'visible', display:'inline', 'clip-rule':'nonzero' };
+const SVG_EDITOR_NS = /^(inkscape|sodipodi|sketch|figma|serif|adobe|i|x|graph|a|krita|bx|vectornator|dc|cc|rdf)$/;
+function svgOptimize(src, o){
+  const doc = new DOMParser().parseFromString(src, 'image/svg+xml');
+  if (doc.querySelector('parsererror')) throw new Error('Not valid SVG/XML: ' + doc.querySelector('parsererror').textContent.replace(/\s+/g, ' ').slice(0, 160));
+  const root = doc.documentElement; if (root.localName !== 'svg') throw new Error('The root element is not <svg>');
+  const num = s => s.replace(/-?(?:\d*\.\d+|\d+\.?)(?:e[-+]?\d+)?/gi, m => { let v = String(+(+m).toFixed(o.prec)); if (v === '-0') v = '0'; return v.replace(/^(-?)0\./, '$1.'); });
+  const refs = new Set(); doc.querySelectorAll('*').forEach(el => { for (const a of el.attributes){ for (const m of a.value.matchAll(/url\(\s*['"]?#([^'")\s]+)|^#(.+)$/g)) refs.add(m[1] || m[2]); } });
+  doc.querySelectorAll('style').forEach(st => { for (const m of st.textContent.matchAll(/#([\w-]+)/g)) refs.add(m[1]); });
+  const walk = n => {
+    for (const c of [...n.childNodes]){
+      if (c.nodeType === 8 || c.nodeType === 7){ c.remove(); continue; }
+      if (c.nodeType === 3){ if (!c.nodeValue.trim() && !(n.localName === 'text' || n.localName === 'tspan')) c.remove(); continue; }
+      if (c.nodeType !== 1) continue;
+      const pre = c.prefix || (c.nodeName.includes(':') ? c.nodeName.split(':')[0] : '');
+      if (/^(metadata)$/.test(c.localName) || (pre && SVG_EDITOR_NS.test(pre)) || (!o.keepTitle && /^(title|desc)$/.test(c.localName))){ c.remove(); continue; }
+      for (const a of [...c.attributes]){
+        const ap = a.prefix || (a.name.includes(':') ? a.name.split(':')[0] : '');
+        if (ap && ap !== 'xlink' && ap !== 'xml' && (SVG_EDITOR_NS.test(ap) || ap === 'xmlns' && SVG_EDITOR_NS.test(a.name.split(':')[1]))){ c.removeAttribute(a.name); continue; }
+        if (SVG_DEFAULTS[a.name] === a.value.trim()){ c.removeAttribute(a.name); continue; }
+        if (a.name === 'id' && o.ids && !refs.has(a.value)){ c.removeAttribute('id'); continue; }
+        if (/^(d|points|transform|viewBox|x|y|x1|x2|y1|y2|cx|cy|r|rx|ry|width|height|stroke-width|offset|font-size)$/.test(a.name)) c.setAttribute(a.name, num(a.value).replace(/\s+/g, ' ').replace(/\s?([,])\s?/g, '$1').trim());
+        if (a.name === 'd') c.setAttribute('d', c.getAttribute('d').replace(/\s*([a-zA-Z])\s*/g, '$1').replace(/\s*,\s*/g, ','));
+      }
+      walk(c);
+      if (/^(g|defs)$/.test(c.localName) && !c.childNodes.length && !c.attributes.length) c.remove();
+    }
+  };
+  walk(root);
+  for (const a of [...root.attributes]) if (/^xmlns:/.test(a.name) && a.name !== 'xmlns:xlink' && SVG_EDITOR_NS.test(a.name.slice(6))) root.removeAttribute(a.name);
+  if (o.dims && root.getAttribute('viewBox')){ root.removeAttribute('width'); root.removeAttribute('height'); }
+  root.removeAttribute('version'); root.removeAttribute('xml:space');
+  return new XMLSerializer().serializeToString(root).replace(/>\s+</g, '><').replace(/ xmlns:xlink="http:\/\/www\.w3\.org\/1999\/xlink"/, m => /xlink:/.test(src) ? m : '');
+}
+tool({
+  id:'svgopt', name:'SVG optimizer', group:'Design',
+  blurb:'Shrink SVGs from Figma, Illustrator or Inkscape: drop editor metadata, comments and defaults, round coordinates, remove unused ids — with a before/after preview and the byte savings.',
+  html: `
+    <div class="row">
+      <label class="check">decimals <input id="so-p" type="number" min="0" max="6" value="2" style="width:4rem"></label>
+      <label class="check"><input type="checkbox" id="so-id" checked> remove unused ids</label>
+      <label class="check"><input type="checkbox" id="so-t"> keep &lt;title&gt;/&lt;desc&gt;</label>
+      <label class="check"><input type="checkbox" id="so-wh"> drop width/height (keep viewBox)</label>
+      <button class="ghost" id="so-dl">Download</button>
+    </div>
+    <div class="drop" id="so-drop" style="padding:1rem">Drop an .svg file, or paste below</div><input type="file" id="so-file" accept=".svg,image/svg+xml" style="display:none">
+    <label class="lbl">SVG</label>
+    <textarea id="so-in" spellcheck="false" style="min-height:150px"><?xml version="1.0" encoding="UTF-8"?>
+<!-- Generator: Adobe Illustrator 27.0 -->
+<svg version="1.1" id="Layer_1" xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" x="0px" y="0px" width="120px" height="120px" viewBox="0 0 120 120" xml:space="preserve">
+  <metadata>stuff</metadata>
+  <g id="Group_1" inkscape:label="Layer">
+    <circle fill="#5A5FD4" fill-opacity="1" stroke-width="1" cx="60.000000" cy="60.000000" r="50.123456"/>
+    <path id="path42" fill="#FFFFFF" d="M 40.000 60.000 L 55.000 75.000 L 82.500 45.250"/>
+  </g>
+</svg></textarea>
+    <div class="err" id="so-err"></div>
+    <label class="lbl" for="so-out">Optimized <span class="hint" id="so-sz"></span> ${cpyBtn('#so-out')}</label>
+    <textarea id="so-out" readonly style="min-height:110px"></textarea>
+    <div class="split2"><div><label class="lbl">Before</label><div class="pv svgpv" id="so-a"></div></div><div><label class="lbl">After</label><div class="pv svgpv" id="so-b"></div></div></div>`,
+  wire(){
+    const show = (el, s) => { el.innerHTML = ''; const i = new Image(); i.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s); i.alt = ''; el.appendChild(i); };
+    const run = () => {
+      $('#so-err').textContent = ''; const v = $('#so-in').value.trim(); if (!v){ $('#so-out').value = ''; return; }
+      try {
+        const out = svgOptimize(v, { prec: Math.max(0, Math.min(6, +$('#so-p').value || 0)), ids:$('#so-id').checked, keepTitle:$('#so-t').checked, dims:$('#so-wh').checked });
+        $('#so-out').value = out; const a = te.encode(v).length, b = te.encode(out).length;
+        $('#so-sz').textContent = `${humanBytes(a)} → ${humanBytes(b)} (−${Math.round((1 - b / a) * 100)}%)`;
+        show($('#so-a'), v); show($('#so-b'), out);
+      } catch (e){ $('#so-err').textContent = e.message; $('#so-out').value = ''; }
+    };
+    wireDrop('#so-drop', '#so-file', async ([f]) => { $('#so-in').value = await f.text(); run(); });
+    $('#so-dl').addEventListener('click', () => $('#so-out').value && saveBlob(new Blob([$('#so-out').value], { type:'image/svg+xml' }), 'optimized.svg'));
+    onAny(['so-p','so-id','so-t','so-wh','so-in'], run);
+  }
+});
+
+/* ── SVG → PNG ─────────────────────────────────────────────── */
+function svgSize(src){
+  const doc = new DOMParser().parseFromString(src, 'image/svg+xml'), r = doc.documentElement;
+  if (doc.querySelector('parsererror') || r.localName !== 'svg') throw new Error('Not a valid SVG');
+  const vb = (r.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+  const len = a => { const v = r.getAttribute(a); return v && /^[\d.]+(px)?$/.test(v.trim()) ? parseFloat(v) : null; };
+  let w = len('width'), h = len('height');
+  if (vb.length === 4 && vb.every(isFinite)){ if (!w && !h){ w = vb[2]; h = vb[3]; } else if (!w) w = h * vb[2] / vb[3]; else if (!h) h = w * vb[3] / vb[2]; }
+  return [w || 300, h || 150];
+}
+tool({
+  id:'svg2png', name:'SVG → PNG', group:'Design',
+  blurb:'Render an SVG to PNG, WebP or JPEG at any size — 1×, 2×, 4× or an exact width — with a transparent or solid background. Good for app icons, social cards and places that refuse SVG.',
+  html: `
+    <div class="drop" id="sp2-drop" style="padding:1rem">Drop an .svg file, or paste below</div><input type="file" id="sp2-file" accept=".svg,image/svg+xml" style="display:none">
+    <label class="lbl">SVG</label>
+    <textarea id="sp2-in" spellcheck="false" style="min-height:110px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#5a5fd4"/><path d="M20 33l8 8 16-18" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg></textarea>
+    <div class="row">
+      <label class="check">size <select id="sp2-s"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option><option value="w">exact width…</option></select></label>
+      <label class="check" id="sp2-wb" style="display:none">width <input id="sp2-w" type="number" value="512" style="width:5rem">px</label>
+      <label class="check">format <select id="sp2-f"><option value="png">PNG</option><option value="webp">WebP</option><option value="jpeg">JPEG</option></select></label>
+      <label class="check"><input type="checkbox" id="sp2-bgon"> background <input type="color" id="sp2-bg" value="#ffffff"></label>
+      <button class="act" id="sp2-go">Download</button>
+    </div>
+    <div class="err" id="sp2-err"></div><p class="hint" id="sp2-info"></p>
+    <div class="pv checker"><canvas id="sp2-cv" style="max-width:100%;max-height:320px"></canvas></div>`,
+  wire(){
+    const render = async () => {
+      $('#sp2-err').textContent = ''; $('#sp2-wb').style.display = $('#sp2-s').value === 'w' ? '' : 'none';
+      const src = $('#sp2-in').value.trim(); if (!src) return null;
+      try {
+        let [w, h] = svgSize(src); const s = $('#sp2-s').value, sc = s === 'w' ? (numIn('#sp2-w') || w) / w : +s;
+        const W = Math.max(1, Math.round(w * sc)), H = Math.max(1, Math.round(h * sc));
+        if (W * H > 64e6) throw new Error('That is over 64 megapixels — pick a smaller size');
+        const fixed = src.includes('xmlns=') ? src : src.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+        const img = await loadImage('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(fixed));
+        const cv = $('#sp2-cv'); cv.width = W; cv.height = H; const ctx = cv.getContext('2d');
+        if ($('#sp2-bgon').checked || $('#sp2-f').value === 'jpeg'){ ctx.fillStyle = $('#sp2-bgon').checked ? $('#sp2-bg').value : '#ffffff'; ctx.fillRect(0, 0, W, H); }
+        ctx.drawImage(img, 0, 0, W, H);
+        $('#sp2-info').textContent = `${W} × ${H} px`; return cv;
+      } catch (e){ $('#sp2-err').textContent = e.message; return null; }
+    };
+    wireDrop('#sp2-drop', '#sp2-file', async ([f]) => { $('#sp2-in').value = await f.text(); render(); });
+    onAny(['sp2-in','sp2-s','sp2-w','sp2-f','sp2-bgon','sp2-bg'], render);
+    $('#sp2-go').addEventListener('click', async () => { const cv = await render(); if (!cv) return; const f = $('#sp2-f').value;
+      cv.toBlob(b => saveBlob(b, `image-${cv.width}x${cv.height}.${f === 'jpeg' ? 'jpg' : f}`), 'image/' + f, .92); });
+  }
+});
+
+/* ── colour-blindness simulator ────────────────────────────── */
+const CVD = {
+  protanopia:   [[0.152286,1.052583,-0.204868],[0.114503,0.786281,0.099216],[-0.003882,-0.048116,1.051998]],
+  deuteranopia: [[0.367322,0.860646,-0.227968],[0.280085,0.672501,0.047413],[-0.011820,0.042940,0.968881]],
+  tritanopia:   [[1.255528,-0.076749,-0.178779],[-0.078411,0.930809,0.147602],[0.004733,0.691367,0.303900]],
+};
+const CVD_NAMES = { protanopia:'Protanopia (no red cones, ~1% of men)', deuteranopia:'Deuteranopia (no green cones, ~1% of men)', tritanopia:'Tritanopia (no blue cones, rare)', achromatopsia:'Achromatopsia (no colour)' };
+const toLin = Array.from({ length:256 }, (_, c) => srgbLin(c));
+const fromLin = v => { v = Math.max(0, Math.min(1, v)); return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)); };
+function cvdPixel(r, g, b, kind){
+  const R = toLin[r], G = toLin[g], B = toLin[b];
+  if (kind === 'achromatopsia'){ const y = fromLin(0.2126 * R + 0.7152 * G + 0.0722 * B); return [y, y, y]; }
+  const m = CVD[kind]; return [fromLin(m[0][0] * R + m[0][1] * G + m[0][2] * B), fromLin(m[1][0] * R + m[1][1] * G + m[1][2] * B), fromLin(m[2][0] * R + m[2][1] * G + m[2][2] * B)];
+}
+tool({
+  id:'cblind', name:'Colour-blindness check', group:'Design',
+  blurb:'See a palette or a screenshot the way people with protanopia, deuteranopia, tritanopia or achromatopsia do (Machado 2009 model) — and catch colour pairs that collapse into each other.',
+  html: `
+    <label class="lbl">Palette (hex colours)</label>
+    <input id="cb-p" type="text" value="#d62728 #2ca02c #1f77b4 #ff7f0e #9467bd #8c564b">
+    <div id="cb-sw" class="cvd"></div>
+    <p class="hint" id="cb-warn"></p>
+    <div class="drop" id="cb-drop" style="padding:1rem">…or drop a screenshot / image to simulate</div><input type="file" id="cb-file" accept="image/*" style="display:none">
+    <div id="cb-imgs" class="cvd-imgs"></div>`,
+  wire(){
+    const kinds = ['normal', ...Object.keys(CVD_NAMES)];
+    const run = () => {
+      const cols = ($('#cb-p').value.match(/#?[0-9a-f]{6}\b|#[0-9a-f]{3}\b/gi) || []).map(h => { h = h.replace('#', ''); if (h.length === 3) h = [...h].map(c => c + c).join(''); const n = parseInt(h, 16); return [n >> 16, (n >> 8) & 255, n & 255]; });
+      const sims = kinds.map(k => cols.map(c => k === 'normal' ? c : cvdPixel(...c, k)));
+      $('#cb-sw').innerHTML = kinds.map((k, i) => `<div class="cvd-row"><span class="k">${k === 'normal' ? 'Normal vision' : CVD_NAMES[k]}</span><span>${sims[i].map(c => `<i style="background:rgb(${c})" title="${rgbToHex(...c)}"></i>`).join('')}</span></div>`).join('');
+      const lab = ([r, g, b]) => { const f = t => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116; const R = toLin[r], G = toLin[g], B = toLin[b];
+        const x = f((0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047), y = f(0.2126 * R + 0.7152 * G + 0.0722 * B), z = f((0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883); return [116 * y - 16, 500 * (x - y), 200 * (y - z)]; };
+      const warn = [];
+      kinds.slice(1, 4).forEach((k, ki) => { const s = sims[ki + 1];
+        for (let i = 0; i < s.length; i++) for (let j = i + 1; j < s.length; j++){ const a = lab(s[i]), b = lab(s[j]); const d = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+          if (d < 12) warn.push(`${rgbToHex(...cols[i])} and ${rgbToHex(...cols[j])} look alike with ${k} (ΔE ${d.toFixed(1)})`); } });
+      $('#cb-warn').textContent = warn.length ? '⚠ ' + warn.join(' · ') : cols.length > 1 ? '✓ No pair drops below ΔE 12 for the three common types.' : '';
+    };
+    wireDrop('#cb-drop', '#cb-file', async ([f]) => {
+      const img = await fileImage(f), sc = Math.min(1, 520 / img.naturalWidth), W = Math.round(img.naturalWidth * sc), H = Math.round(img.naturalHeight * sc);
+      const src = document.createElement('canvas'); src.width = W; src.height = H; const sx = src.getContext('2d'); sx.drawImage(img, 0, 0, W, H);
+      const base = sx.getImageData(0, 0, W, H); $('#cb-imgs').innerHTML = '';
+      for (const k of kinds){
+        const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const d = new ImageData(new Uint8ClampedArray(base.data), W, H);
+        if (k !== 'normal') for (let i = 0; i < d.data.length; i += 4){ const [r, g, b] = cvdPixel(d.data[i], d.data[i + 1], d.data[i + 2], k); d.data[i] = r; d.data[i + 1] = g; d.data[i + 2] = b; }
+        cv.getContext('2d').putImageData(d, 0, 0);
+        const fig = document.createElement('figure'); fig.append(cv); const cap = document.createElement('figcaption'); cap.textContent = k === 'normal' ? 'Normal vision' : CVD_NAMES[k]; fig.append(cap); $('#cb-imgs').append(fig);
+      }
+    });
+    onAny(['cb-p'], run);
+  }
+});
+
+/* ── CSS patterns ──────────────────────────────────────────── */
+function cssPattern(kind, a, b, s, t){
+  const h = s / 2;
+  switch (kind){
+    case 'stripes': return { bg:`repeating-linear-gradient(90deg, ${a} 0 ${t}px, ${b} ${t}px ${s}px)` };
+    case 'diagonal': return { bg:`repeating-linear-gradient(45deg, ${a} 0 ${t}px, ${b} ${t}px ${s}px)` };
+    case 'dots': return { bg:`radial-gradient(${a} ${t / 2}px, transparent ${t / 2 + 0.5}px) 0 0 / ${s}px ${s}px, ${b}` };
+    case 'polka': return { bg:`radial-gradient(${a} ${t / 2}px, transparent ${t / 2 + 0.5}px) 0 0 / ${s}px ${s}px, radial-gradient(${a} ${t / 2}px, transparent ${t / 2 + 0.5}px) ${h}px ${h}px / ${s}px ${s}px, ${b}` };
+    case 'grid': return { bg:`linear-gradient(${a} ${t}px, transparent ${t}px) 0 0 / ${s}px ${s}px, linear-gradient(90deg, ${a} ${t}px, transparent ${t}px) 0 0 / ${s}px ${s}px, ${b}` };
+    case 'checks': return { bg:`conic-gradient(${a} 25%, ${b} 0 50%, ${a} 0 75%, ${b} 0) 0 0 / ${s}px ${s}px` };
+    case 'zigzag': return { bg:`linear-gradient(135deg, ${a} 25%, transparent 25%) -${h}px 0 / ${s}px ${s}px, linear-gradient(225deg, ${a} 25%, transparent 25%) -${h}px 0 / ${s}px ${s}px, linear-gradient(315deg, ${a} 25%, transparent 25%) 0 0 / ${s}px ${s}px, linear-gradient(45deg, ${a} 25%, ${b} 25%) 0 0 / ${s}px ${s}px` };
+    case 'cross': return { bg:`radial-gradient(circle, transparent 20%, ${b} 20%, ${b} 80%, transparent 80%, transparent) 0 0 / ${s}px ${s}px, radial-gradient(circle, transparent 20%, ${b} 20%, ${b} 80%, transparent 80%, transparent) ${h}px ${h}px / ${s}px ${s}px, linear-gradient(${a} ${t}px, transparent ${t}px) 0 -${t / 2}px / ${h}px ${h}px, linear-gradient(90deg, ${a} ${t}px, ${b} ${t}px) -${t / 2}px 0 / ${h}px ${h}px` };
+    case 'triangles': return { bg:`linear-gradient(45deg, ${a} 50%, ${b} 50%) 0 0 / ${s}px ${s}px` };
+    default: return { bg:b };
+  }
+}
+tool({
+  id:'pattern', name:'CSS patterns', group:'Design',
+  blurb:'Pure-CSS background patterns — stripes, diagonals, dots, polka, grid, checks, zigzag, cross and triangles — built from gradients, so they are a few bytes and scale crisply.',
+  html: `
+    <div class="row"><label class="check">pattern <select id="pt-k">${['stripes','diagonal','dots','polka','grid','checks','zigzag','cross','triangles'].map(k => `<option>${k}</option>`).join('')}</select></label>
+      <label class="check">ink <input type="color" id="pt-a" value="#5a5fd4"></label><label class="check">background <input type="color" id="pt-b" value="#eef0ff"></label></div>
+    <div class="rngs">${rng('pt-s','Size',6,120,28,1,'px')}${rng('pt-t','Thickness / dot',1,40,6,1,'px')}</div>
+    <div class="pv" style="display:block;padding:0"><div id="pt-pv" style="height:220px;border-radius:var(--radius)"></div></div>
+    <label class="lbl" for="pt-out">CSS ${cpyBtn('#pt-out')}</label>
+    <textarea id="pt-out" readonly style="min-height:90px"></textarea>`,
+  wire(){
+    const run = () => { const p = cssPattern($('#pt-k').value, $('#pt-a').value, $('#pt-b').value, rv('pt-s'), rv('pt-t'));
+      $('#pt-pv').style.background = p.bg; $('#pt-out').value = `background: ${p.bg};`; };
+    onAny(['pt-k','pt-a','pt-b'], run); wireRng(['pt-s','pt-t'], run);
+  }
+});
+
+/* ── noise texture ─────────────────────────────────────────── */
+tool({
+  id:'noise', name:'Noise texture', group:'Design',
+  blurb:'Grain and noise overlays: an SVG feTurbulence texture that costs a few hundred bytes as a CSS data URI, or a random-pixel PNG tile — tune frequency, octaves and opacity over any colour.',
+  html: `
+    <div class="row"><div class="seg" id="nz-m"><button class="on" data-m="svg">SVG turbulence</button><button data-m="png">PNG grain</button></div>
+      <label class="check">base <input type="color" id="nz-c" value="#5a5fd4"></label><label class="check"><input type="checkbox" id="nz-mono" checked> monochrome</label>
+      <button class="ghost" id="nz-dl">Download</button></div>
+    <div class="rngs">${rng('nz-f','Frequency',10,200,65,1,'%')}${rng('nz-o','Octaves',1,6,3)}${rng('nz-a','Opacity',2,100,35,1,'%')}${rng('nz-s','Tile',64,512,200,8,'px')}</div>
+    <div class="pv" style="display:block;padding:0"><div id="nz-pv" style="height:240px;border-radius:var(--radius)"></div></div>
+    <label class="lbl" for="nz-out">CSS <span class="hint" id="nz-sz"></span> ${cpyBtn('#nz-out')}</label>
+    <textarea id="nz-out" readonly style="min-height:110px"></textarea>`,
+  wire(){
+    let png = null;
+    const run = () => {
+      const m = segVal('#nz-m', 'm'), a = rv('nz-a') / 100, s = rv('nz-s'), c = $('#nz-c').value;
+      let url;
+      if (m === 'svg'){
+        const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${s}' height='${s}'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='${(rv('nz-f') / 100).toFixed(2)}' numOctaves='${rv('nz-o')}' stitchTiles='stitch'/>${$('#nz-mono').checked ? "<feColorMatrix type='saturate' values='0'/>" : ''}</filter><rect width='100%' height='100%' filter='url(#n)' opacity='${a.toFixed(2)}'/></svg>`;
+        url = `url("data:image/svg+xml,${svg.replace(/</g, '%3C').replace(/>/g, '%3E').replace(/#/g, '%23').replace(/"/g, "'")}")`; png = null;
+      } else {
+        const cv = document.createElement('canvas'); cv.width = cv.height = s; const ctx = cv.getContext('2d'), d = ctx.createImageData(s, s);
+        for (let i = 0; i < d.data.length; i += 4){ const v = Math.random() * 255; d.data[i] = v; d.data[i + 1] = $('#nz-mono').checked ? v : Math.random() * 255; d.data[i + 2] = $('#nz-mono').checked ? v : Math.random() * 255; d.data[i + 3] = 255 * a; }
+        ctx.putImageData(d, 0, 0); png = cv; url = `url("${cv.toDataURL('image/png')}")`;
+      }
+      $('#nz-pv').style.background = `${url}, ${c}`;
+      $('#nz-out').value = `background-color: ${c};\nbackground-image: ${url};`;
+      $('#nz-sz').textContent = `(${humanBytes(url.length)})`;
+    };
+    $('#nz-dl').addEventListener('click', () => { if (png) png.toBlob(b => saveBlob(b, 'noise.png')); else { const m = $('#nz-out').value.match(/data:image\/svg\+xml,([^"]+)/); if (m) saveBlob(new Blob([decodeURIComponent(m[1])], { type:'image/svg+xml' }), 'noise.svg'); } });
+    wireSeg('#nz-m', 'm', run); onAny(['nz-c','nz-mono'], run); wireRng(['nz-f','nz-o','nz-a','nz-s'], run);
+  }
+});
+
+/* ── mesh gradient ─────────────────────────────────────────── */
+tool({
+  id:'mesh', name:'Mesh gradient', group:'Design',
+  blurb:'Soft multi-colour “mesh” backgrounds made of layered radial gradients — pick colours, shuffle positions until it looks right, and copy CSS that works in every browser.',
+  html: `
+    <div class="row"><label class="check">base <input type="color" id="mg-bg" value="#0f172a"></label>
+      ${[['#7c82f0'],['#f06ab0'],['#22d3ee'],['#fbbf24'],['#34d399']].map(([c], i) => `<label class="check"><input type="checkbox" id="mg-on${i}"${i < 4 ? ' checked' : ''}><input type="color" id="mg-c${i}" value="${c}"></label>`).join('')}
+      <button class="act" id="mg-new">Shuffle</button></div>
+    <div class="rngs">${rng('mg-sp','Spread',20,80,50,1,'%')}</div>
+    <div class="pv" style="display:block;padding:0"><div id="mg-pv" style="height:260px;border-radius:var(--radius)"></div></div>
+    <label class="lbl" for="mg-out">CSS ${cpyBtn('#mg-out')}</label>
+    <textarea id="mg-out" readonly style="min-height:120px"></textarea>`,
+  wire(){
+    let pos = [[12, 18], [86, 10], [78, 86], [18, 82], [50, 50]];
+    const run = () => {
+      const sp = rv('mg-sp'), layers = pos.map((p, i) => $('#mg-on' + i).checked ? `radial-gradient(at ${p[0]}% ${p[1]}%, ${$('#mg-c' + i).value} 0px, transparent ${sp}%)` : null).filter(Boolean);
+      const css = `background-color: ${$('#mg-bg').value};\nbackground-image:\n  ${layers.join(',\n  ')};`;
+      $('#mg-pv').style.backgroundColor = $('#mg-bg').value; $('#mg-pv').style.backgroundImage = layers.join(', ') || 'none';
+      $('#mg-out').value = css;
+    };
+    $('#mg-new').addEventListener('click', () => { pos = pos.map(() => [Math.round(Math.random() * 100), Math.round(Math.random() * 100)]); run(); });
+    onAny(['mg-bg', ...[0,1,2,3,4].flatMap(i => ['mg-on' + i, 'mg-c' + i])], run); wireRng(['mg-sp'], run);
+  }
+});
+
+/* ── font inspector ────────────────────────────────────────── */
+async function fontParse(u){
+  const dv = new DataView(u.buffer, u.byteOffset, u.byteLength), tag = o => td.decode(u.subarray(o, o + 4));
+  const flavor = tag(0); const tables = {};
+  if (flavor === 'wOF2') return { flavor:'WOFF2', tables:null };
+  if (flavor === 'wOFF'){
+    const n = dv.getUint16(12);
+    for (let i = 0; i < n; i++){ const e = 44 + i * 20, off = dv.getUint32(e + 4), comp = dv.getUint32(e + 8), orig = dv.getUint32(e + 12);
+      const raw = u.subarray(off, off + comp); tables[tag(e)] = comp < orig ? await streamBytes(raw, new DecompressionStream('deflate')) : raw; }
+  } else if (flavor === '\0\x01\0\0' || flavor === 'OTTO' || flavor === 'true'){
+    const n = dv.getUint16(4); for (let i = 0; i < n; i++){ const e = 12 + i * 16; tables[tag(e)] = u.subarray(dv.getUint32(e + 8), dv.getUint32(e + 8) + dv.getUint32(e + 12)); }
+  } else if (flavor === 'ttcf') return { flavor:'TrueType Collection', tables:null };
+  else throw new Error('Not a TTF, OTF, WOFF or WOFF2 font');
+  const D = t => new DataView(t.buffer, t.byteOffset, t.byteLength), info = { flavor: flavor === 'wOFF' ? 'WOFF' : flavor === 'OTTO' ? 'OpenType (CFF)' : 'TrueType', tables:Object.keys(tables).sort(), names:{} };
+  if (tables.name){ const t = tables.name, d = D(t), cnt = d.getUint16(2), so = d.getUint16(4);
+    for (let i = 0; i < cnt; i++){ const r = 6 + i * 12, pid = d.getUint16(r), eid = d.getUint16(r + 2), lang = d.getUint16(r + 4), nid = d.getUint16(r + 6), len = d.getUint16(r + 8), off = d.getUint16(r + 10);
+      const b = t.subarray(so + off, so + off + len); let s;
+      if (pid === 3 || pid === 0){ s = ''; for (let k = 0; k + 1 < b.length; k += 2) s += String.fromCharCode((b[k] << 8) | b[k + 1]); }
+      else if (pid === 1 && eid === 0) s = [...b].map(c => String.fromCharCode(c)).join(''); else continue;
+      if (!(nid in info.names) || (pid === 3 && (lang === 0x409))) info.names[nid] = s; } }
+  if (tables.maxp) info.glyphs = D(tables.maxp).getUint16(4);
+  if (tables.head){ const d = D(tables.head); info.upm = d.getUint16(18); const mac = Number(d.getBigUint64(28)); info.modified = new Date((mac - 2082844800) * 1000); }
+  if (tables['OS/2']){ const d = D(tables['OS/2']); info.weight = d.getUint16(4); info.width = d.getUint16(6); info.fsType = d.getUint16(8); }
+  if (tables.post){ const d = D(tables.post); info.italic = d.getInt32(4) / 65536; info.mono = d.getUint32(12) !== 0; }
+  if (tables.fvar){ const d = D(tables.fvar), ao = d.getUint16(4), n = d.getUint16(8), sz = d.getUint16(10); info.axes = [];
+    for (let i = 0; i < n; i++){ const o = ao + i * sz; info.axes.push(`${td.decode(tables.fvar.subarray(o, o + 4))} ${d.getInt32(o + 4) / 65536}–${d.getInt32(o + 12) / 65536}`); } }
+  if (tables.cmap){ const t = tables.cmap, d = D(t), n = d.getUint16(2), cps = new Set();
+    for (let i = 0; i < n; i++){ const off = d.getUint32(4 + i * 8 + 4), fmt = d.getUint16(off);
+      if (fmt === 4){ const sc = d.getUint16(off + 6) / 2, ends = off + 14, starts = ends + sc * 2 + 2;
+        for (let k = 0; k < sc; k++){ const e = d.getUint16(ends + k * 2), s = d.getUint16(starts + k * 2); if (s === 0xffff) continue; for (let c = s; c <= e && cps.size < 200000; c++) cps.add(c); } }
+      else if (fmt === 12){ const g = d.getUint32(off + 12); for (let k = 0; k < g; k++){ const s = d.getUint32(off + 16 + k * 12), e = d.getUint32(off + 20 + k * 12); for (let c = s; c <= e && cps.size < 200000; c++) cps.add(c); } } }
+    info.codepoints = [...cps].sort((a, b) => a - b); }
+  return info;
+}
+const SCRIPTS = [['Basic Latin',0x20,0x7e],['Latin-1',0xa0,0xff],['Latin Extended',0x100,0x24f],['Greek',0x370,0x3ff],['Cyrillic',0x400,0x4ff],['Hebrew',0x590,0x5ff],['Arabic',0x600,0x6ff],['Devanagari',0x900,0x97f],['Thai',0xe00,0xe7f],['Vietnamese',0x1ea0,0x1ef9],['Punctuation',0x2000,0x206f],['Currency',0x20a0,0x20cf],['Arrows',0x2190,0x21ff],['Math',0x2200,0x22ff],['Box drawing',0x2500,0x257f],['CJK',0x4e00,0x9fff],['Hangul',0xac00,0xd7af],['Emoji',0x1f300,0x1faff]];
+tool({
+  id:'fontinfo', name:'Font inspector', group:'Design',
+  blurb:'Drop a TTF, OTF, WOFF or WOFF2 to see its names, version, licence, weight, variable axes, glyph count and which scripts it covers — then type in it, at any size, before you ship it.',
+  html: `
+    <div class="drop" id="fn-drop">Drop a font file here or click to choose</div>
+    <input type="file" id="fn-file" accept=".ttf,.otf,.woff,.woff2,font/*" style="display:none">
+    <div class="err" id="fn-err"></div>
+    <div id="fn-res" style="display:none">
+      <label class="lbl">Preview</label><input id="fn-t" type="text" value="Sphinx of black quartz, judge my vow 0123456789">
+      <div class="rngs">${rng('fn-sz','Size',10,120,40,1,'px')}</div>
+      <div id="fn-pv" class="fontpv"></div>
+      <div class="outs" id="fn-out"></div>
+      <label class="lbl">Characters <span class="hint" id="fn-gn"></span></label>
+      <div id="fn-glyphs" class="glyphs"></div>
+    </div>`,
+  wire(){
+    let fam = '';
+    const preview = () => { $('#fn-pv').innerHTML = `<div style="font-family:'${fam}';font-size:${rv('fn-sz')}px;line-height:1.25">${esc($('#fn-t').value)}</div>`; };
+    wireDrop('#fn-drop', '#fn-file', async ([f]) => {
+      $('#fn-err').textContent = ''; $('#fn-res').style.display = 'none';
+      try {
+        const u = await readBytes(f), info = await fontParse(u);
+        fam = 'ptfont-' + Date.now(); const face = new FontFace(fam, u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength)); await face.load(); document.fonts.add(face);
+        const N = info.names || {}, rows = [['Format', info.flavor], ['Family', N[16] || N[1]], ['Style', N[17] || N[2]], ['Full name', N[4]], ['PostScript', N[6]], ['Version', N[5]], ['Designer', N[9]], ['Vendor', N[8]],
+          ['Weight class', info.weight], ['Variable axes', info.axes && info.axes.join(' · ')], ['Glyphs', info.glyphs], ['Units per em', info.upm], ['Monospaced', info.mono === undefined ? null : info.mono ? 'yes' : 'no'],
+          ['Embedding', info.fsType === undefined ? null : info.fsType & 2 ? 'restricted licence — may not be embedded' : info.fsType & 4 ? 'preview & print' : info.fsType & 8 ? 'editable' : 'installable'],
+          ['Licence', N[13] && N[13].slice(0, 200)], ['Licence URL', N[14]], ['Copyright', N[0]], ['Modified', info.modified && info.modified.toISOString().slice(0, 10)], ['Tables', info.tables && info.tables.join(' ')], ['File size', humanBytes(f.size)]].filter(([, v]) => v !== undefined && v !== null && v !== '');
+        $('#fn-out').innerHTML = rows.map(([k, v], i) => `<div class="out"><span class="k">${esc(k)}</span><span class="v" id="fn-v${i}">${esc(v)}</span>${cpyBtn('#fn-v' + i)}</div>`).join('');
+        const cps = info.codepoints || [];
+        if (cps.length){ const set = new Set(cps), cov = SCRIPTS.map(([n, a, b]) => { let h = 0; for (let c = a; c <= b; c++) if (set.has(c)) h++; return [n, h, b - a + 1]; }).filter(x => x[1]);
+          $('#fn-out').insertAdjacentHTML('beforeend', `<div class="out"><span class="k">Scripts</span><span class="v">${esc(cov.map(([n, h, t]) => `${n} ${Math.round(h / t * 100)}%`).join(' · '))}</span></div>`);
+          $('#fn-gn').textContent = `(${cps.length.toLocaleString('en-US')} mapped${cps.length > 400 ? ', first 400 shown' : ''})`;
+          $('#fn-glyphs').style.fontFamily = `'${fam}'`; $('#fn-glyphs').innerHTML = cps.filter(c => c > 32).slice(0, 400).map(c => `<span title="U+${c.toString(16).toUpperCase().padStart(4, '0')}">${esc(String.fromCodePoint(c))}</span>`).join('');
+        } else { $('#fn-gn').textContent = info.tables ? '' : '(table details need a TTF/OTF/WOFF — WOFF2 is preview-only)'; $('#fn-glyphs').innerHTML = ''; }
+        $('#fn-res').style.display = ''; preview();
+      } catch (e){ $('#fn-err').textContent = e.message; }
+    });
+    onAny(['fn-t'], () => fam && preview()); wireRng(['fn-sz'], () => fam && preview());
+  }
+});
+
+/* ── font stacks ───────────────────────────────────────────── */
+const FONT_STACKS = [
+  ['System UI', "system-ui, sans-serif"], ['Transitional', "Charter, 'Bitstream Charter', 'Sitka Text', Cambria, serif"],
+  ['Old Style', "'Iowan Old Style', 'Palatino Linotype', 'URW Palladio L', P052, serif"], ['Humanist', "Seravek, 'Gill Sans Nova', Ubuntu, Calibri, 'DejaVu Sans', source-sans-pro, sans-serif"],
+  ['Geometric Humanist', "Avenir, Montserrat, Corbel, 'URW Gothic', source-sans-pro, sans-serif"], ['Classical Humanist', "Optima, Candara, 'Noto Sans', source-sans-pro, sans-serif"],
+  ['Neo-Grotesque', "Inter, Roboto, 'Helvetica Neue', 'Arial Nova', 'Nimbus Sans', Arial, sans-serif"], ['Monospace Slab Serif', "'Nimbus Mono PS', 'Courier New', monospace"],
+  ['Monospace Code', "ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, 'DejaVu Sans Mono', monospace"], ['Industrial', "Bahnschrift, 'DIN Alternate', 'Franklin Gothic Medium', 'Nimbus Sans Narrow', sans-serif-condensed, sans-serif"],
+  ['Rounded Sans', "ui-rounded, 'Hiragino Maru Gothic ProN', Quicksand, Comfortaa, Manjari, 'Arial Rounded MT', 'Arial Rounded MT Bold', Calibri, source-sans-pro, sans-serif"],
+  ['Slab Serif', "Rockwell, 'Rockwell Nova', 'Roboto Slab', 'DejaVu Serif', 'Sitka Small', serif"], ['Antique', "Superclarendon, 'Bookman Old Style', 'URW Bookman', 'URW Bookman L', 'Georgia Pro', Georgia, serif"],
+  ['Didone', "Didot, 'Bodoni MT', 'Noto Serif Display', 'URW Palladio L', P052, Sylfaen, serif"], ['Handwritten', "'Segoe Print', 'Bradley Hand', Chilanka, TSCu_Comic, casual, cursive"],
+];
+tool({
+  id:'fontstack', name:'Font stacks', group:'Design',
+  blurb:'Fifteen system font stacks by classification — humanist, geometric, transitional, slab, mono and more — that look good without loading a single web font. Previewed in the fonts your machine actually has.',
+  html: `
+    <label class="lbl">Sample</label><input id="fs-t" type="text" value="Handgloves &amp; quick brown foxes — 1234567890">
+    <div id="fs-list" class="fstacks"></div>`,
+  wire(){
+    const run = () => { $('#fs-list').innerHTML = FONT_STACKS.map(([n, s], i) => `<div class="fstack"><div class="fsh"><b>${esc(n)}</b>${cpyBtn('#fs-c' + i, 'Copy CSS')}</div><div class="fss" style="font-family:${esc(s)}">${esc($('#fs-t').value)}</div><code id="fs-c${i}">font-family: ${esc(s)};</code></div>`).join(''); };
+    onAny(['fs-t'], run);
+  }
+});
+
 /* ═══════════════════════ shell: nav, routing, search ═══════════════════════ */
-const GROUPS = ['Encode','Code','Convert','Image','Time','Units','Ops','Crypto','Files','Text','Reference','Toys'];
+const GROUPS = ['Encode','Code','Convert','Design','Image','Time','Units','Ops','Crypto','Files','Text','Reference','Toys'];
 const nav = $('#nav'), main = $('#main');
 
 /* pinned favorites */
