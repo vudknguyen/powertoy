@@ -1081,6 +1081,66 @@ t('random numbers respect range and uniqueness', async () => {
   set('#rnn-n', '11'); click('#rnn-go'); inc(txt('#rnn-err'), 'Only 10');
 });
 
+/* ---------- batch 5: time, health, barcodes ---------- */
+t('durations parse in every common shape', async () => {
+  const p = s => W().eval(`parseDur(${JSON.stringify(s)})`);
+  eq(p('25m'), 1500000); eq(p('1h30m'), 5400000); eq(p('90s'), 90000); eq(p('1:30'), 90000); eq(p('1:00:00'), 3600000); eq(p('5'), 300000); assert(isNaN(p('soon')), 'garbage should be NaN');
+  eq(W().eval('fmtClock(3723450)'), '1:02:03.45'); eq(W().eval('fmtClock(65000, false)'), '01:05');
+});
+t('world clock shows each zone and flags unknown ones', async () => {
+  eq(W().zoneOffsetMin('UTC'), 0); eq(W().zoneOffsetMin('Asia/Kolkata'), 330);
+  await go('worldclock'); set('#wc-z', 'UTC\nAsia/Kolkata\nMars/Olympus'); eq($$('#wc-out .clock').length, 3); inc(txt('#wc-out .clock.bad'), 'unknown zone');
+});
+t('stopwatch runs, laps and resets', async () => {
+  await go('stopwatch'); click('#sw-go'); await wait(120); click('#sw-lap'); await wait(60); click('#sw-go');
+  assert(txt('#sw-t') !== '00:00.00', 'stopwatch did not advance'); eq($$('#sw-laps tbody tr').length, 1);
+  click('#sw-rst'); eq(txt('#sw-t'), '00:00.00'); eq($$('#sw-laps tbody tr').length, 0);
+});
+t('countdown timer and pomodoro set their clocks', async () => {
+  await go('timer'); set('#tmr-in', '1h30m'); eq(txt('#tmr-t'), '1:30:00'); $('#tmr-pre [data-p="25m"]').click(); eq(txt('#tmr-t'), '25:00');
+  await go('pomodoro'); set('#pom-f', '50'); click('#pom-rst'); eq(txt('#pom-t'), '50:00'); click('#pom-skip'); eq(txt('#pom-ph'), 'Short break');
+});
+t('working days skip weekends and holidays', async () => {
+  const D = (y, m, d) => new (W().Date)(y, m - 1, d);
+  eq(W().workdays(D(2026, 12, 1), D(2026, 12, 31), [1,2,3,4,5], new (W().Set)()).count, 23);
+  eq(W().workdays(D(2026, 12, 1), D(2026, 12, 31), [1,2,3,4,5], new (W().Set)(['2026-12-25'])).count, 22);
+  eq(W().eval("ymd(addWorkdays(new Date(2026, 11, 4), 1, [1,2,3,4,5], new Set()))"), '2026-12-07');
+  await go('workdays'); set('#wd-a', '2026-12-01'); set('#wd-b', '2026-12-31'); set('#wd-h', '2026-12-25\n2026-12-26'); eq(txt('#wd-c'), '22'); eq(txt('#wd-hol'), '1');
+});
+t('age counts calendar years, months and days', async () => {
+  const cd = (a, b) => { const c = W().calDiff(new (W().Date)(...a), new (W().Date)(...b)); return `${c.y}/${c.m}/${c.d}`; };
+  eq(cd([2000, 0, 31], [2000, 2, 1]), '0/1/1'); eq(cd([2000, 0, 15], [2000, 1, 14]), '0/0/30'); eq(cd([1999, 1, 28], [2000, 1, 29]), '1/0/1'); eq(cd([2000, 1, 29], [2001, 1, 28]), '0/11/30');
+  await go('age'); set('#ag-b', '1990-06-15'); set('#ag-at', '2026-12-03'); eq(txt('#ag-age'), '36 years, 5 months, 18 days'); eq(txt('#ag-dow'), 'Friday');
+  inc(txt('#ag-next'), 'turning 37');
+});
+t('countdown to a date', async () => {
+  await go('countdown'); const y = new Date().getFullYear() + 2; set('#cdn-at', `${y}-01-01T00:00`); inc(txt('#cdn-big'), 'is in'); assert(+txt('#cdn-d').replace(/,/g, '') > 365, 'should be over a year away');
+});
+t('BMI, calories, pace and electricity', async () => {
+  await go('bmi'); set('#bmi-u', 'm'); setF('bmi-h', 180); setF('bmi-w', 81); eq(outV('bmi-o-bmi'), '25.0'); eq(outV('bmi-o-cat'), 'Overweight');
+  set('#bmi-u', 'i'); setF('bmi-h', 70); setF('bmi-w', 150); eq(outV('bmi-o-bmi'), '21.5');
+  await go('calories'); set('#calories-s', 'm'); setF('calories-age', 30); setF('calories-h', 180); setF('calories-w', 80); setF('calories-bf', ''); set('#calories-a', '1.2'); eq(outV('calories-o-bmr'), '1,780 kcal/day'); eq(outV('calories-o-tdee'), '2,136 kcal/day');
+  await go('pace'); setF('pace-d', 10); set('#pace-u', 'km'); set('#pace-t', '0:50:00'); eq(outV('pace-o-pk'), '5:00 /km'); eq(outV('pace-o-pm'), '8:03 /mi'); inc(outV('pace-o-kmh'), '12.00 km/h');
+  await go('power'); setF('power-w', 1000); setF('power-h', 2); setF('power-sb', 0); setF('power-p', 0.25); setF('power-n', 1); eq(outV('power-o-kwh'), '2.000 kWh'); eq(outV('power-o-d'), '0.50'); eq(outV('power-o-y'), '182.63');
+});
+t('data sizes and screen density', async () => {
+  await go('bytes'); set('#by-v', '1'); set('#by-u', 'TB'); set('#by-bw', '100'); set('#by-bu', 'Mbit'); eq(txt('#by-bin'), '931.3 GiB'); eq(txt('#by-t'), '22 h 13 m 20 s');
+  await go('ppi'); setF('ppi-w', 1920); setF('ppi-h', 1080); setF('ppi-d', 24); setF('ppi-dpi', 300); inc(outV('ppi-o-ppi'), '91.8 PPI'); eq(outV('ppi-o-ar'), '16:9'); inc(outV('ppi-o-print'), '6.40 × 3.60 in');
+});
+t('barcodes: check digits and module counts', async () => {
+  eq(W().eval("eanCheck('590123412345')"), '7'); eq(W().eval("eanCheck('03600029145')"), '2');
+  const e13 = W().ean('590123412345', 'ean13').widths; eq([...e13].reduce((a, c) => a + +c, 0), 95);
+  eq([...W().ean('9638507', 'ean8').widths].reduce((a, c) => a + +c, 0), 67);
+  const c = W().code128('12345678'); eq(c.length, (1 + 4 + 1) * 6 + 7);   // start C, four digit pairs, check, stop
+  let e = ''; try { W().ean('5901234123450', 'ean13'); } catch (x){ e = x.message; } inc(e, 'check digit should be 7');
+  await go('barcode'); set('#bc-k', 'c39'); set('#bc-in', 'abc-1'); assert($('#bc-pv svg'), 'no svg'); set('#bc-in', 'a_b'); inc(txt('#bc-err'), "can't encode");
+});
+t('scanner and random colours', async () => {
+  await go('scan'); if (!('BarcodeDetector' in W())) inc(txt('#scn-err'), 'no built-in barcode detector');
+  await go('randcolor'); set('#rc-n', '12'); set('#rc-m', 'pastel'); eq($$('#rc-sw button').length, 12); assert(val('#rc-out').split(' ').every(c => /^#[0-9a-f]{6}$/.test(c)), 'bad hex');
+  eq(W().eval('hslHex(0, 100, 50)'), '#ff0000'); eq(W().eval('hslHex(120, 100, 25)'), '#008000');
+});
+
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */

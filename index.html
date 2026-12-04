@@ -215,6 +215,31 @@ header.top{
 .pcrow{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem;font-size:.88rem;color:var(--muted)}
 .pcrow input[type=text]{width:6.5rem;flex:0 0 auto}
 .pcrow output{margin-left:auto;font-family:var(--mono);color:var(--ink);font-weight:600;min-width:6rem;text-align:right}
+.clocks{display:grid;grid-template-columns:repeat(auto-fill,minmax(12rem,1fr));gap:.5rem}
+.clock{border:1px solid var(--border);border-radius:var(--radius);padding:.6rem .75rem;display:flex;flex-direction:column;gap:.15rem;background:var(--surface)}
+.clock b{font-size:.85rem}
+.clock .t{font-family:var(--mono);font-size:1.45rem;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink)}
+.clock span{font-size:.75rem;color:var(--muted)}
+.clock.work{border-color:color-mix(in srgb,var(--good,#2f9e5b) 45%,var(--border))}
+.clock.night{opacity:.7}
+.clock.bad .t,.clock.bad span{color:var(--bad)}
+.bigtime{font-family:var(--mono);font-size:clamp(2.6rem,9vw,4.6rem);font-weight:600;text-align:center;font-variant-numeric:tabular-nums;letter-spacing:-.02em;margin:.6rem 0;color:var(--ink)}
+.bigtime.done{color:var(--bad);animation:blink 1s steps(2) 4}
+@keyframes blink{50%{opacity:.25}}
+.tbar{height:.4rem;background:var(--inset);border-radius:99px;overflow:hidden;margin:.2rem 0 .8rem}
+.tbar i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s linear}
+.pomo{text-align:center}
+.pomo .chip[data-p=short],.pomo .chip[data-p=long]{background:color-mix(in srgb,var(--good,#2f9e5b) 18%,transparent)}
+.reftable tr.best td{color:var(--good,#2f9e5b)}
+.reftable tr.worst td{color:var(--bad)}
+.cdgrid{display:flex;flex-wrap:wrap;gap:.6rem;align-items:baseline;justify-content:center;margin:.5rem 0}
+.cdgrid>div{display:flex;flex-direction:column;align-items:center;min-width:5rem;padding:.5rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+.cdgrid b{font-family:var(--mono);font-size:2rem;font-variant-numeric:tabular-nums}
+.cdgrid span{font-size:.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+.cdgrid p{flex-basis:100%;text-align:center;margin:0}
+.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(6.5rem,1fr));gap:.4rem;margin:.4rem 0}
+.swatches button{height:4.5rem;border-radius:var(--radius);border:1px solid var(--border);display:flex;align-items:flex-end;padding:.3rem;cursor:pointer}
+.swatches span{font-family:var(--mono);font-size:.72rem;background:rgba(255,255,255,.85);color:#111;border-radius:4px;padding:.05rem .3rem}
 .navhome{font-weight:600 !important}
 .brand{cursor:pointer}
 .navtoggle{display:none;background:none;border:1px solid var(--border-2);border-radius:var(--ctl-r);
@@ -14337,7 +14362,7 @@ tool({
   blurb:'Random integers or decimals in a range — optionally unique and sorted — from a cryptographically secure generator, never Math.random().',
   html: `
     <div class="fields">${fld('rnn-a','Min',1)}${fld('rnn-b','Max',100)}${fld('rnn-n','How many',6)}${fld('rnn-d','Decimals',0)}</div>
-    <div class="row"><label class="check"><input type="checkbox" id="rnn-u" checked> unique</label><label class="check"><input type="checkbox" id="rnn-s"> sorted</label><button class="btn" id="rnn-go">Generate</button></div>
+    <div class="row"><label class="check"><input type="checkbox" id="rnn-u" checked> unique</label><label class="check"><input type="checkbox" id="rnn-s"> sorted</label><button class="act" id="rnn-go">Generate</button></div>
     <label class="lbl" for="rnn-out">Numbers ${cpyBtn('#rnn-out')}</label>
     <textarea id="rnn-out" readonly style="min-height:80px"></textarea>
     <p id="rnn-err" class="err"></p>`,
@@ -14355,6 +14380,524 @@ tool({
       $('#rnn-out').value = out.map(x => (x / k).toFixed(d)).join(', ');
     };
     $('#rnn-go').addEventListener('click', run); run();
+  }
+});
+
+/* ═══════════════════════ time: clocks, timers, dates ═══════════════════════ */
+/* One shared ticker drives every live display, so idle tools cost nothing
+   and nothing keeps ticking twice after a tool is reopened. */
+const TICKERS = new Set();
+setInterval(() => TICKERS.forEach(f => { try { f(); } catch {} }), 250);
+let beepCtx = null;
+function beep(times = 3, freq = 880){
+  try {
+    beepCtx = beepCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const t0 = beepCtx.currentTime;
+    for (let i = 0; i < times; i++){
+      const o = beepCtx.createOscillator(), g = beepCtx.createGain();
+      o.frequency.value = freq; o.connect(g); g.connect(beepCtx.destination);
+      g.gain.setValueAtTime(0.0001, t0 + i * .35); g.gain.exponentialRampToValueAtTime(.3, t0 + i * .35 + .02); g.gain.exponentialRampToValueAtTime(.0001, t0 + i * .35 + .25);
+      o.start(t0 + i * .35); o.stop(t0 + i * .35 + .3);
+    }
+  } catch {}
+}
+const fmtClock = (ms, cs = true) => {
+  const neg = ms < 0; ms = Math.abs(ms);
+  const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60, c = Math.floor(ms / 10) % 100;
+  return (neg ? '−' : '') + (h ? `${h}:${pad2(m)}` : pad2(m)) + `:${pad2(s)}` + (cs ? `.${pad2(c)}` : '');
+};
+/* Durations like "25m", "1h30m", "90", "1:30:00", "45s" → milliseconds. */
+function parseDur(s){
+  s = String(s).trim().toLowerCase(); if (!s) return NaN;
+  if (/^\d+(:\d{1,2}){1,2}$/.test(s)){ const p = s.split(':').map(Number); return (p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]) * 1000; }
+  if (/^\d+(\.\d+)?$/.test(s)) return +s * 60000;
+  let tot = 0, ok = false; s.replace(/(\d+(?:\.\d+)?)\s*(h|hr|hrs|hours?|m|min|mins|minutes?|s|sec|secs|seconds?)/g, (_, n, u) => { ok = true; tot += +n * (u[0] === 'h' ? 3600000 : u[0] === 'm' ? 60000 : 1000); });
+  return ok ? tot : NaN;
+}
+
+/* ── World clock ────────────────────────────────────────────── */
+const WC_DEFAULT = 'America/Los_Angeles\nAmerica/New_York\nEurope/London\nEurope/Berlin\nAsia/Ho_Chi_Minh\nAsia/Tokyo\nAustralia/Sydney';
+function zoneOffsetMin(zone, d = new Date()){
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle:'h23', year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit' }).formatToParts(d).map(x => [x.type, x.value]));
+  return Math.round((Date.UTC(+p.year, p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(d / 1000) * 1000) / 60000);
+}
+const fmtOffset = m => `UTC${m < 0 ? '−' : '+'}${Math.floor(Math.abs(m) / 60)}${Math.abs(m) % 60 ? ':' + pad2(Math.abs(m) % 60) : ''}`;
+tool({
+  id:'worldclock', name:'World clock', group:'Time',
+  blurb:'Live clocks for any list of time zones, with UTC offsets, day/night and how far each is ahead of you. For finding a meeting slot, use Timezone convert.',
+  html: `
+    <label class="lbl" for="wc-z">Zones (IANA names, one per line)</label>
+    <textarea id="wc-z" spellcheck="false" style="min-height:120px">${WC_DEFAULT}</textarea>
+    <label class="lbl">Now</label><div id="wc-out" class="clocks"></div>`,
+  wire(){
+    const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const draw = () => {
+      const now = new Date(), me = zoneOffsetMin(local, now);
+      $('#wc-out').innerHTML = $('#wc-z').value.split('\n').map(z => z.trim()).filter(Boolean).map(z => {
+        let off; try { off = zoneOffsetMin(z, now); } catch { return `<div class="clock bad"><b>${esc(z)}</b><span>unknown zone</span></div>`; }
+        const t = new Intl.DateTimeFormat('en-GB', { timeZone: z, hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23' }).format(now);
+        const day = new Intl.DateTimeFormat('en-US', { timeZone: z, weekday:'short', month:'short', day:'numeric' }).format(now);
+        const h = +t.slice(0, 2), diff = (off - me) / 60, rel = diff === 0 ? 'your time' : `${diff > 0 ? '+' : ''}${+diff.toFixed(2)} h`;
+        return `<div class="clock${h < 7 || h >= 21 ? ' night' : h >= 9 && h < 17 ? ' work' : ''}"><b>${esc(z.split('/').pop().replace(/_/g, ' '))}</b><span class="t">${t}</span><span>${day} · ${fmtOffset(off)} · ${rel}</span></div>`;
+      }).join('');
+    };
+    let last = '';
+    TICKERS.add(() => { if (!$('#tool-worldclock').classList.contains('active')) return; const s = new Date().getSeconds() + $('#wc-z').value; if (s !== last){ last = s; draw(); } });
+    onAny(['wc-z'], draw);
+  }
+});
+
+/* ── Stopwatch ──────────────────────────────────────────────── */
+tool({
+  id:'stopwatch', name:'Stopwatch', group:'Time',
+  blurb:'Start, pause and lap with centisecond precision. Keeps time against the system clock, so it stays right in a background tab. Space to start/stop, L to lap.',
+  html: `
+    <div class="bigtime" id="sw-t">00:00.00</div>
+    <div class="row" style="justify-content:center"><button class="act" id="sw-go">Start</button><button class="ghost" id="sw-lap" disabled>Lap</button><button class="ghost" id="sw-rst">Reset</button></div>
+    <div id="sw-laps"></div>`,
+  wire(){
+    let start = 0, acc = 0, run = false; const laps = [];
+    const now = () => acc + (run ? performance.now() - start : 0);
+    const draw = () => { $('#sw-t').textContent = fmtClock(now()); };
+    const drawLaps = () => {
+      if (!laps.length){ $('#sw-laps').innerHTML = ''; return; }
+      const splits = laps.map((t, i) => t - (laps[i - 1] || 0)), lo = Math.min(...splits), hi = Math.max(...splits);
+      $('#sw-laps').innerHTML = `<table class="reftable"><thead><tr><th>Lap</th><th>Split</th><th>Total</th></tr></thead><tbody>${laps.map((t, i) => ({ t, i, s: splits[i] })).reverse().map(({ t, i, s }) =>
+        `<tr${laps.length > 2 && s === lo ? ' class="best"' : laps.length > 2 && s === hi ? ' class="worst"' : ''}><td>${i + 1}</td><td>${fmtClock(s)}</td><td>${fmtClock(t)}</td></tr>`).join('')}</tbody></table>`;
+    };
+    const toggle = () => { if (run){ acc = now(); run = false; } else { start = performance.now(); run = true; } $('#sw-go').textContent = run ? 'Pause' : acc ? 'Resume' : 'Start'; $('#sw-lap').disabled = !run; draw(); };
+    const lap = () => { if (run){ laps.push(now()); drawLaps(); } };
+    $('#sw-go').addEventListener('click', toggle); $('#sw-lap').addEventListener('click', lap);
+    $('#sw-rst').addEventListener('click', () => { run = false; acc = 0; laps.length = 0; $('#sw-go').textContent = 'Start'; $('#sw-lap').disabled = true; draw(); drawLaps(); });
+    document.addEventListener('keydown', e => {
+      if (currentTool !== 'stopwatch' || e.target.closest('input,textarea,select,button') || e.metaKey || e.ctrlKey) return;
+      if (e.key === ' '){ e.preventDefault(); toggle(); } else if (e.key === 'l' || e.key === 'L') lap();
+    });
+    const frame = () => { if (run) draw(); requestAnimationFrame(frame); }; requestAnimationFrame(frame);
+  }
+});
+
+/* ── Countdown timer ────────────────────────────────────────── */
+tool({
+  id:'timer', name:'Countdown timer', group:'Time',
+  blurb:'A kitchen timer for your desk: type "25m", "1h30m" or "90s", or pick a preset. Beeps and flashes the tab title when it ends; keeps time in background tabs.',
+  html: `
+    <div class="row"><input id="tmr-in" type="text" value="5m" style="max-width:10rem" aria-label="Duration">
+      <div class="chips" id="tmr-pre">${['1m','3m','5m','10m','15m','25m','45m','1h'].map(p => `<button class="chip" data-p="${p}">${p}</button>`).join('')}</div></div>
+    <div class="bigtime" id="tmr-t">05:00</div>
+    <div class="tbar"><i id="tmr-bar"></i></div>
+    <div class="row" style="justify-content:center"><button class="act" id="tmr-go">Start</button><button class="ghost" id="tmr-rst">Reset</button></div>`,
+  wire(){
+    let total = parseDur('5m'), end = 0, left = total, run = false, rang = false; const title = document.title;
+    const draw = () => {
+      if (run) left = end - Date.now();
+      $('#tmr-t').textContent = fmtClock(Math.max(0, Math.ceil(left / 1000) * 1000), false);
+      $('#tmr-bar').style.width = total ? `${Math.max(0, Math.min(100, (1 - left / total) * 100))}%` : '0';
+      if (run && left <= 0){ run = false; left = 0; $('#tmr-go').textContent = 'Start'; if (!rang){ rang = true; beep(4); $('#tmr-t').classList.add('done'); document.title = '⏰ Time’s up'; setTimeout(() => { document.title = title; }, 8000); } }
+    };
+    const setTotal = v => { const d = parseDur(v); if (!(d > 0)) return; total = left = d; run = false; rang = false; $('#tmr-t').classList.remove('done'); $('#tmr-go').textContent = 'Start'; draw(); };
+    $('#tmr-in').addEventListener('change', () => setTotal($('#tmr-in').value));
+    $('#tmr-pre').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b){ $('#tmr-in').value = b.dataset.p; setTotal(b.dataset.p); } });
+    $('#tmr-go').addEventListener('click', () => {
+      if (run){ left = end - Date.now(); run = false; } else { if (left <= 0) setTotal($('#tmr-in').value); end = Date.now() + left; run = true; rang = false; $('#tmr-t').classList.remove('done'); }
+      $('#tmr-go').textContent = run ? 'Pause' : 'Resume';
+    });
+    $('#tmr-rst').addEventListener('click', () => setTotal($('#tmr-in').value));
+    TICKERS.add(() => { if (run) draw(); });
+    setTotal($('#tmr-in').value);
+  }
+});
+
+/* ── Pomodoro ───────────────────────────────────────────────── */
+tool({
+  id:'pomodoro', name:'Pomodoro', group:'Time',
+  blurb:'Focus/break cycles — 25 minutes on, 5 off, a long break every fourth round, all adjustable — with a beep at each switch and a count of today’s sessions.',
+  html: `
+    <div class="fields">${fld('pom-f','Focus',25,'min')}${fld('pom-s','Short break',5,'min')}${fld('pom-l','Long break',15,'min')}${fld('pom-n','Long break every',4,'rounds')}</div>
+    <div class="pomo"><span id="pom-ph" class="chip">Focus</span><div class="bigtime" id="pom-t">25:00</div><div class="tbar"><i id="pom-bar"></i></div><p class="hint" id="pom-c"></p></div>
+    <div class="row" style="justify-content:center"><button class="act" id="pom-go">Start</button><button class="ghost" id="pom-skip">Skip</button><button class="ghost" id="pom-rst">Reset</button></div>`,
+  wire(){
+    let phase = 'focus', round = 1, end = 0, left = 0, total = 0, run = false;
+    const KEY = 'pt-pomo-' + new Date().toISOString().slice(0, 10);
+    let done = +(localStorage.getItem(KEY) || 0);
+    const len = p => Math.max(1, numIn({ focus:'#pom-f', short:'#pom-s', long:'#pom-l' }[p]) || 1) * 60000;
+    const label = { focus:'Focus', short:'Short break', long:'Long break' };
+    const setPhase = p => { phase = p; total = left = len(p); $('#pom-ph').textContent = label[p]; $('#pom-ph').dataset.p = p; draw(); };
+    const next = () => {
+      if (phase === 'focus'){ done++; try { localStorage.setItem(KEY, done); } catch {} const every = Math.max(1, Math.round(numIn('#pom-n')) || 4); setPhase(round % every === 0 ? 'long' : 'short'); }
+      else { round++; setPhase('focus'); }
+      if (run) end = Date.now() + left;
+    };
+    const draw = () => {
+      if (run) left = end - Date.now();
+      if (run && left <= 0){ beep(phase === 'focus' ? 3 : 2, phase === 'focus' ? 660 : 990); next(); return; }
+      $('#pom-t').textContent = fmtClock(Math.max(0, Math.ceil(left / 1000) * 1000), false);
+      $('#pom-bar').style.width = `${Math.max(0, Math.min(100, (1 - left / total) * 100))}%`;
+      $('#pom-c').textContent = `Round ${round} · ${done} focus session${done === 1 ? '' : 's'} today`;
+    };
+    $('#pom-go').addEventListener('click', () => { if (run){ left = end - Date.now(); run = false; } else { end = Date.now() + left; run = true; } $('#pom-go').textContent = run ? 'Pause' : 'Resume'; });
+    $('#pom-skip').addEventListener('click', next);
+    $('#pom-rst').addEventListener('click', () => { run = false; round = 1; $('#pom-go').textContent = 'Start'; setPhase('focus'); });
+    ['pom-f','pom-s','pom-l'].forEach(i => $('#' + i).addEventListener('change', () => { if (!run) setPhase(phase); }));
+    TICKERS.add(() => { if (run) draw(); });
+    setPhase('focus');
+  }
+});
+
+/* ── Countdown to a date ────────────────────────────────────── */
+tool({
+  id:'countdown', name:'Countdown to date', group:'Time',
+  blurb:'Days, hours, minutes and seconds until (or since) a date — a launch, a holiday, a deadline — plus the same gap in weeks, working days and sleeps.',
+  html: `
+    <div class="row"><input type="datetime-local" id="cdn-at" style="width:auto"><input type="text" id="cdn-name" value="New Year" style="max-width:14rem" aria-label="Event name"></div>
+    <div class="cdgrid" id="cdn-big"></div>
+    <div class="outs">${outRow('Total days','cdn-d')}${outRow('Weeks','cdn-w')}${outRow('Working days (Mon–Fri)','cdn-wd')}${outRow('Total hours','cdn-h')}</div>`,
+  wire(){
+    const at = $('#cdn-at'); if (!at.value){ const y = new Date().getFullYear() + 1; at.value = `${y}-01-01T00:00`; }
+    const draw = () => {
+      const t = new Date(at.value), ms = t - Date.now();
+      if (isNaN(t)){ $('#cdn-big').innerHTML = ''; return; }
+      const a = Math.abs(ms), d = Math.floor(a / 864e5), h = Math.floor(a / 36e5) % 24, m = Math.floor(a / 6e4) % 60, s = Math.floor(a / 1e3) % 60;
+      $('#cdn-big').innerHTML = `<p class="hint">${esc($('#cdn-name').value || 'Event')} ${ms >= 0 ? 'is in' : 'was'}</p>` + [[d,'days'],[h,'hours'],[m,'minutes'],[s,'seconds']].map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('') + (ms < 0 ? '<p class="hint">ago</p>' : '');
+      $('#cdn-d').textContent = fmtN(a / 864e5, 2); $('#cdn-w').textContent = fmtN(a / 6048e5, 2); $('#cdn-h').textContent = fmtN(a / 36e5, 0);
+      const [x, y] = ms >= 0 ? [new Date(), t] : [t, new Date()]; $('#cdn-wd').textContent = fmtN(workdays(x, y, [1,2,3,4,5], new Set()).count, 0);
+    };
+    onAny(['cdn-at','cdn-name'], draw);
+    TICKERS.add(() => { if (currentTool === 'countdown') draw(); });
+  }
+});
+
+/* ── Working days ───────────────────────────────────────────── */
+const ymd = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+/* Counts calendar days in [from, to] (both inclusive) whose weekday is in
+   `days` and whose date isn't a holiday. */
+function workdays(from, to, days, holidays){
+  const a = new Date(from.getFullYear(), from.getMonth(), from.getDate()), b = new Date(to.getFullYear(), to.getMonth(), to.getDate());
+  let count = 0, cal = 0, hol = 0; const ds = new Set(days);
+  for (let d = new Date(a); d <= b && cal < 40000; d.setDate(d.getDate() + 1)){
+    cal++; if (!ds.has(d.getDay())) continue;
+    if (holidays.has(ymd(d))){ hol++; continue; } count++;
+  }
+  return { count, cal, hol };
+}
+function addWorkdays(from, n, days, holidays){
+  const d = new Date(from.getFullYear(), from.getMonth(), from.getDate()), ds = new Set(days), step = n < 0 ? -1 : 1; let left = Math.abs(n), guard = 0;
+  if (!ds.size) return null;
+  while (left > 0 && guard++ < 40000){ d.setDate(d.getDate() + step); if (ds.has(d.getDay()) && !holidays.has(ymd(d))) left--; }
+  return d;
+}
+const parseDateIn = v => { const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(+m[1], m[2] - 1, +m[3]) : null; };
+tool({
+  id:'workdays', name:'Working days', group:'Time',
+  blurb:'Business days between two dates (inclusive), skipping weekends and your own holiday list — or the date N working days from a start. Pick which weekdays count.',
+  html: `
+    <div class="row"><label class="check">From <input type="date" id="wd-a" style="width:auto"></label><label class="check">to <input type="date" id="wd-b" style="width:auto"></label></div>
+    <div class="row" id="wd-days">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d, i) => `<label class="check"><input type="checkbox" data-d="${i}"${i > 0 && i < 6 ? ' checked' : ''}> ${d}</label>`).join('')}</div>
+    <label class="lbl" for="wd-h">Holidays (YYYY-MM-DD, one per line — optional)</label>
+    <textarea id="wd-h" spellcheck="false" style="min-height:70px" placeholder="2026-12-25&#10;2026-12-26"></textarea>
+    <div class="fields">${fld('wd-n','Add working days',10)}</div>
+    <div class="outs">${outRow('Working days','wd-c')}${outRow('Calendar days','wd-cal')}${outRow('Weekend / off days','wd-we')}${outRow('Holidays skipped','wd-hol')}${outRow('Start + N working days','wd-add')}</div>`,
+  wire(){
+    const a = $('#wd-a'), b = $('#wd-b'), t = new Date();
+    if (!a.value) a.value = ymd(t); if (!b.value) b.value = ymd(new Date(t.getFullYear(), t.getMonth() + 1, t.getDate()));
+    const run = () => {
+      const x = parseDateIn(a.value), y = parseDateIn(b.value), days = $$('#wd-days input:checked').map(i => +i.dataset.d);
+      const hol = new Set(($('#wd-h').value.match(/\d{4}-\d{2}-\d{2}/g) || []));
+      if (x && y){ const [p, q] = x <= y ? [x, y] : [y, x], r = workdays(p, q, days, hol);
+        $('#wd-c').textContent = fmtN(r.count, 0); $('#wd-cal').textContent = fmtN(r.cal, 0); $('#wd-we').textContent = fmtN(r.cal - r.count - r.hol, 0); $('#wd-hol').textContent = fmtN(r.hol, 0);
+      } else ['wd-c','wd-cal','wd-we','wd-hol'].forEach(i => $('#' + i).textContent = '—');
+      const n = Math.round(numIn('#wd-n')), z = x && isFinite(n) ? addWorkdays(x, n, days, hol) : null;
+      $('#wd-add').textContent = z ? `${ymd(z)} (${z.toLocaleDateString('en-US', { weekday:'long' })})` : '—';
+    };
+    onAny(['wd-a','wd-b','wd-h','wd-n'], run); $('#wd-days').addEventListener('change', run);
+  }
+});
+
+/* ── Age ────────────────────────────────────────────────────── */
+/* Calendar difference: whole years, then months, then days — borrowing
+   from the previous month's length, the way people count birthdays. */
+function calDiff(a, b){
+  let y = b.getFullYear() - a.getFullYear(), m = b.getMonth() - a.getMonth();
+  if (b.getDate() < a.getDate()) m--;
+  if (m < 0){ y--; m += 12; }
+  // Step a forward by whole months, clamping the 31st to short months, then count the rest.
+  const k = a.getMonth() + y * 12 + m, last = new Date(a.getFullYear(), k + 1, 0).getDate();
+  const at = new Date(a.getFullYear(), k, Math.min(a.getDate(), last));
+  // Never negative: the anchor lands in b's month (day ≤ b's) or the month before.
+  return { y, m, d: Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(at.getFullYear(), at.getMonth(), at.getDate())) / 864e5) };
+}
+tool({
+  id:'age', name:'Age calculator', group:'Time',
+  blurb:'Exact age in years, months and days on any date, the total in months, weeks, days and hours, the weekday you were born, and how long until the next birthday.',
+  html: `
+    <div class="row"><label class="check">Born <input type="date" id="ag-b" style="width:auto" value="1990-06-15"></label><label class="check">on <input type="date" id="ag-at" style="width:auto"></label></div>
+    <div class="outs">${outRow('Age','ag-age')}${outRow('Total months','ag-mo')}${outRow('Total weeks','ag-wk')}${outRow('Total days','ag-d')}${outRow('Total hours (approx.)','ag-h')}${outRow('Born on a','ag-dow')}${outRow('Next birthday','ag-next')}</div>`,
+  wire(){
+    if (!$('#ag-at').value) $('#ag-at').value = ymd(new Date());
+    const run = () => {
+      const b = parseDateIn($('#ag-b').value), t = parseDateIn($('#ag-at').value), ids = ['ag-age','ag-mo','ag-wk','ag-d','ag-h','ag-dow','ag-next'];
+      if (!b || !t || t < b){ ids.forEach(i => $('#' + i).textContent = '—'); return; }
+      const { y, m, d } = calDiff(b, t), days = Math.round((Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()) - Date.UTC(b.getFullYear(), b.getMonth(), b.getDate())) / 864e5);
+      $('#ag-age').textContent = `${y} years, ${m} months, ${d} days`; $('#ag-mo').textContent = fmtN(y * 12 + m, 0); $('#ag-wk').textContent = `${fmtN(Math.floor(days / 7), 0)} weeks, ${days % 7} days`;
+      $('#ag-d').textContent = fmtN(days, 0); $('#ag-h').textContent = fmtN(days * 24, 0); $('#ag-dow').textContent = b.toLocaleDateString('en-US', { weekday:'long' });
+      let nb = new Date(t.getFullYear(), b.getMonth(), b.getDate()); if (b.getMonth() === 1 && b.getDate() === 29 && nb.getMonth() !== 1) nb = new Date(t.getFullYear(), 2, 1);
+      if (nb < t) nb = new Date(t.getFullYear() + 1, b.getMonth(), b.getDate());
+      const left = Math.round((nb - t) / 864e5);
+      $('#ag-next').textContent = left === 0 ? `today — happy ${y}${['th','st','nd','rd'][(y % 100 > 10 && y % 100 < 14) ? 0 : Math.min(y % 10, 4) % 4] || 'th'} birthday!` : `in ${left} days (${nb.toLocaleDateString('en-US', { weekday:'long', month:'short', day:'numeric', year:'numeric' })}), turning ${nb.getFullYear() - b.getFullYear()}`;
+    };
+    onAny(['ag-b','ag-at'], run);
+  }
+});
+
+/* ═══════════════════════ health & everyday units ═══════════════════════ */
+/* ── BMI ────────────────────────────────────────────────────── */
+const BMI_BANDS = [[16, 'Severely underweight'], [18.5, 'Underweight'], [25, 'Healthy weight'], [30, 'Overweight'], [35, 'Obesity class I'], [40, 'Obesity class II'], [Infinity, 'Obesity class III']];
+const bmiBand = b => BMI_BANDS.find(([hi]) => b < hi)[1];
+calcTool({
+  id:'bmi', name:'BMI', group:'Units',
+  blurb:'Body-mass index from height and weight in metric or imperial, its WHO category and the weight range a healthy BMI corresponds to at your height. A screening number, not a diagnosis.',
+  fields: [['sel','u','Units',[['m','metric (cm, kg)'],['i','imperial (in, lb)']],'m'],['h','Height',175],['w','Weight',72]],
+  outs: [['bmi','BMI'],['cat','Category'],['rng','Healthy weight range'],['pr','BMI prime']],
+  calc(v){
+    const hm = v.u === 'm' ? v.h / 100 : v.h * .0254, kg = v.u === 'm' ? v.w : v.w * .45359237;
+    if (!(hm > 0 && kg > 0)) return {};
+    const b = kg / hm / hm, lo = 18.5 * hm * hm, hi = 24.9 * hm * hm, k = v.u === 'm' ? 1 : 1 / .45359237, un = v.u === 'm' ? 'kg' : 'lb';
+    return { bmi: fmtN(b, 1), cat: bmiBand(b), rng: `${fmtN(lo * k, 1)} – ${fmtN(hi * k, 1)} ${un}`, pr: fmtN(b / 25, 2) };
+  }
+});
+
+/* ── Calories (BMR / TDEE) ──────────────────────────────────── */
+const ACTIVITY = [['1.2','sedentary (desk job)'],['1.375','light (1–3 workouts/wk)'],['1.55','moderate (3–5/wk)'],['1.725','very active (6–7/wk)'],['1.9','athlete / physical job']];
+const bmrMifflin = (sex, kg, cm, age) => 10 * kg + 6.25 * cm - 5 * age + (sex === 'm' ? 5 : -161);
+calcTool({
+  id:'calories', name:'Calorie needs (BMR/TDEE)', group:'Units',
+  blurb:'Basal metabolic rate (Mifflin–St Jeor, or Katch–McArdle if you know body fat), daily energy needs for your activity level, and targets to lose or gain about half a kilo a week.',
+  fields: [['sel','s','Sex',[['m','male'],['f','female']],'m'],['age','Age',30,'years'],['h','Height',175,'cm'],['w','Weight',72,'kg'],['bf','Body fat (optional)','','%'],['sel','a','Activity',ACTIVITY,'1.375']],
+  outs: [['bmr','BMR'],['tdee','Maintenance (TDEE)'],['cut','Lose ~0.5 kg/week'],['bulk','Gain ~0.25 kg/week'],['p','Protein (1.6 g/kg)']],
+  calc(v){
+    if (!(v.w > 0 && v.h > 0 && v.age > 0)) return {};
+    const bmr = v.bf > 0 && v.bf < 70 ? 370 + 21.6 * v.w * (1 - v.bf / 100) : bmrMifflin(v.s, v.w, v.h, v.age), tdee = bmr * +v.a;
+    return { bmr: `${fmtN(bmr, 0)} kcal/day${v.bf > 0 ? ' (Katch–McArdle)' : ''}`, tdee: `${fmtN(tdee, 0)} kcal/day`, cut: `${fmtN(Math.max(tdee - 500, v.s === 'm' ? 1500 : 1200), 0)} kcal/day`, bulk: `${fmtN(tdee + 250, 0)} kcal/day`, p: `${fmtN(v.w * 1.6, 0)} g/day` };
+  }
+});
+
+/* ── Running pace ───────────────────────────────────────────── */
+const RACES = [['5K', 5], ['10K', 10], ['Half marathon', 21.0975], ['Marathon', 42.195]];
+calcTool({
+  id:'pace', name:'Pace calculator', group:'Units',
+  blurb:'Pace per km and per mile, speed, and finish-time predictions for 5K to marathon (Riegel’s formula) from any distance and time.',
+  fields: [['d','Distance',10],['sel','u','Unit',[['km','km'],['mi','miles'],['m','metres']],'km'],['t','Time (h:mm:ss)','0:52:30']],
+  outs: [['pk','Pace / km'],['pm','Pace / mile'],['kmh','Speed'],['pred','Predicted race times']],
+  calc(v){
+    const km = v.u === 'km' ? v.d : v.u === 'mi' ? v.d * 1.609344 : v.d / 1000, raw = $('#pace-t').value.trim();
+    const sec = /^\d+(:\d{1,2}){0,2}$/.test(raw) ? raw.split(':').map(Number).reduce((a, x) => a * 60 + x, 0) : parseDur(raw) / 1000;
+    if (!(km > 0 && sec > 0)) return {};
+    const t = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return h ? `${h}:${pad2(m)}:${pad2(x)}` : `${m}:${pad2(x)}`; };
+    return { pk: `${t(sec / km)} /km`, pm: `${t(sec / km * 1.609344)} /mi`, kmh: `${fmtN(km / sec * 3600, 2)} km/h · ${fmtN(km / sec * 3600 / 1.609344, 2)} mph`,
+      pred: RACES.map(([n, d]) => `${n} ${t(sec * Math.pow(d / km, 1.06))}`).join(' · ') };
+  }
+});
+
+/* ── Electricity cost ───────────────────────────────────────── */
+calcTool({
+  id:'power', name:'Electricity cost', group:'Units',
+  blurb:'What an appliance costs to run — watts, hours a day and your price per kWh — per day, month and year, and its energy use in kWh. Add standby watts for the hours it’s idle.',
+  fields: [['w','Power draw',1500,'W'],['h','Hours per day',3],['sb','Standby draw',0,'W'],['p','Price',0.28,'/kWh'],['n','Quantity',1]],
+  outs: [['kwh','Energy per day'],['d','Cost per day'],['m','Cost per month'],['y','Cost per year'],['yk','Energy per year']],
+  calc(v){
+    if (!(v.w >= 0 && v.h >= 0 && v.h <= 24 && v.p >= 0)) return {};
+    const kwh = ((v.w * v.h + (v.sb || 0) * (24 - v.h)) / 1000) * (v.n > 0 ? v.n : 1);
+    return { kwh: `${fmtN(kwh, 3)} kWh`, d: money(kwh * v.p), m: money(kwh * v.p * 30.4375), y: money(kwh * v.p * 365.25), yk: `${fmtN(kwh * 365.25, 1)} kWh` };
+  }
+});
+
+/* ── Data size & transfer time ──────────────────────────────── */
+const BYTE_UNITS = [['B',1],['KB',1e3],['MB',1e6],['GB',1e9],['TB',1e12],['PB',1e15],['KiB',1024],['MiB',1024**2],['GiB',1024**3],['TiB',1024**4],['PiB',1024**5],['bit',1/8],['Kbit',125],['Mbit',125e3],['Gbit',125e6]];
+const humanBin = b => { const u = ['B','KiB','MiB','GiB','TiB','PiB']; let i = 0; while (b >= 1024 && i < u.length - 1){ b /= 1024; i++; } return `${+b.toPrecision(4)} ${u[i]}`; };
+tool({
+  id:'bytes', name:'Data size & transfer time', group:'Units',
+  blurb:'Bytes across decimal (MB, GB) and binary (MiB, GiB) units — why your 1 TB drive shows 931 GB — and how long a file takes to move at a given bandwidth.',
+  html: `
+    <div class="fields">${fld('by-v','Size',1)}${fsel('by-u','Unit',BYTE_UNITS.map(([u]) => [u, u]),'TB')}${fld('by-bw','Bandwidth',100)}${fsel('by-bu','per second',[['Mbit','Mbit/s'],['Gbit','Gbit/s'],['MB','MB/s'],['Kbit','Kbit/s']],'Mbit')}</div>
+    <div class="outs">${outRow('Bytes','by-b')}${outRow('Decimal','by-dec')}${outRow('Binary','by-bin')}${outRow('Bits','by-bits')}${outRow('Transfer time','by-t')}</div>`,
+  wire(){
+    const run = () => {
+      const v = numIn('#by-v'), f = Object.fromEntries(BYTE_UNITS)[$('#by-u').value], b = v * f, bw = numIn('#by-bw') * Object.fromEntries(BYTE_UNITS)[$('#by-bu').value];
+      if (!(b >= 0)){ ['by-b','by-dec','by-bin','by-bits','by-t'].forEach(i => $('#' + i).textContent = '—'); return; }
+      $('#by-b').textContent = fmtN(b, 0); $('#by-dec').textContent = humanBytes(b); $('#by-bin').textContent = humanBin(b); $('#by-bits').textContent = fmtN(b * 8, 0);
+      const s = bw > 0 ? b / bw : NaN; $('#by-t').textContent = isFinite(s) ? (s < 1 ? `${fmtN(s * 1000, 0)} ms` : fmtClock(s * 1000, false).replace(/^(\d+):(\d+):(\d+)$/, '$1 h $2 m $3 s').replace(/^(\d+):(\d+)$/, '$1 m $2 s') + (s > 86400 ? ` (${fmtN(s / 86400, 1)} days)` : '')) : '—';
+    };
+    onAny(['by-v','by-u','by-bw','by-bu'], run);
+  }
+});
+
+/* ── Screen PPI & print size ────────────────────────────────── */
+calcTool({
+  id:'ppi', name:'PPI & print size', group:'Units',
+  blurb:'Pixel density of a screen from its resolution and diagonal, the dot pitch and the CSS device-pixel ratio it suggests — and how large an image prints at a given DPI.',
+  fields: [['w','Width',2560,'px'],['h','Height',1600,'px'],['d','Diagonal',13.3,'in'],['dpi','Print at',300,'DPI']],
+  outs: [['ppi','Pixel density'],['pitch','Dot pitch'],['size','Screen size'],['ar','Aspect ratio'],['mp','Megapixels'],['print','Print size']],
+  calc(v){
+    if (!(v.w > 0 && v.h > 0)) return {};
+    const g = (a, b) => b ? g(b, a % b) : a, k = g(Math.round(v.w), Math.round(v.h)), o = { ar: `${Math.round(v.w) / k}:${Math.round(v.h) / k}`, mp: `${fmtN(v.w * v.h / 1e6, 2)} MP` };
+    if (v.d > 0){ const ppi = Math.hypot(v.w, v.h) / v.d, wi = v.w / ppi, hi = v.h / ppi;
+      Object.assign(o, { ppi: `${fmtN(ppi, 1)} PPI (${fmtN(ppi / 96, 2)}× a 96-DPI screen)`, pitch: `${fmtN(25.4 / ppi, 4)} mm`, size: `${fmtN(wi, 2)} × ${fmtN(hi, 2)} in · ${fmtN(wi * 2.54, 1)} × ${fmtN(hi * 2.54, 1)} cm` }); }
+    if (v.dpi > 0) o.print = `${fmtN(v.w / v.dpi, 2)} × ${fmtN(v.h / v.dpi, 2)} in · ${fmtN(v.w / v.dpi * 2.54, 1)} × ${fmtN(v.h / v.dpi * 2.54, 1)} cm`;
+    return o;
+  }
+});
+
+/* ═══════════════════════ barcodes ═══════════════════════ */
+/* Code 128 patterns: bar/space widths for values 0–106 (106 = stop). */
+const C128 = '212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112'.split(' ');
+/* Encode with code set B, switching to C for runs of 4+ digits (6+ mid-string)
+   — the usual near-optimal greedy approach. Returns module widths. */
+function code128(text){
+  if (![...text].every(c => c.charCodeAt(0) >= 32 && c.charCodeAt(0) < 127)) throw new Error('Code 128 here takes printable ASCII only');
+  const vals = []; let set = null, i = 0;
+  const digitsAt = j => { let k = j; while (k < text.length && /\d/.test(text[k])) k++; return k - j; };
+  while (i < text.length){
+    const run = digitsAt(i), useC = run >= 4 && (i === 0 || i + run === text.length ? run >= 4 : run >= 6);
+    if (useC){
+      const n = run - (run % 2);
+      if (set !== 'C'){ vals.push(set ? 99 : 105); set = 'C'; }
+      for (let k = 0; k < n; k += 2) vals.push(+text.substr(i + k, 2)); i += n;
+    } else {
+      if (set !== 'B'){ vals.push(set ? 100 : 104); set = 'B'; }
+      vals.push(text.charCodeAt(i) - 32); i++;
+    }
+  }
+  const check = vals.reduce((a, v, j) => a + v * (j || 1), 0) % 103;
+  return [...vals, check, 106].map(v => C128[v]).join('');
+}
+const EAN_L = ['3211','2221','2122','1411','1132','1231','1114','1312','1213','3112'];
+const EAN_PAR = ['LLLLLL','LLGLGG','LLGGLG','LLGGGL','LGLLGG','LGGLLG','LGGGLL','LGLGLG','LGLGGL','LGGLGL'];
+const eanCheck = d => { const s = [...d].reverse().reduce((a, c, i) => a + +c * (i % 2 ? 1 : 3), 0); return String((10 - s % 10) % 10); };
+/* EAN-13 / UPC-A / EAN-8 as module widths starting with a bar. */
+function ean(digits, kind){
+  const len = kind === 'ean8' ? 7 : kind === 'upca' ? 11 : 12;
+  if (!/^\d+$/.test(digits)) throw new Error('digits only');
+  if (digits.length === len) digits += eanCheck(digits);
+  else if (digits.length === len + 1){ if (eanCheck(digits.slice(0, -1)) !== digits.slice(-1)) throw new Error(`check digit should be ${eanCheck(digits.slice(0, -1))}`); }
+  else throw new Error(`${kind === 'ean8' ? 'EAN-8' : kind === 'upca' ? 'UPC-A' : 'EAN-13'} needs ${len} digits (or ${len + 1} with the check digit)`);
+  const full = kind === 'upca' ? '0' + digits : digits, L = c => EAN_L[c], G = c => [...EAN_L[c]].reverse().join(''), R = L;
+  let w = '111';
+  if (kind === 'ean8'){ for (let i = 0; i < 4; i++) w += L(full[i]); w += '11111'; for (let i = 4; i < 8; i++) w += R(full[i]); }
+  else { const par = EAN_PAR[full[0]]; for (let i = 1; i < 7; i++) w += par[i - 1] === 'L' ? L(full[i]) : G(full[i]); w += '11111'; for (let i = 7; i < 13; i++) w += R(full[i]); }
+  // Left-hand digits start with a space; the guard already ended on a bar, so widths alternate correctly.
+  return { widths: w + '111', text: digits };
+}
+const C39 = { '0':'nnnwwnwnn','1':'wnnwnnnnw','2':'nnwwnnnnw','3':'wnwwnnnnn','4':'nnnwwnnnw','5':'wnnwwnnnn','6':'nnwwwnnnn','7':'nnnwnnwnw','8':'wnnwnnwnn','9':'nnwwnnwnn',
+  A:'wnnnnwnnw',B:'nnwnnwnnw',C:'wnwnnwnnn',D:'nnnnwwnnw',E:'wnnnwwnnn',F:'nnwnwwnnn',G:'nnnnnwwnw',H:'wnnnnwwnn',I:'nnwnnwwnn',J:'nnnnwwwnn',K:'wnnnnnnww',L:'nnwnnnnww',M:'wnwnnnnwn',N:'nnnnwnnww',O:'wnnnwnnwn',P:'nnwnwnnwn',Q:'nnnnnnwww',R:'wnnnnnwwn',S:'nnwnnnwwn',T:'nnnnwnwwn',
+  U:'wwnnnnnnw',V:'nwwnnnnnw',W:'wwwnnnnnn',X:'nwnnwnnnw',Y:'wwnnwnnnn',Z:'nwwnwnnnn','-':'nwnnnnwnw','.':'wwnnnnwnn',' ':'nwwnnnwnn','$':'nwnwnwnnn','/':'nwnwnnnwn','+':'nwnnnwnwn','%':'nnnwnwnwn','*':'nwnnwnwnn' };
+function code39(text){
+  text = text.toUpperCase(); const bad = [...text].find(c => !C39[c] || c === '*'); if (bad) throw new Error(`Code 39 can't encode "${bad}"`);
+  return ['*', ...text, '*'].map(c => C39[c].replace(/n/g, '1').replace(/w/g, '3') + '1').join('').slice(0, -1);
+}
+function barcodeSvg(widths, { h = 80, mod = 2, quiet = 10, label = '', guards = null } = {}){
+  let x = quiet * mod, bars = '', bar = true;
+  for (const c of widths){ const w = +c * mod; if (bar) bars += `<rect x="${x}" y="0" width="${w}" height="${h}"/>`; x += w; bar = !bar; }
+  const W = x + quiet * mod, H = h + (label ? 18 : 0);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="#fff"/><g fill="#000">${bars}</g>${label ? `<text x="${W / 2}" y="${h + 15}" font-family="ui-monospace,Menlo,monospace" font-size="14" text-anchor="middle">${esc(label)}</text>` : ''}</svg>`;
+}
+tool({
+  id:'barcode', name:'Barcode generator', group:'Encode',
+  blurb:'Code 128, EAN-13, UPC-A, EAN-8 and Code 39 barcodes as crisp SVG or PNG. Retail codes get their check digit computed (or verified, if you type it).',
+  html: `
+    <div class="row"><select id="bc-k" style="width:auto"><option value="c128">Code 128</option><option value="ean13">EAN-13</option><option value="upca">UPC-A</option><option value="ean8">EAN-8</option><option value="c39">Code 39</option></select>
+      <input id="bc-in" type="text" value="POWERTOY-2026" spellcheck="false" class="grow"></div>
+    <div class="row">${rng('bc-m','Module',1,5,2,1,'px')}${rng('bc-h','Height',30,200,80,5,'px')}<label class="check"><input type="checkbox" id="bc-l" checked> text</label></div>
+    <div class="pv checker" id="bc-pv"></div>
+    <p id="bc-err" class="err"></p>
+    <div class="row"><button class="act" id="bc-svg">Download SVG</button><button class="ghost" id="bc-png">Download PNG</button></div>`,
+  wire(){
+    let svg = '';
+    const run = () => {
+      $('#bc-err').textContent = ''; const k = $('#bc-k').value, s = $('#bc-in').value;
+      try {
+        let w, label = s;
+        if (k === 'c128') w = code128(s); else if (k === 'c39') w = code39(s); else { const r = ean(s.replace(/\s/g, ''), k); w = r.widths; label = r.text; }
+        svg = barcodeSvg(w, { mod: rv('bc-m'), h: rv('bc-h'), label: $('#bc-l').checked ? label : '' });
+        $('#bc-pv').innerHTML = svg;
+      } catch (e){ svg = ''; $('#bc-pv').innerHTML = ''; $('#bc-err').textContent = e.message; }
+    };
+    wireRng(['bc-m','bc-h'], run); onAny(['bc-k','bc-in','bc-l'], run);
+    $('#bc-svg').addEventListener('click', () => svg && saveBlob(new Blob([svg], { type:'image/svg+xml' }), 'barcode.svg'));
+    $('#bc-png').addEventListener('click', async () => {
+      if (!svg) return; const img = await loadImage(URL.createObjectURL(new Blob([svg], { type:'image/svg+xml' })));
+      const c = document.createElement('canvas'); c.width = img.naturalWidth * 2; c.height = img.naturalHeight * 2; const x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob(b => saveBlob(b, 'barcode.png'));
+    });
+  }
+});
+
+/* ── Barcode / QR scanner ───────────────────────────────────── */
+tool({
+  id:'scan', name:'QR & barcode scanner', group:'Encode',
+  blurb:'Read QR codes and barcodes from an image — drop, paste or pick a file — or live from your camera. Uses the browser’s built-in detector; nothing leaves the page.',
+  html: `
+    <div class="drop" id="scn-drop">Drop or paste an image with a QR code or barcode, or click to choose</div>
+    <input type="file" id="scn-file" accept="image/*" style="display:none">
+    <div class="row"><button class="ghost" id="scn-cam">Use camera</button></div>
+    <video id="scn-v" playsinline muted style="display:none;max-width:100%;border-radius:var(--radius)"></video>
+    <p id="scn-err" class="err"></p>
+    <label class="lbl">Found ${cpyBtn('#scn-out')}</label><textarea id="scn-out" readonly style="min-height:80px"></textarea>`,
+  wire(){
+    const ok = 'BarcodeDetector' in window; let stream = null, det = null;
+    if (!ok){ $('#scn-err').textContent = 'This browser has no built-in barcode detector (Chrome and Edge on macOS, Android and ChromeOS do). Safari and Firefox can’t scan yet.'; $('#scn-cam').disabled = true; }
+    const getDet = async () => det || (det = new BarcodeDetector({ formats: await BarcodeDetector.getSupportedFormats() }));
+    const show = found => { $('#scn-out').value = found.map(f => `[${f.format}] ${f.rawValue}`).join('\n'); if (!found.length) $('#scn-err').textContent = 'No code found in that image.'; };
+    const fromFile = async f => {
+      if (!ok) return; $('#scn-err').textContent = '';
+      try { const bmp = await createImageBitmap(f); show(await (await getDet()).detect(bmp)); } catch (e){ $('#scn-err').textContent = 'Could not read that image: ' + e.message; }
+    };
+    wireDrop('#scn-drop', '#scn-file', fs => fromFile(fs[0]));
+    document.addEventListener('paste', e => { if (currentTool !== 'scan') return; const f = [...(e.clipboardData?.files || [])].find(x => x.type.startsWith('image/')); if (f) fromFile(f); });
+    const stop = () => { stream && stream.getTracks().forEach(t => t.stop()); stream = null; $('#scn-v').style.display = 'none'; $('#scn-cam').textContent = 'Use camera'; };
+    $('#scn-cam').addEventListener('click', async () => {
+      if (stream) return stop();
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'environment' } }); const v = $('#scn-v'); v.srcObject = stream; v.style.display = ''; await v.play(); $('#scn-cam').textContent = 'Stop camera';
+        const d = await getDet(), tick = async () => { if (!stream) return; try { const f = await d.detect(v); if (f.length){ show(f); stop(); return; } } catch {} requestAnimationFrame(tick); }; tick();
+      } catch { stop(); $('#scn-err').textContent = 'Camera unavailable or permission denied.'; }
+    });
+    document.addEventListener('pt-tool-change', e => { if (e.detail.id !== 'scan') stop(); });
+  }
+});
+
+/* ── Random colours ─────────────────────────────────────────── */
+const hslHex = (h, s, l) => { s /= 100; l /= 100; const k = n => (n + h / 30) % 12, a = s * Math.min(l, 1 - l), f = n => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)); return '#' + [f(0), f(8), f(4)].map(x => Math.round(x * 255).toString(16).padStart(2, '0')).join(''); };
+const rnd01 = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
+function randomColors(n, mode){
+  const out = [], base = rnd01() * 360;
+  for (let i = 0; i < n; i++){
+    const r = (a, b) => a + rnd01() * (b - a);
+    if (mode === 'pastel') out.push(hslHex(r(0, 360), r(55, 80), r(78, 88)));
+    else if (mode === 'vivid') out.push(hslHex(r(0, 360), r(80, 100), r(45, 58)));
+    else if (mode === 'dark') out.push(hslHex(r(0, 360), r(35, 70), r(14, 28)));
+    else if (mode === 'golden') out.push(hslHex((base + i * 137.508) % 360, 65, 55));
+    else if (mode === 'mono') out.push(hslHex(base, r(40, 80), 15 + 70 * (i + .5) / n));
+    else out.push('#' + [...crypto.getRandomValues(new Uint8Array(3))].map(x => x.toString(16).padStart(2, '0')).join(''));
+  }
+  return out;
+}
+tool({
+  id:'randcolor', name:'Random colours', group:'Design',
+  blurb:'Random colours on demand — any, pastel, vivid, dark, monochrome, or golden-angle spaced so a set never clashes. Click a swatch to copy its hex.',
+  html: `
+    <div class="row"><select id="rc-m" style="width:auto"><option value="any">any</option><option value="pastel">pastel</option><option value="vivid">vivid</option><option value="dark">dark</option><option value="mono">monochrome</option><option value="golden">golden-angle set</option></select>
+      <label class="check">count <input id="rc-n" type="number" min="1" max="60" value="8" style="width:4.5rem"></label><button class="act" id="rc-go">Shuffle</button></div>
+    <div id="rc-sw" class="swatches"></div>
+    <label class="lbl" for="rc-out">Hex ${cpyBtn('#rc-out')}</label><textarea id="rc-out" readonly style="min-height:60px"></textarea>`,
+  wire(){
+    const run = () => {
+      const cs = randomColors(Math.max(1, Math.min(60, Math.round(numIn('#rc-n')) || 8)), $('#rc-m').value);
+      $('#rc-sw').innerHTML = cs.map(c => `<button style="background:${c}" data-c="${c}" title="Copy ${c}"><span>${c}</span></button>`).join('');
+      $('#rc-out').value = cs.join(' ');
+    };
+    $('#rc-go').addEventListener('click', run); $('#rc-m').addEventListener('change', run); $('#rc-n').addEventListener('change', run);
+    $('#rc-sw').addEventListener('click', async e => { const b = e.target.closest('[data-c]'); if (b) flashCopy(b, b.dataset.c); });
+    run();
   }
 });
 
