@@ -6,7 +6,7 @@
    - Static assets (icons, manifest) are STALE-WHILE-REVALIDATE: served instantly
      from cache, refreshed in the background.
    Bump CACHE only if you change this file's own logic. */
-const CACHE = 'powertoy-v3';
+const CACHE = 'powertoy-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -37,18 +37,25 @@ self.addEventListener('fetch', e => {
     // network-first → fresh app whenever online; cached app when offline.
     // {cache:'no-store'} bypasses the browser HTTP cache so an updated index.html
     // is always picked up (otherwise a stale cached copy could be served).
-    e.respondWith(
-      fetch(req, { cache: 'no-store' })
-        .then(res => { const copy = res.clone(); caches.open(CACHE).then(c => c.put('./index.html', copy)); return res; })
-        .catch(() => caches.match(req).then(hit => hit || caches.match('./index.html')))
-    );
+    // A non-ok response used to be cached and served as the app: one 502 from a
+    // bad deploy poisoned the offline copy until the next successful load. Cache
+    // only a real page, and prefer the last good copy over an error page.
+    e.respondWith((async () => {
+      try {
+        const res = await fetch(req, { cache: 'no-store' });
+        if (res.ok) { caches.open(CACHE).then(c => c.put('./index.html', res.clone())); return res; }
+        return (await caches.match('./index.html')) || res;
+      } catch {
+        return (await caches.match(req)) || (await caches.match('./index.html')) || Response.error();
+      }
+    })());
   } else {
     // stale-while-revalidate → instant from cache, refreshed in background
     e.respondWith(
       caches.match(req).then(hit => {
         const net = fetch(req)
           .then(res => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); } return res; })
-          .catch(() => hit);
+          .catch(() => hit || Response.error());
         return hit || net;
       })
     );

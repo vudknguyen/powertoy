@@ -31,6 +31,8 @@
   --on-accent: #ffffff;
   --hover:     rgba(0,0,0,.045);
   --code-bg:   #f5f6f9;
+  --inset:     #f3f5f9;
+  --head:      #f4f5fd;
   --good:      #1a7f52;
   --bad:       #c23b32;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -55,6 +57,8 @@
   --on-accent: #10121a;
   --hover:     rgba(255,255,255,.055);
   --code-bg:   #121419;
+  --inset:     #101217;
+  --head:      #191c29;
   --good:      #4ec38a;
   --bad:       #f0776a;
   --headbg:    rgba(13,14,18,.85);
@@ -86,33 +90,65 @@ header.top{
 }
 .brand{font-family:var(--sans);font-size:1.02rem;font-weight:680;letter-spacing:-.022em}
 .brand i{color:var(--accent);font-style:normal}
-.tagline{color:var(--muted);font-size:.775rem;flex:1}
-.search{position:sticky;top:0;z-index:6;background:var(--bg);width:auto;margin-bottom:.5rem}
-.search input[type=text]{
-  width:100%;background:var(--surface);border:1px solid var(--border-2);
-  color:var(--ink);font-family:var(--sans);font-size:.8rem;
-  height:var(--ctl-h);padding:0 2.1rem 0 .7rem;border-radius:var(--ctl-r);outline:none;
+/* The one way in. It looks like a field but is readonly: clicking, "/" or ⌘K
+   all open the command bar, which owns the actual query. Two search boxes that
+   did different things was the thing worth removing. */
+.cmdwrap{position:relative;flex:1;display:flex;justify-content:center}
+.cmdwrap input[type=text]{
+  width:100%;max-width:27rem;background:var(--inset);border:1px solid var(--border-2);
+  color:var(--muted);font-family:var(--sans);font-size:.8rem;cursor:pointer;
+  height:var(--ctl-h);padding:0 3.4rem 0 .7rem;border-radius:var(--ctl-r);outline:none;
 }
-.search input[type=text]:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--tint)}
-.search kbd{
-  position:absolute;right:.6rem;top:50%;transform:translateY(-50%);font-size:.7rem;color:var(--faint);
-  border:1px solid var(--border);padding:0 .35rem;border-radius:4px;pointer-events:none;
-  font-family:var(--mono);background:var(--bg);
+.cmdwrap input[type=text]:hover{border-color:var(--accent);color:var(--ink)}
+.cmdwrap input[type=text]:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--tint)}
+.cmdwrap kbd{
+  position:absolute;right:.55rem;top:50%;transform:translateY(-50%);font-size:.68rem;color:var(--faint);
+  border:1px solid var(--border);padding:.05rem .35rem;border-radius:4px;pointer-events:none;
+  font-family:var(--mono);background:var(--surface);
 }
+@media (max-width:700px){ .cmdwrap kbd{display:none} .cmdwrap input[type=text]{padding-right:.7rem} }
 .hdrlink{display:inline-flex;align-items:center;font-size:.73rem;color:var(--muted);
   text-decoration:none;white-space:nowrap;
   border:1px solid var(--border-2);height:var(--ctl-h);padding:0 .62rem;border-radius:var(--ctl-r)}
 .hdrlink:hover{color:var(--accent-2);border-color:var(--accent)}
-.home-grid{columns:238px;column-gap:1.9rem;margin-top:.2rem}
-.home-group{break-inside:avoid;-webkit-column-break-inside:avoid;display:inline-block;width:100%;margin:0 0 1.35rem}
-.home-group h3{display:flex;align-items:baseline;gap:.45rem;font-size:.625rem;letter-spacing:.11em;
-  text-transform:uppercase;color:var(--faint);font-weight:600;margin:0 0 .3rem .4rem}
 .blurb kbd{font-family:var(--mono);font-size:.78em;border:1px solid var(--border-2);
   background:var(--surface);color:var(--ink);padding:.05em .35em;border-radius:4px}
+.home-h{font-size:.8rem;font-weight:600;color:var(--ink);margin:1.6rem 0 .6rem}
+.home-h:first-child{margin-top:.9rem}
+.home-rec{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:.6rem}
+.home-rec button{display:flex;flex-direction:column;gap:.3rem;min-width:0;text-align:left;cursor:pointer;
+  font-family:var(--sans);background:var(--surface);border:1px solid var(--border);border-radius:9px;
+  padding:.6rem .75rem;color:var(--ink)}
+.home-rec button:hover,.home-card:hover{border-color:var(--border-2)}
+.home-rec .nm{display:flex;align-items:baseline;gap:.5rem;font-size:.86rem;font-weight:600}
+.home-rec .nm small{font-size:.68rem;font-weight:500;color:var(--faint)}
+.home-rec code{font-family:var(--mono);font-size:.74rem;color:var(--muted);background:var(--inset);
+  border-radius:5px;padding:.25rem .4rem;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.home-rec .empty{font-family:var(--sans);color:var(--faint);background:none;padding:.25rem 0}
+.home-tasks{display:flex;flex-direction:column;border:1px solid var(--border);border-radius:10px;
+  background:var(--surface);overflow:hidden}
+.home-task{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .9rem;padding:.55rem .8rem}
+.home-task + .home-task{border-top:1px solid var(--border)}
+.home-task b{flex:0 0 11.5rem;font-size:.82rem;font-weight:600;color:var(--ink)}
+.home-task span{display:flex;flex-wrap:wrap;gap:.3rem;flex:1 1 18rem;min-width:0}
+.home-task button{font-family:var(--sans);font-size:.78rem;color:var(--muted);cursor:pointer;
+  background:var(--inset);border:1px solid var(--border);border-radius:999px;padding:.16rem .6rem}
+.home-task button:hover{color:var(--accent-2);border-color:var(--accent)}
+.home-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));gap:.75rem;align-items:start}
+.home-card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:.5rem .4rem .45rem}
+.home-card h3{display:flex;align-items:baseline;gap:.45rem;font-size:.82rem;font-weight:600;color:var(--ink);margin:.15rem .45rem .35rem}
 .home-links{display:flex;flex-direction:column}
-.home-links button{text-align:left;background:none;border:0;cursor:pointer;font-family:var(--sans);
-  font-size:.83rem;color:var(--muted);padding:.18rem .4rem;border-radius:5px;width:100%}
-.home-links button:hover{color:var(--accent-2);background:var(--hover)}
+.home-links button[data-tool]{display:flex;flex-direction:column;gap:.05rem;text-align:left;background:none;border:0;
+  cursor:pointer;font-family:var(--sans);padding:.3rem .45rem;border-radius:6px;width:100%;min-width:0}
+.home-links button[data-tool] .nm{font-size:.83rem;color:var(--ink)}
+.home-links button[data-tool] .bl{font-size:.72rem;color:var(--faint);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.home-links button[data-tool]:hover{background:var(--hover)}
+.home-links button[data-tool]:hover .nm{color:var(--accent-2)}
+.home-card.fold:not(.open) .home-links button[data-tool]:nth-child(n+5){display:none}
+.home-more{font-family:var(--sans);font-size:.76rem;color:var(--accent-2);background:none;border:0;cursor:pointer;
+  padding:.3rem .45rem;margin-top:.1rem;border-radius:6px;text-align:left}
+.home-more:hover{background:var(--hover)}
+@media (max-width:560px){ .home-task b{flex-basis:100%} }
 .navhome{font-weight:600 !important}
 .brand{cursor:pointer}
 .navtoggle{display:none;background:none;border:1px solid var(--border-2);border-radius:var(--ctl-r);
@@ -176,7 +212,7 @@ input[type=text],input[type=password],input[type=number],input[type=search],
 input[type=email],input[type=url],input[type=tel],
 input[type=date],input[type=time],input[type=datetime-local],
 select{
-  background:var(--surface);border:1px solid var(--border-2);color:var(--ink);
+  background:var(--inset);border:1px solid var(--border-2);color:var(--ink);
   font-family:var(--mono);font-size:.8rem;border-radius:var(--ctl-r);
   outline:none;width:100%;
 }
@@ -232,9 +268,6 @@ input[type=datetime-local]:hover::-webkit-calendar-picker-indicator{opacity:1}
    matchMedia it also gates on. A second copy of the media query here could
    disagree with the script — and that failure mode is the bad one: the native
    button hidden while our panel declines to open, leaving no picker at all. */
-html.pt-fine{
-  --dp-on:1;
-}
 html.pt-fine input[type=date]::-webkit-calendar-picker-indicator,
 html.pt-fine input[type=datetime-local]::-webkit-calendar-picker-indicator{display:none}
 html.pt-fine input[type=date],html.pt-fine input[type=datetime-local]{
@@ -303,8 +336,8 @@ label.lbl{
   /* These labels carry inline controls (Copy, Send to →, a format select). Without
      wrapping they overflowed the panel on a 320px screen. */
   display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;
-  font-size:.635rem;letter-spacing:.11em;text-transform:uppercase;
-  color:var(--faint);font-weight:600;margin:.8rem 0 .3rem;
+  font-size:.75rem;letter-spacing:0;text-transform:none;
+  color:var(--muted);font-weight:500;margin:.85rem 0 .32rem;
 }
 .row{display:flex;gap:.7rem;flex-wrap:wrap;align-items:center}
 .row > *{flex:0 0 auto}
@@ -335,10 +368,44 @@ button.ghost:hover:not(:disabled){color:var(--accent-2);border-color:var(--accen
 .check{display:inline-flex;align-items:center;gap:.4rem;font-size:.85rem;color:var(--muted);cursor:pointer;user-select:none}
 .check input{accent-color:var(--accent);width:auto}
 
+/* ── tool work area ──────────────────────────────────────────────────────
+   A tool body is authored as a flat run of rows, labels and fields, so there is
+   no markup to hang a layout on. layoutTool() groups that run — leading switch
+   rows become a config bar, then inputs and outputs split into two columns —
+   but only for the tools whose outputs all come after their inputs. That is 96
+   of the 130; the rest, and anything holding a <canvas>, keep the single column
+   they were authored as. */
+.cfgbar{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .85rem;margin:.95rem 0 0;
+  padding:.6rem .75rem;background:var(--surface);border:1px solid var(--border);border-radius:9px}
+.cfgbar > .row{margin:0}
+.split{display:flex;flex-wrap:wrap;align-items:stretch;gap:1rem;margin-top:.95rem}
+.col{flex:1 1 21rem;min-width:0;box-sizing:border-box;background:var(--surface);
+  border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.col-out{border-color:var(--border-2)}
+.colhead{display:flex;align-items:center;gap:.5rem;padding:.48rem .85rem;
+  font-size:.75rem;font-weight:600;color:var(--ink);border-bottom:1px solid var(--border)}
+.col-out .colhead{background:var(--head);border-bottom-color:var(--border-2)}
+.colbody{padding:.15rem .85rem 1rem;container-type:inline-size}
+/* Same escape hatch as the 560px breakpoint below, keyed to the panel instead
+   of the window: several tools give .out their own fixed inline columns (the
+   bitwise view asks for 23.5rem of them), which outrun a column at any window
+   size. Switching to flex makes an inline grid-template-columns inert without
+   !important. Browsers without container queries just keep today's behaviour. */
+@container (max-width:28rem){
+  .colbody .out{display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem .7rem}
+  .colbody .out .k{flex:0 0 100%}
+  .colbody .out .v{min-width:0;word-break:break-all}
+}
+.colbody > .lbl:first-child{margin-top:.6rem}
+.colbody > *:last-child{margin-bottom:0}
+
 /* output rows */
 .outs{border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;margin-top:.4rem;background:var(--surface)}
 .out{
-  display:grid;grid-template-columns:9.5rem 1fr auto;align-items:center;gap:.8rem;
+  /* minmax(0,…) on both tracks: a 1fr column will not shrink below its
+     content's min-content width on its own, so long mono values pushed the
+     row past the edge once output rows lived inside a narrower panel. */
+  display:grid;grid-template-columns:minmax(5rem,9.5rem) minmax(0,1fr) auto;align-items:center;gap:.8rem;
   padding:.45rem .8rem;border-bottom:1px solid var(--border);
 }
 .out:last-child{border-bottom:0}
@@ -488,6 +555,15 @@ button.ghost:hover:not(:disabled){color:var(--accent-2);border-color:var(--accen
 .pal-item .g{color:var(--faint);font-size:.72rem;text-transform:uppercase;letter-spacing:.1em}
 .pal-item.sel{background:var(--tint);color:var(--accent-2)}
 .pal-empty{padding:1rem 1.1rem;color:var(--faint);font-size:.9rem}
+.pal-sec{padding:.6rem 1.1rem .25rem;font-size:.62rem;font-weight:600;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--faint)}
+.pal-hit{color:var(--accent-2);font-weight:700}
+.pal-item.sel .pal-hit{color:var(--accent-2)}
+.pal-act .g{text-transform:none;letter-spacing:0;font-family:var(--mono)}
+.pal-foot{display:flex;flex-wrap:wrap;gap:.9rem;padding:.5rem 1.1rem;border-top:1px solid var(--border);
+  background:var(--inset);font-size:.7rem;color:var(--faint)}
+.pal-foot kbd{font-family:var(--mono);font-size:.66rem;color:var(--muted);background:var(--surface);
+  border:1px solid var(--border-2);border-radius:4px;padding:.05rem .3rem;margin-right:.3rem}
 
 /* smart-paste toast */
 .toast{position:fixed;right:1.2rem;bottom:1.2rem;z-index:210;background:var(--surface);
@@ -666,7 +742,11 @@ details.rules li{margin:.15rem 0}
 <header class="top">
   <button id="navBtn" class="navtoggle" aria-label="Browse tools" aria-expanded="false">☰</button>
   <div class="brand" id="brandHome" role="button" tabindex="0" title="All tools">powertoy<i>.</i></div>
-  <div class="tagline">Everyday developer utilities — offline, in one file.</div>
+  <div class="cmdwrap">
+    <input id="q" type="text" readonly placeholder="Search 130 tools, or run a command"
+           autocomplete="off" spellcheck="false" aria-label="Search tools and commands">
+    <kbd>⌘K</kbd>
+  </div>
   <a id="dlBtn" class="hdrlink" target="_blank" rel="noopener" hidden>⤓ macOS app</a>
   <a id="verBadge" class="hdrlink" target="_blank" rel="noopener">v0.0.0</a>
   <button id="themeBtn" class="ghost" title="Toggle dark mode" style="padding:0 .62rem;font-size:1rem;line-height:1">◐</button>
@@ -675,10 +755,6 @@ details.rules li{margin:.15rem 0}
 <div class="navscrim" id="navscrim" hidden></div>
 <div class="frame">
   <aside>
-    <div class="search">
-      <input id="q" type="text" placeholder="Search tools" autocomplete="off" spellcheck="false">
-      <kbd>/</kbd>
-    </div>
     <nav id="nav"></nav>
   </aside>
   <main id="main"></main>
@@ -10375,12 +10451,25 @@ const navGroup = (name, tools, collapsed) => `
 function buildNav(){
   const collapsed = getCollapsed();
   const pinned = PINS.map(id => TOOLS.find(t => t.id === id)).filter(Boolean);
+  const recent = recentTools(5);
   nav.innerHTML =
     `<div class="navgroup"><div class="navitems"><button data-tool="home" class="navhome">All tools</button></div></div>` +
+    `<div id="navrecent">${recent.length ? navGroup('Recent', recent, collapsed.has('Recent')) : ''}</div>` +
     (pinned.length ? navGroup('★ Pinned', pinned, collapsed.has('★ Pinned')) : '') +
     GROUPS.map(g => navGroup(g, TOOLS.filter(t => t.group === g), collapsed.has(g))).join('');
   $$('#nav button[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === currentTool));
-  q.dispatchEvent(new Event('input'));
+}
+/* Most-recently-opened first. Written by the activate() wrapper below. */
+function recentTools(n){
+  return (saved.recent || []).map(id => TOOLS.find(t => t.id === id)).filter(Boolean).slice(0, n);
+}
+/* Redraw just that one group. buildNav() would rebuild all 130 buttons and
+   throw away the sidebar's scroll position on every tool switch. */
+function syncRecent(){
+  const host = document.getElementById('navrecent'); if (!host) return;
+  const rec = recentTools(5);
+  host.innerHTML = rec.length ? navGroup('Recent', rec, getCollapsed().has('Recent')) : '';
+  $$('#navrecent button[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === currentTool));
 }
 nav.addEventListener('click', e => {
   const h = e.target.closest('.navhead'); if (!h) return;
@@ -10394,20 +10483,62 @@ nav.addEventListener('click', e => {
    we don't parse ~120 tool bodies (thousands of DOM nodes) up front. */
 /* The catalogue screen: every tool on one page, grouped. Built lazily like a
    tool body, so it costs nothing until someone actually opens it. */
-const homeHtml = () => `<div class="home-grid">${GROUPS.map(g => {
-  const ts = TOOLS.filter(t => t.group === g);
-  if (!ts.length) return '';
-  return `<section class="home-group">
-    <h3>${esc(g)}<span class="navcount">${ts.length}</span></h3>
-    <div class="home-links">${ts.map(t => `<button data-tool="${t.id}">${esc(t.name)}</button>`).join('')}</div>
-  </section>`;
-}).join('')}</div>`;
+/* Tasks, not mechanisms: people arrive wanting to "decode something", and
+   the groups (Encode, Convert…) are organised by how a tool works. Ids that
+   don't exist are dropped, so renaming a tool can't break the screen. */
+const INTENTS = [
+  ['Decode or inspect a string', ['base64','jwt','url','urlparse','hex','iddecode','x509','asn1']],
+  ['Hash, sign or verify',       ['hash','hmac','jwtsign','totp','crc','filehash']],
+  ['Reformat structured data',   ['json','yaml','xmljson','csv','toml','sqlfmt','j2t']],
+  ['Generate test data',         ['uuid','pw','random','mock','lorem','keygen']],
+  ['Compare or edit text',       ['diff','rgx','rrep','lines','case','stats']],
+  ['Work with dates and times',  ['time','tz','cron','dmath','dur']],
+  ['Colours and images',         ['color','contrast','palette','gradient','img','favicon']],
+  ['Network and systems',        ['cidr','chmod','curl','ua','http','ports']],
+];
+const toolById = id => TOOLS.find(t => t.id === id);
+/* What you last typed into a tool, read from the same saved fields that
+   restore it - so the card shows the input you'll come back to. */
+const lastInput = id => {
+  const sel = typeof PIPE_IN !== 'undefined' && PIPE_IN[id];
+  const v = sel && saved.fields[sel.slice(1)];
+  return typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 90) : '';
+};
+const homeRecentHtml = () => {
+  const rec = recentTools(4);
+  if (!rec.length) return '';
+  return `<h3 class="home-h">Pick up where you left off</h3><div class="home-rec">${rec.map(t => {
+    const v = lastInput(t.id);
+    return `<button data-tool="${t.id}"><span class="nm">${esc(t.name)}<small>${esc(t.group)}</small></span>${
+      v ? `<code>${esc(v)}</code>` : `<code class="empty">${esc(t.blurb)}</code>`}</button>`;
+  }).join('')}</div>`;
+};
+const syncHomeRecent = () => {
+  const host = document.getElementById('home-recent');
+  if (host) host.innerHTML = homeRecentHtml();
+};
+const homeHtml = () => `<div id="home-recent">${homeRecentHtml()}</div>
+  <h3 class="home-h">Start from a task</h3>
+  <div class="home-tasks">${INTENTS.map(([label, ids]) => {
+    const ts = ids.map(toolById).filter(Boolean);
+    return ts.length ? `<div class="home-task"><b>${esc(label)}</b><span>${
+      ts.map(t => `<button data-tool="${t.id}" title="${esc(t.blurb)}">${esc(t.name)}</button>`).join('')}</span></div>` : '';
+  }).join('')}</div>
+  <h3 class="home-h">Browse by group</h3>
+  <div class="home-cards">${GROUPS.map(g => {
+    const ts = TOOLS.filter(t => t.group === g);
+    if (!ts.length) return '';
+    return `<section class="home-card${ts.length > 6 ? ' fold' : ''}" data-group="${esc(g)}">
+      <h3>${esc(g)}<span class="navcount">${ts.length}</span></h3>
+      <div class="home-links">${ts.map(t => `<button data-tool="${t.id}" title="${esc(t.blurb)}"><span class="nm">${esc(t.name)}</span><span class="bl">${esc(t.blurb)}</span></button>`).join('')}${
+        ts.length > 6 ? `<button class="home-more" aria-expanded="false">+${ts.length - 4} more</button>` : ''}</div>
+    </section>`;
+  }).join('')}</div>`;
 
 main.innerHTML = `
   <section class="tool" id="tool-home" data-lazy="1" aria-label="All tools">
     <div class="tool-head"><h2>All tools</h2><span class="chip">${TOOLS.length}</span></div>
-    <p class="blurb">Pick a tool below, or press <kbd>/</kbd> to search by name and
-      <kbd>⌘K</kbd> for the command palette.</p>
+    <p class="blurb">Pick a tool below, or press <kbd>/</kbd> or <kbd>⌘K</kbd> to search by name.</p>
   </section>` + TOOLS.map(t => `
   <section class="tool" id="tool-${t.id}" data-lazy="1" aria-label="${esc(t.name)}">
     <div class="tool-head">
@@ -10428,8 +10559,15 @@ const syncPins = () => {
   });
 };
 main.addEventListener('click', e => {
-  const link = e.target.closest('.home-links button[data-tool]');
+  const link = e.target.closest('#tool-home button[data-tool]');
   if (link){ activate(link.dataset.tool, true, true); return; }
+  const more = e.target.closest('.home-more');
+  if (more){
+    const card = more.closest('.home-card'), on = card.classList.toggle('open');
+    more.setAttribute('aria-expanded', String(on));
+    more.textContent = on ? 'Show fewer' : `+${card.querySelectorAll('button[data-tool]').length - 4} more`;
+    return;
+  }
   const b = e.target.closest('.pin'); if (!b) return;
   const id = b.dataset.pin;
   PINS = PINS.includes(id) ? PINS.filter(x => x !== id) : [...PINS, id];
@@ -10485,10 +10623,59 @@ function hydrate(id){
     }
   }
   anchor.insertAdjacentHTML('afterend', t.html);
+  try { layoutTool(sec, anchor); } catch (e){ console.error('layout failed:', id, e); }
   try { t.wire(); } catch (e){ console.error('wire failed:', id, e); }
   addSendToButton(id);   // tool chaining: "Send to →" next to the output (needs the body built)
   restoreFields(sec);    // after wire(), so the tool recomputes from the restored values
   syncPins();
+}
+
+/* Group a tool's flat body into an optional config bar plus Input and Output
+   columns. Inputs that trail the outputs join the Output column rather than
+   forcing a bail-out — hmac's "verify against" belongs beside the signature it
+   checks. A tool that truly interleaves the two (date math, data URI) keeps the
+   single column it was authored as rather than being reordered. */
+const OUT_SEL = '.outs, textarea[readonly], input[readonly]';
+function layoutTool(sec, anchor){
+  if (sec.querySelector('canvas')) return;              // games and image tools own their layout
+  const body = [];
+  for (let n = anchor.nextElementSibling; n; n = n.nextElementSibling) body.push(n);
+  if (body.length < 2) return;
+
+  const kindOf = el =>
+    (el.matches(OUT_SEL) || el.querySelector(OUT_SEL) || el.querySelector('label.lbl .cpy') ||
+     (el.matches('label.lbl') && el.querySelector('.cpy'))) ? 'O'
+    : (el.matches('input,select,textarea,button') || el.querySelector('input,select,textarea,button')) ? 'I'
+    : 'N';
+  const kinds = body.map(kindOf);
+  if (!/^I+O+I*$/.test(kinds.join('').replace(/N/g, ''))) return;
+
+  // A leading row you can only click, never type into, is configuration.
+  const isCfg = el => el.matches('.row, .seg') &&
+    !el.querySelector('textarea, input:not([type=checkbox]):not([type=radio])') &&
+    !!el.querySelector('select, button');
+  let cut = 0; while (cut < body.length && isCfg(body[cut])) cut++;
+  const firstOut = kinds.indexOf('O');
+  if (cut >= firstOut) cut = 0;                         // never leave the Input column empty
+
+  const column = (cls, head) => {
+    const d = document.createElement('div');
+    d.className = cls;
+    d.innerHTML = '<div class="colhead"></div><div class="colbody"></div>';
+    d.firstElementChild.textContent = head;
+    return d;
+  };
+  const split = document.createElement('div'); split.className = 'split';
+  const inCol = column('col', 'Input'), outCol = column('col col-out', 'Output');
+  split.append(inCol, outCol);
+  anchor.after(split);
+  let cfg = null;
+  if (cut > 0){ cfg = document.createElement('div'); cfg.className = 'cfgbar'; anchor.after(cfg); }
+
+  body.forEach((el, i) => {
+    if (i < cut) cfg.appendChild(el);
+    else (i < firstOut ? inCol : outCol).lastElementChild.appendChild(el);
+  });
 }
 
 /* Put the saved values back into one tool's fields. This has to run per tool,
@@ -10561,9 +10748,9 @@ const ptDate = (() => {
       <div class="dp-grid dp-days"></div>
       <div class="dp-foot">
         <span class="lbl2 dp-tlabel">Time</span>
-        <input class="dp-time" id="dp-h" inputmode="numeric" maxlength="2" aria-label="Hour">
+        <input class="dp-time" id="dp-h" data-nosave inputmode="numeric" maxlength="2" aria-label="Hour">
         <span class="lbl2">:</span>
-        <input class="dp-time" id="dp-mi" inputmode="numeric" maxlength="2" aria-label="Minute">
+        <input class="dp-time" id="dp-mi" data-nosave inputmode="numeric" maxlength="2" aria-label="Minute">
         <span class="dp-sp"></span>
         <button type="button" class="dp-now">Today</button>
         <button type="button" class="dp-ok">Done</button>
@@ -10640,7 +10827,11 @@ const ptDate = (() => {
   const place = () => {
     const r = input.getBoundingClientRect(), h = box.offsetHeight, w = box.offsetWidth;
     const below = r.bottom + 6, above = r.top - h - 6;
-    box.style.top = (below + h < innerHeight || above < 0 ? below : above) + 'px';
+    const top = (below + h < innerHeight || above < 0) ? below : above;
+    /* Clamp both axes. Only `left` was clamped before: with the field scrolled
+       against the bottom of the viewport neither side of it has room, and the
+       panel hung off the screen with its Today/Done row unreachable. */
+    box.style.top  = Math.max(8, Math.min(top, innerHeight - h - 8)) + 'px';
     box.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
   };
   const onScroll = () => { if (box && box.classList.contains('open')) place(); };
@@ -10684,6 +10875,12 @@ const ptDate = (() => {
     const el = e.target.closest && e.target.closest('input[type=date],input[type=datetime-local]');
     if (el){ e.preventDefault(); open(el); }
   });
+  /* Switching tools hides the field being edited, but left the panel floating
+     over the tool that replaced it — and a click on a day then wrote into an
+     input nobody could see. Pointer-driven navigation already closed it through
+     onDocDown; this covers the keyboard and programmatic routes (the palette's
+     Enter, Send to →, hashchange). */
+  document.addEventListener('pt-tool-change', () => close(false));
   return { open, close };
 })();
 
@@ -10729,7 +10926,6 @@ function setNav(on){
   document.body.classList.toggle('navopen', on);
   navBtnEl.setAttribute('aria-expanded', String(on));
   navScrim.hidden = !on;
-  if (on) q.focus();
 }
 navBtnEl.addEventListener('click', () => setNav(!document.body.classList.contains('navopen')));
 $('#brandHome').addEventListener('click', () => activate('home'));
@@ -10740,36 +10936,16 @@ addEventListener('keydown', e => {
 });
 window.addEventListener('hashchange', () => activate(location.hash.slice(1), false));
 
-/* search */
+/* The header field only opens the command bar; the bar owns the query. Kept as
+   a real <input> so it reads as one to a screen reader and to the keyboard. */
 const q = $('#q');
-q.addEventListener('input', () => {
-  const needle = q.value.trim().toLowerCase();
-  nav.classList.toggle('searching', !!needle);   // force-expand groups so matches show through collapsed ones
-  $$('#nav button[data-tool]').forEach(b => {
-    const t = TOOLS.find(x => x.id === b.dataset.tool);
-    if (!t){ b.classList.toggle('hidden', !!needle); return; }   // the "All tools" link
-    const hit = !needle || t.name.toLowerCase().includes(needle) || t.id.includes(needle) ||
-                t.group.toLowerCase().includes(needle) || t.blurb.toLowerCase().includes(needle);
-    b.classList.toggle('hidden', !hit);
-  });
-  $$('#nav .navgroup').forEach(g => {   // hide groups with no matches; counts show matches, not totals
-    const btns = [...g.querySelectorAll('button[data-tool]')];
-    const shown = btns.filter(b => !b.classList.contains('hidden')).length;
-    g.classList.toggle('hidden', !shown);
-    const c = g.querySelector('.navcount');
-    if (c) c.textContent = needle ? shown : btns.length;
-  });
-});
+q.addEventListener('click', () => palOpen());
 q.addEventListener('keydown', e => {
-  if (e.key === 'Enter'){
-    const first = $('#nav button[data-tool]:not(.hidden)');
-    if (first){ activate(first.dataset.tool, true, true); q.blur(); }
-  }
-  if (e.key === 'Escape'){ q.value = ''; q.dispatchEvent(new Event('input')); q.blur(); }
+  if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); palOpen(); }
 });
 document.addEventListener('keydown', e => {
   if (e.key === '/' && !['TEXTAREA','INPUT','SELECT'].includes(document.activeElement.tagName)){
-    e.preventDefault(); q.focus();
+    e.preventDefault(); palOpen();
   }
 });
 
@@ -10840,14 +11016,26 @@ const remember = e => {
 document.addEventListener('input', remember);
 document.addEventListener('change', remember);
 const _activate = activate;
-activate = (id, push, focus) => { _activate(id, push, focus); saved.tool = id; persist(); };
+activate = (id, push, focus) => {
+  _activate(id, push, focus);
+  saved.tool = id;
+  if (id !== 'home'){
+    saved.recent = [id, ...(saved.recent || []).filter(x => x !== id)].slice(0, 6);
+    syncRecent();
+  } else syncHomeRecent();
+  persist();
+};
 
 /* ── command palette (⌘K) ─────────────────────────────────── */
 document.body.insertAdjacentHTML('beforeend', `
   <div class="pal-ov" id="pal-ov">
     <div class="pal">
-      <input id="pal-q" type="text" placeholder="Jump to tool…" autocomplete="off" spellcheck="false">
+      <input id="pal-q" type="text" placeholder="Jump to a tool, or run a command…" autocomplete="off" spellcheck="false">
       <div class="pal-list" id="pal-list"></div>
+      <div class="pal-foot">
+        <span><kbd>↑↓</kbd>move</span><span><kbd>↵</kbd>open</span>
+        <span><kbd>⇧↵</kbd>send output to it</span><span><kbd>esc</kbd>close</span>
+      </div>
     </div>
   </div>
   <div class="toast" id="toast">
@@ -10856,19 +11044,93 @@ document.body.insertAdjacentHTML('beforeend', `
     <button class="ghost" id="toast-x" style="padding:.35rem .6rem">✕</button>
   </div>`);
 const palOv = $('#pal-ov'), palQ = $('#pal-q'), palList = $('#pal-list');
-let palSel = 0, palHits = [];
-const palRender = () => {
-  const needle = palQ.value.trim().toLowerCase();
-  palHits = TOOLS.filter(t =>
-    !needle || t.name.toLowerCase().includes(needle) || t.id.includes(needle) ||
-    t.group.toLowerCase().includes(needle) || t.blurb.toLowerCase().includes(needle)
-  ).slice(0, 12);
-  palSel = Math.min(palSel, Math.max(0, palHits.length - 1));
-  palList.innerHTML = palHits.map((t, i) =>
-    `<div class="pal-item${i === palSel ? ' sel' : ''}" data-tool="${t.id}"><span>${esc(t.name)}</span><span class="g">${t.group}</span></div>`
-  ).join('') || '<div class="pal-empty">no matching tool</div>';
+/* palRows is everything drawn (section headings included); palHits is only the
+   rows you can land on, so ↑/↓ steps over the headings. */
+let palSel = 0, palHits = [], palRows = [];
+/* Substring first, then a subsequence fallback, so "b64" finds Base64 and
+   "jwtd" finds JWT decode. Returns the name with the matched characters
+   wrapped, or null when the name does not match at all. */
+function palMarkName(name, needle){
+  if (!needle) return esc(name);
+  const at = name.toLowerCase().indexOf(needle);
+  if (at >= 0) return esc(name.slice(0, at)) + '<b class="pal-hit">' +
+    esc(name.slice(at, at + needle.length)) + '</b>' + esc(name.slice(at + needle.length));
+  let i = 0, out = '';
+  for (const ch of name){
+    if (i < needle.length && ch.toLowerCase() === needle[i]){ out += '<b class="pal-hit">' + esc(ch) + '</b>'; i++; }
+    else out += esc(ch);
+  }
+  return i === needle.length ? out : null;
+}
+/* Things you can do from here that are not "open a tool". */
+const palActions = () => {
+  const acts = [];
+  const outEl = PIPE_OUT[currentTool] && $(PIPE_OUT[currentTool]);
+  if (outEl && getOutVal(outEl)) acts.push({
+    label: 'Send this output to another tool', hint: '⇧ ↵',
+    run(){ palClose(); const b = $(`button[data-pipe="${currentTool}"]`); if (b) b.click(); },
+  });
+  acts.push({
+    label: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', hint: '',
+    run(){ palClose(); $('#themeBtn').click(); },
+  });
+  acts.push({ label: `Show all ${TOOLS.length} tools`, hint: '', run(){ palClose(); activate('home', true, true); } });
+  return acts;
 };
-const palOpen = () => { palOv.classList.add('open'); palQ.value = ''; palSel = 0; palRender(); palQ.focus(); };
+const palBuild = () => {
+  const needle = palQ.value.trim().toLowerCase();
+  palRows = []; palHits = [];
+  const add = r => { r.i = palHits.length; palHits.push(r); palRows.push(r); };
+  const sec = label => palRows.push({ kind:'sec', label });
+  const asTool = (t, marked) => add({ kind:'tool', id:t.id, group:t.group, marked: marked || esc(t.name) });
+  if (!needle){
+    const rec = recentTools(5);
+    // forEach hands the callback (item, index): passing asTool directly made
+    // the index arrive as the pre-marked name, so rows rendered as "1", "2".
+    if (rec.length){ sec('Recent'); rec.forEach(t => asTool(t)); }
+    sec('All tools');
+    TOOLS.filter(t => !rec.includes(t)).slice(0, 7).forEach(t => asTool(t));
+  } else {
+    const hits = [];
+    for (const t of TOOLS){
+      const marked = palMarkName(t.name, needle);
+      if (marked !== null){
+        hits.push({ t, marked, rank: t.name.toLowerCase().includes(needle) ? 0 : 2 });
+      } else if (t.id.includes(needle) || t.group.toLowerCase().includes(needle) ||
+                 t.blurb.toLowerCase().includes(needle)){
+        hits.push({ t, marked: esc(t.name), rank: 1 });
+      }
+    }
+    hits.sort((a, b) => a.rank - b.rank);
+    const top = hits.slice(0, 9);
+    if (top.length){ sec('Tools'); top.forEach(h => asTool(h.t, h.marked)); }
+    const acts = palActions();
+    if (acts.length){ sec('Do something'); acts.forEach(a => add({ kind:'act', ...a })); }
+  }
+  palSel = Math.min(palSel, Math.max(0, palHits.length - 1));
+};
+const palRender = () => {
+  palBuild();
+  palList.innerHTML = palRows.map(r => {
+    if (r.kind === 'sec') return `<div class="pal-sec">${esc(r.label)}</div>`;
+    const on = r.i === palSel ? ' sel' : '';
+    return r.kind === 'act'
+      ? `<div class="pal-item pal-act${on}" data-i="${r.i}"><span>${esc(r.label)}</span><span class="g">${esc(r.hint)}</span></div>`
+      : `<div class="pal-item${on}" data-tool="${r.id}" data-i="${r.i}"><span>${r.marked}</span><span class="g">${esc(r.group)}</span></div>`;
+  }).join('') || '<div class="pal-empty">no matching tool</div>';
+};
+/* Open the chosen tool with the current output already piped into it. */
+const palPipe = tid => {
+  const outEl = PIPE_OUT[currentTool] && $(PIPE_OUT[currentTool]);
+  if (!outEl || !getOutVal(outEl)) return activate(tid, true, true);
+  pipeVal = getOutVal(outEl); pipeFrom = currentTool; doPipe(tid);
+};
+const palRun = r => {
+  if (!r) return;
+  if (r.kind === 'act') return r.run();
+  activate(r.id, true, true); palClose();
+};
+const palOpen = () => { ptDate.close(false); palOv.classList.add('open'); palQ.value = ''; palSel = 0; palRender(); palQ.focus(); };
 const palClose = () => palOv.classList.remove('open');
 document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k'){ e.preventDefault(); palOpen(); }
@@ -10878,11 +11140,16 @@ palQ.addEventListener('input', () => { palSel = 0; palRender(); });
 palQ.addEventListener('keydown', e => {
   if (e.key === 'ArrowDown'){ e.preventDefault(); palSel = Math.min(palSel + 1, palHits.length - 1); palRender(); }
   else if (e.key === 'ArrowUp'){ e.preventDefault(); palSel = Math.max(palSel - 1, 0); palRender(); }
-  else if (e.key === 'Enter' && palHits[palSel]){ activate(palHits[palSel].id, true, true); palClose(); }
+  else if (e.key === 'Enter' && palHits[palSel]){
+    e.preventDefault();
+    const r = palHits[palSel];
+    if (e.shiftKey && r.kind === 'tool'){ palClose(); palPipe(r.id); }
+    else palRun(r);
+  }
 });
 palList.addEventListener('click', e => {
   const it = e.target.closest('.pal-item');
-  if (it){ activate(it.dataset.tool, true, true); palClose(); }
+  if (it) palRun(palHits[+it.dataset.i]);
 });
 palOv.addEventListener('click', e => { if (e.target === palOv) palClose(); });
 

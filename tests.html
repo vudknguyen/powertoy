@@ -463,7 +463,9 @@ t('mastermind', async () => { await go('mastermind'); $('#mm-new').click(); eq($
 t('tic-tac-toe', async () => { await go('ttt'); $('#tc-new').click(); eq($('#tc-board').children.length,9); $('#tc-board').children[0].click(); await wait(250); assert($$('#tc-board [data-i]').filter(d=>d.textContent).length>=2,'AI did not move'); });
 t('connect four', async () => { await go('connect4'); $('#c4-new').click(); eq($('#c4-board').children.length,42); $('#c4-board').querySelector('[data-c=\"3\"]').click(); await wait(400); const filled=$$('#c4-board [data-c]').filter(d=>{const bg=d.style.background;return bg&&!bg.includes('surface');}); assert(filled.length>=2,'no discs dropped'); });
 t('solitaire deal', async () => { await go('solitaire'); $('#so-new').click(); eq($('#so-tab').children.length, 7); eq($$('#so-tab .card').length, 28); $('#so-top [data-loc=stock]').click(); assert($('#so-top [data-loc=waste]'), 'no waste pile'); });
-t('blackjack deal', async () => { await go('blackjack'); $('#bj-deal').click(); eq($$('#bj-player .card').length, 2); eq($$('#bj-dealer .card').length, 2); });
+/* A dealt 21 stands at once and the dealer draws to 17, so the dealer can hold
+   more than two cards here about 5% of the time - only the player's two are fixed. */
+t('blackjack deal', async () => { await go('blackjack'); $('#bj-deal').click(); eq($$('#bj-player .card').length, 2); assert($$('#bj-dealer .card').length >= 2, 'dealer was not dealt two cards'); });
 t('chess 20 opening moves', async () => { await go('chess'); $('#ch-new').click(); eq($$('#ch-board .sq').length, 64); let total=0; for (let i=0;i<64;i++){ const sq=$('#ch-board .sq[data-i=\"'+i+'\"]'); if(!sq.querySelector('.wp')) continue; sq.click(); total += $$('#ch-board .sq.mv, #ch-board .sq.cap').length; } eq(total, 20); });
 t('chess AI replies', async () => { await go('chess'); $('#ch-new').click(); const c=i=>$('#ch-board .sq[data-i=\"'+i+'\"]').click(); c(52); c(36); await wait(900); eq(txt('#ch-status'), 'White to move'); });
 t('tic-tac-toe 2-player', async () => { await go('ttt'); $$('#tc-mode button').find(b=>b.dataset.m==='2p').click(); $('#tc-board').children[0].click(); $('#tc-board').children[1].click(); await wait(50); const marks=$$('#tc-board [data-i]').filter(d=>d.textContent); eq(marks.length,2); assert(marks.some(d=>d.textContent==='X')&&marks.some(d=>d.textContent==='O'),'no X and O'); $$('#tc-mode button').find(b=>b.dataset.m==='ai').click(); });
@@ -596,6 +598,160 @@ t('date picker: a touch device keeps the native one', async () => {
   const dp = dpOpen('#dm-base'); await wait(60);
   assert(!dp || !dp.classList.contains('open'), 'custom panel opened on a touch device');
   D().documentElement.classList.add('pt-fine');
+});
+
+/* The panel floats over whatever tool is on screen, so anything that swaps the
+   view out from under it has to close it: the field it is editing is now hidden,
+   and a click on a day would write into an input nobody can see. A pointer-driven
+   nav click already closed it via onDocDown — these are the keyboard and
+   programmatic routes that did not. */
+t('date picker: closes when the tool changes', async () => {
+  await go('dmath');
+  D().documentElement.classList.add('pt-fine');
+  const dp = dpOpen('#dm-base'); await wait(60);
+  assert(dp.classList.contains('open'), 'panel did not open');
+  await go('base64'); await wait(60);
+  assert(!dp.classList.contains('open'), 'panel survived a tool change');
+});
+t('date picker: closes when the command palette opens', async () => {
+  await go('dmath');
+  D().documentElement.classList.add('pt-fine');
+  const dp = dpOpen('#dm-base'); await wait(60);
+  assert(dp.classList.contains('open'), 'panel did not open');
+  W().eval(`palOpen()`); await wait(60);
+  assert(!dp.classList.contains('open'), 'panel survived the palette opening');
+  W().eval(`palClose()`);
+});
+/* Only `left` was clamped. With the field against the bottom of the viewport
+   neither side of it has room, so the panel hung off the screen and its
+   Today/Done row could not be reached. */
+t('date picker: the panel stays inside the viewport', async () => {
+  await go('dmath');
+  D().documentElement.classList.add('pt-fine');
+  const sec = D().getElementById('tool-dmath');
+  // The field has to sit BELOW the fold: that is the only geometry where neither
+  // side of it has room, and the only one the unclamped version got wrong.
+  sec.style.paddingTop = (W().innerHeight + 60) + 'px';
+  const inp = $('#dm-base').getBoundingClientRect();
+  const dp = dpOpen('#dm-base'); await wait(60);
+  const b = dp.getBoundingClientRect();
+  sec.style.paddingTop = '';
+  dp.classList.remove('open');
+  assert(inp.height > 0 && inp.top > W().innerHeight, 'field was not pushed below the fold');
+  assert(b.top >= -1 && b.bottom <= W().innerHeight + 1,
+    `panel spans ${Math.round(b.top)}–${Math.round(b.bottom)} in a ${W().innerHeight}px viewport`);
+});
+/* The panel lives in <body>, not inside a tool, so restoreFields() could never
+   put these back — they only ever accumulated in localStorage on every edit. */
+t('date picker: its time fields are not persisted', async () => {
+  await go('dmath');
+  D().documentElement.classList.add('pt-fine');
+  const dp = dpOpen('#dm-base'); await wait(60);
+  const h = D().getElementById('dp-h');
+  h.value = '07'; h.dispatchEvent(new (W().Event)('input', { bubbles:true }));
+  await wait(40);
+  dp.classList.remove('open');
+  eq(W().eval(`'dp-h' in saved.fields`), false);
+});
+
+/* ---------- tool layout + command bar ---------- */
+/* A tool body is a flat run of rows and fields, so layoutTool() groups it into
+   Input and Output columns - but only when every output follows every input.
+   99 of the 130 qualify; the rest keep the single column they were written as. */
+t('layout: outputs move into the Output column', async () => {
+  await go('base64'); await wait(40);
+  const sec = D().getElementById('tool-base64');
+  assert(sec.querySelector('.split'), 'base64 was not split');
+  const out = $('#b64-out'), inp = $('#b64-in');
+  assert(out.closest('.col-out'), 'the output is not in the Output column');
+  assert(inp.closest('.col') && !inp.closest('.col-out'), 'the input landed in the Output column');
+  // Send to finds an output's label as its previousElementSibling, so the
+  // split must never separate a label from the field it names.
+  assert(out.previousElementSibling.classList.contains('lbl'), 'the split broke a label/field pair');
+});
+t('layout: a tool that interleaves input and output is left alone', async () => {
+  await go('dmath'); await wait(40);
+  assert(!D().getElementById('tool-dmath').querySelector('.split'), 'date math should not be split');
+});
+
+t('command bar: slash opens it and leads with recents', async () => {
+  await go('base64'); await go('hmac'); await wait(50);
+  if (D().activeElement) D().activeElement.blur();
+  D().dispatchEvent(new (W().KeyboardEvent)('keydown', { key:'/', bubbles:true, cancelable:true }));
+  await wait(60);
+  assert(D().getElementById('pal-ov').classList.contains('open'), 'the command bar did not open');
+  eq([...D().querySelectorAll('#pal-list .pal-sec')][0].textContent, 'Recent');
+  inc(D().querySelector('#pal-list .pal-item').textContent, 'HMAC');   // most recent first
+  W().eval(`palClose()`);
+});
+/* Substring alone never gets from "b64" to Base64 - the old palette returned
+   nothing at all for it. */
+t('command bar: fuzzy match reaches Base64 from b64', async () => {
+  W().eval(`palOpen()`); await wait(40);
+  const q = D().getElementById('pal-q');
+  q.value = 'b64'; q.dispatchEvent(new (W().Event)('input', { bubbles:true }));
+  await wait(60);
+  const first = D().querySelector('#pal-list .pal-item[data-tool]');
+  assert(first && first.dataset.tool === 'base64', 'b64 did not reach Base64');
+  eq(first.querySelector('.pal-hit').textContent, 'B');   // each matched letter is marked
+  W().eval(`palClose()`);
+});
+t('command bar: shift+enter pipes the current output into the chosen tool', async () => {
+  await go('base64'); $$('#b64-mode button')[0].click();   // an earlier test may have left it decoding
+  set('#b64-in', 'hello'); await wait(60);
+  eq(val('#b64-out'), 'aGVsbG8=');
+  W().eval(`palOpen()`); await wait(40);
+  const q = D().getElementById('pal-q');
+  q.value = 'hex encode'; q.dispatchEvent(new (W().Event)('input', { bubbles:true }));
+  await wait(60);
+  q.dispatchEvent(new (W().KeyboardEvent)('keydown', { key:'Enter', shiftKey:true, bubbles:true, cancelable:true }));
+  await wait(160);
+  eq(W().eval(`currentTool`), 'hex');
+  eq(val('#hx-in'), 'aGVsbG8=');
+});
+/* buildNav() runs once at load, so the group has to redraw itself on a switch. */
+t('nav: the Recent group updates without a reload', async () => {
+  await go('cron'); await wait(60);
+  const head = D().querySelector('#navrecent .navhead');
+  assert(head, 'no Recent group in the sidebar');
+  inc(head.textContent, 'Recent');
+  eq(D().querySelector('#navrecent button[data-tool]').dataset.tool, 'cron');
+});
+
+/* ---------- catalogue ---------- */
+/* The catalogue used to reprint the sidebar. It now leads with recents (and
+   the input you left in them), then tasks, then folded group cards. */
+t('catalogue: recents show the last input and refresh on every visit', async () => {
+  await go('base64'); set('#b64-in', 'catalogue-probe'); await wait(40);
+  await go('home'); await wait(60);
+  const card = D().querySelector('#home-recent button[data-tool]');
+  assert(card, 'no recent cards on the catalogue');
+  eq(card.dataset.tool, 'base64');
+  inc(card.textContent, 'catalogue-probe');
+  await go('cron'); await go('home'); await wait(60);
+  eq(D().querySelector('#home-recent button[data-tool]').dataset.tool, 'cron');
+});
+t('catalogue: every task row points at real tools', async () => {
+  await go('home'); await wait(40);
+  const rows = [...D().querySelectorAll('#tool-home .home-task')];
+  assert(rows.length >= 6, 'expected the task rows');
+  const ids = new Set(W().eval('TOOLS.map(t => t.id)'));
+  for (const b of D().querySelectorAll('#tool-home .home-task button[data-tool]'))
+    assert(ids.has(b.dataset.tool), 'unknown tool ' + b.dataset.tool);
+});
+t('catalogue: big groups fold to four and expand in place', async () => {
+  await go('home'); await wait(40);
+  const card = D().querySelector('#tool-home .home-card[data-group="Encode"]');
+  const visible = () => [...card.querySelectorAll('button[data-tool]')].filter(b => b.offsetParent).length;
+  eq(visible(), 4);
+  card.querySelector('.home-more').click(); await wait(20);
+  eq(visible(), W().eval(`TOOLS.filter(t => t.group === 'Encode').length`));
+  card.querySelector('.home-more').click();
+});
+t('catalogue: a task chip opens its tool', async () => {
+  await go('home'); await wait(40);
+  D().querySelector('#tool-home .home-task button[data-tool="hmac"]').click(); await wait(60);
+  eq(W().eval('currentTool'), 'hmac');
 });
 
 /* ---------- regressions from the implementation review ---------- */
