@@ -855,7 +855,8 @@ t('text stats: sentences, paragraphs, reading time', async () => {
   eq(txt('#st-sn'), '4'); eq(txt('#st-pg'), '2'); inc(txt('#st-rt'), 'sec');
 });
 t('web playground renders into its sandbox', async () => {
-  await go('playground'); set('#pg-h', '<p id="z">hi</p>'); set('#pg-j', 'console.log("ran", 1+1)'); $('#pg-run').click(); await wait(400);
+  await go('playground'); set('#pg-h', '<p id="z">hi</p>'); set('#pg-j', 'console.log("ran", 1+1)'); $('#pg-run').click();
+  for (let i = 0; i < 40 && !txt('#pg-con').includes('ran 2'); i++) await wait(50);   // the iframe boots asynchronously
   inc(txt('#pg-con'), 'ran 2');
 });
 t('code to image draws a canvas', async () => {
@@ -1010,6 +1011,74 @@ t('glass, text shadow, brutal, mesh and noise produce CSS', async () => {
 t('font stacks and font inspector errors', async () => {
   await go('fontstack'); eq($$('#fs-list .fstack').length, 15);
   let e = ''; try { await W().fontParse(new (W().Uint8Array)([1, 2, 3, 4, 5, 6, 7, 8])); } catch (x){ e = x.message; } inc(e, 'Not a TTF');
+});
+
+/* ---------- batch 4: money & maths ---------- */
+const setF = (id, v) => set('#' + id, String(v));
+const outV = id => txt('#' + id);
+t('percentage answers all six questions', async () => {
+  await go('percent'); setF('pc-a1', 15); setF('pc-b1', 80); eq(txt('#pc-r1'), '12');
+  setF('pc-a3', 80); setF('pc-b3', 60); eq(txt('#pc-r3'), '-25%'); eq(txt('#pc-r6'), '600');
+});
+t('loan payment matches the annuity formula and extra payments save interest', async () => {
+  await go('loan'); setF('loan-p', 25000); setF('loan-r', 7.5); setF('loan-y', 5); setF('loan-x', 0);
+  eq(outV('loan-o-pay'), '500.95'); eq(outV('loan-o-int'), '5,056.92'); eq($$('#loan-tbl tbody tr').length, 5);
+  setF('loan-x', 100); inc(outV('loan-o-save'), 'payments sooner'); eq(W().eval('pmt(0, 10, 1000)'), 100);
+});
+t('mortgage adds tax, insurance and HOA to P&I', async () => {
+  await go('mortgage'); setF('mortgage-price', 400000); setF('mortgage-down', 20); setF('mortgage-r', 6.5); setF('mortgage-y', 30); setF('mortgage-tax', 1.1); setF('mortgage-ins', 1500); setF('mortgage-hoa', 0);
+  eq(outV('mortgage-o-loan'), '320,000.00'); eq(outV('mortgage-o-pi'), '2,022.62'); eq(outV('mortgage-o-mo'), '2,514.28');
+});
+t('compound interest, CAGR, SIP and rule of 72', async () => {
+  await go('compound'); setF('compound-p', 1000); setF('compound-r', 10); setF('compound-y', 1); setF('compound-c', 0); set('#compound-f', '1');
+  eq(outV('compound-o-bal'), '1,100.00'); eq(outV('compound-o-apy'), '10.000%');
+  set('#compound-f', '12'); eq(outV('compound-o-apy'), '10.471%');
+  await go('cagr'); setF('cagr-a', 100); setF('cagr-b', 200); setF('cagr-y', 2); eq(outV('cagr-o-cagr'), '41.421%');
+  await go('sip'); setF('sip-m', 100); setF('sip-r', 0); setF('sip-y', 2); setF('sip-s', 0); eq(outV('sip-o-val'), '2,400.00');
+  await go('rule72'); setF('rule72-r', 8); eq(outV('rule72-o-r72'), '9.00 years'); eq(outV('rule72-o-ex2'), '9.01 years');
+});
+t('discount, tip, VAT, margin and break-even', async () => {
+  await go('discount'); setF('discount-p', 100); setF('discount-d', 20); setF('discount-e', 10); setF('discount-t', 0); eq(outV('discount-o-fin'), '72.00'); eq(outV('discount-o-eff'), '28.00%');
+  await go('tip'); setF('tip-b', 100); setF('tip-t', 20); setF('tip-x', 0); setF('tip-n', 3); set('#tip-rd', '0'); eq(outV('tip-o-pp'), '40.00');
+  set('#tip-rd', '5'); eq(outV('tip-o-pp'), '40.00'); setF('tip-n', 7); eq(outV('tip-o-pp'), '20.00');
+  await go('vat'); setF('vat-a', 120); setF('vat-r', 20); set('#vat-m', 'gross'); eq(outV('vat-o-net'), '100.00'); eq(outV('vat-o-tax'), '20.00');
+  await go('margin'); setF('margin-c', 40); setF('margin-p', 100); eq(outV('margin-o-mg'), '60.00%'); eq(outV('margin-o-mk'), '150.00%'); setF('margin-tm', 50); eq(outV('margin-o-pm'), '80.00');
+  await go('breakeven'); setF('breakeven-f', 12000); setF('breakeven-p', 50); setF('breakeven-v', 30); setF('breakeven-t', 0); eq(outV('breakeven-o-u'), '600 units');
+});
+t('unit price compares across units', async () => {
+  await go('unitprice'); set('#upr-in', 'A, 3, 500 g\nB, 5, 2 lb\nC, 2, 1 l');
+  const first = $$('#upr-out table')[0].querySelector('tbody tr td').textContent; eq(first, 'B'); eq($$('#upr-out table').length, 2);
+});
+t('ad metrics, commission tiers and salary', async () => {
+  const m = W().adMetrics({ spend:100, imp:10000, clicks:200, conv:10, rev:400 }); eq(m.ctr, 2); eq(m.cpc, .5); eq(m.cpm, 10); eq(m.cpa, 10); eq(m.roas, 4);
+  await go('commission'); set('#cms-s', '42000'); set('#cms-b', '0'); set('#cms-t', '10000: 5\n25000: 8\nabove: 12'); eq(txt('#cms-c'), '3,740.00');
+  set('#cms-t', '10'); eq(txt('#cms-c'), '4,200.00');
+  await go('salary'); setF('salary-a', 52000); set('#salary-per', 'year'); setF('salary-h', 40); setF('salary-d', 5); setF('salary-w', 52); eq(outV('salary-o-hour'), '25.00'); eq(outV('salary-o-week'), '1,000.00');
+});
+t('fractions are exact, with repeating decimals', async () => {
+  eq(W().fracEval('1/2 + 3 1/4 * 2/3').join('/'), '8/3');
+  eq(W().fracDecimal(W().fracEval('1/7')), '0.(142857)'); eq(W().fracEval('0.1(6)').join('/'), '1/6');
+  await go('fraction'); set('#fr-in', '7/3'); eq(txt('#fr-m'), '2 1/3'); set('#fr-in', '1/0'); inc(txt('#fr-err'), 'division by zero');
+});
+t('quadratic solves real and complex roots', async () => {
+  await go('quadratic'); setF('quadratic-a', 1); setF('quadratic-b', -3); setF('quadratic-c', 2); eq(outV('quadratic-o-x'), '1, 2'); eq(outV('quadratic-o-f'), '(x − 1)(x − 2)');
+  setF('quadratic-c', 5); setF('quadratic-b', 2); eq(outV('quadratic-o-x'), '-1 ± 2i');
+});
+t('statistics match known values', async () => {
+  await go('statistics'); set('#sx-in', '2 4 4 4 5 5 7 9'); eq(txt('#sx-mean'), '5'); eq(txt('#sx-sdP'), '2'); eq(txt('#sx-mode'), '4'); eq(txt('#sx-median'), '4.5');
+  set('#sx-p', '25'); eq(txt('#sx-pp'), 'P25 = 4');
+  await go('average'); set('#av-in', '90 4\n80 1'); eq(txt('#av-w'), '88'); eq(txt('#av-a'), '85');
+});
+t('gcd/lcm, primes and combinatorics are exact', async () => {
+  await go('gcdlcm'); set('#gcl-in', '84, 126, 210'); eq(txt('#gcl-g'), '42'); eq(txt('#gcl-l'), '1260');
+  eq(W().sieve(90, 110).join(), '97,101,103,107,109'); eq(W().isPrimeBig(2n ** 61n - 1n), true); eq(W().isPrimeBig(561n), false);
+  await go('primes'); setF('pm-k', 1000); eq(txt('#pm-nth'), '7919');
+  await go('combin'); setF('combin-n', 52); setF('combin-k', 5); eq(outV('combin-o-c'), '2598960'); eq(outV('combin-o-p'), '311875200');
+});
+t('random numbers respect range and uniqueness', async () => {
+  await go('randnum'); set('#rnn-a', '1'); set('#rnn-b', '10'); set('#rnn-n', '10'); set('#rnn-d', '0'); chk('#rnn-u', true); click('#rnn-go');
+  eq(val('#rnn-out').split(', ').map(Number).sort((a, b) => a - b).join(), '1,2,3,4,5,6,7,8,9,10');
+  set('#rnn-n', '11'); click('#rnn-go'); inc(txt('#rnn-err'), 'Only 10');
 });
 
 /* ---------- catalogue ---------- */

@@ -204,6 +204,17 @@ header.top{
 .fsh{display:flex;justify-content:space-between;align-items:center;font-size:.8rem;margin-bottom:.35rem}
 .fss{font-size:1.35rem;line-height:1.3;color:var(--ink);margin-bottom:.4rem;overflow-wrap:anywhere}
 .fstack code{display:block;font:.7rem/1.4 var(--mono);color:var(--faint);overflow-wrap:anywhere}
+.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(10.5rem,1fr));gap:.55rem .8rem;margin:.2rem 0 .6rem}
+.fld{display:flex;flex-direction:column;gap:.25rem;min-width:0}
+.fld>span:first-child{font-size:.74rem;color:var(--muted);font-weight:500}
+.fi{display:flex;align-items:center;gap:.35rem;min-width:0}
+.fi input{flex:1 1 auto;min-width:0;font-variant-numeric:tabular-nums}
+.fi em{font-style:normal;color:var(--faint);font-size:.8rem;white-space:nowrap}
+.fld select{width:100%}
+.pcrows{display:flex;flex-direction:column;gap:.45rem}
+.pcrow{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem;font-size:.88rem;color:var(--muted)}
+.pcrow input[type=text]{width:6.5rem;flex:0 0 auto}
+.pcrow output{margin-left:auto;font-family:var(--mono);color:var(--ink);font-weight:600;min-width:6rem;text-align:right}
 .navhome{font-weight:600 !important}
 .brand{cursor:pointer}
 .navtoggle{display:none;background:none;border:1px solid var(--border-2);border-radius:var(--ctl-r);
@@ -13601,8 +13612,754 @@ tool({
   }
 });
 
+/* ═══════════════════════ calculators: shared form ═══════════════════════
+   A calculator is a grid of fields and a list of results. Field and result
+   ids derive from the tool id (`${tool}-${key}`, `${tool}-o-${key}`), so
+   no two calculators can collide. calc(v) gets every field (numbers parsed,
+   selects as strings) and returns {key: text}; anything it leaves out
+   shows a dash. `after(v, out)` may draw extra output (tables, bars). */
+const fld = (id, label, val, unit = '') =>
+  `<label class="fld"><span>${label}</span><span class="fi"><input id="${id}" type="text" inputmode="decimal" autocomplete="off" value="${val}">${unit ? `<em>${unit}</em>` : ''}</span></label>`;
+const fsel = (id, label, opts, val) =>
+  `<label class="fld"><span>${label}</span><select id="${id}">${opts.map(([v, t]) => `<option value="${v}"${v === val ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
+function calcTool({ id, name, group, blurb, fields, outs, extra = '', calc, after }){
+  tool({ id, name, group, blurb,
+    html: `
+    <div class="fields">${fields.map(f => f[0] === 'sel' ? fsel(`${id}-${f[1]}`, f[2], f[3], f[4]) : fld(`${id}-${f[0]}`, f[1], f[2], f[3])).join('')}</div>
+    <div class="outs">${outs.map(([k, l]) => outRow(l, `${id}-o-${k}`)).join('')}</div>${extra}`,
+    wire(){
+      const keys = fields.map(f => f[0] === 'sel' ? f[1] : f[0]);
+      const run = () => {
+        const v = {};
+        fields.forEach(f => { v[f[0] === 'sel' ? f[1] : f[0]] = f[0] === 'sel' ? $(`#${id}-${f[1]}`).value : numIn(`#${id}-${f[0]}`); });
+        let r = {}; try { r = calc(v) || {}; } catch { r = {}; }
+        outs.forEach(([k]) => { $(`#${id}-o-${k}`).textContent = r[k] == null || r[k] === '' ? '—' : r[k]; });
+        if (after) after(v, r);
+      };
+      onAny(keys.map(k => `${id}-${k}`), run);
+    } });
+}
+const money = (n, d = 2) => fmtN(n, d);
+const pct = (n, d = 2) => isFinite(n) ? `${fmtN(n, d)}%` : '—';
+/* Level payment on an amortising loan; rate is per period. */
+const pmt = (r, n, pv) => r === 0 ? pv / n : pv * r / (1 - Math.pow(1 + r, -n));
+/* Year-by-year amortisation: [{year, interest, principal, balance}]. */
+function amortise(P, rMonthly, months, pay, extra = 0){
+  const rows = []; let bal = P, yi = 0, yp = 0, m = 0, total = 0;
+  while (bal > 1e-6 && m < months){
+    const i = bal * rMonthly, pr = Math.min(bal, pay + extra - i);
+    if (pr <= 0) break;
+    bal -= pr; yi += i; yp += pr; total += i; m++;
+    if (m % 12 === 0 || bal <= 1e-6 || m === months){ rows.push({ year: Math.ceil(m / 12), interest: yi, principal: yp, balance: Math.max(0, bal) }); yi = yp = 0; }
+  }
+  return { rows, months: m, interest: total };
+}
+const amortTable = rows => `<table class="reftable"><thead><tr><th>Year</th><th>Principal</th><th>Interest</th><th>Balance</th></tr></thead><tbody>${
+  rows.map(r => `<tr><td>${r.year}</td><td>${money(r.principal)}</td><td>${money(r.interest)}</td><td>${money(r.balance)}</td></tr>`).join('')}</tbody></table>`;
+const barsHtml = (rows, fmt = v => money(v, 0)) => {
+  const mx = Math.max(...rows.map(r => r[1]), 1e-9);
+  return rows.map(([k, v, label]) => `<div class="bar"><span class="bk">${esc(String(k))}</span><span class="bt"><i style="width:${Math.max(0, Math.min(100, v / mx * 100))}%"></i></span><span class="bv">${label ?? fmt(v)}</span></div>`).join('');
+};
+
+/* ── Percentage ─────────────────────────────────────────────── */
+tool({
+  id:'percent', name:'Percentage', group:'Math',
+  blurb:'The five percentage questions people actually ask — X% of Y, X is what % of Y, percent change, increase or decrease by a percent, and percentage points vs percent.',
+  html: `
+    <div class="pcrows">
+      <div class="pcrow"><span>What is</span><input id="pc-a1" type="text" value="15" inputmode="decimal"><span>% of</span><input id="pc-b1" type="text" value="80" inputmode="decimal"><span>?</span><output id="pc-r1"></output></div>
+      <div class="pcrow"><input id="pc-a2" type="text" value="12" inputmode="decimal"><span>is what % of</span><input id="pc-b2" type="text" value="48" inputmode="decimal"><span>?</span><output id="pc-r2"></output></div>
+      <div class="pcrow"><span>% change from</span><input id="pc-a3" type="text" value="80" inputmode="decimal"><span>to</span><input id="pc-b3" type="text" value="100" inputmode="decimal"><span>=</span><output id="pc-r3"></output></div>
+      <div class="pcrow"><input id="pc-a4" type="text" value="250" inputmode="decimal"><span>increased by</span><input id="pc-b4" type="text" value="20" inputmode="decimal"><span>% =</span><output id="pc-r4"></output></div>
+      <div class="pcrow"><input id="pc-a5" type="text" value="250" inputmode="decimal"><span>decreased by</span><input id="pc-b5" type="text" value="20" inputmode="decimal"><span>% =</span><output id="pc-r5"></output></div>
+      <div class="pcrow"><input id="pc-a6" type="text" value="120" inputmode="decimal"><span>is</span><input id="pc-b6" type="text" value="20" inputmode="decimal"><span>% of what?</span><output id="pc-r6"></output></div>
+    </div>
+    <p class="hint">A move from 4% to 5% is 1 percentage point, but a 25% increase.</p>`,
+  wire(){
+    const g = s => numIn(s), n = x => isFinite(x) ? String(+x.toPrecision(12)) : '—';
+    const f = [
+      () => n(g('#pc-a1') / 100 * g('#pc-b1')),
+      () => isFinite(g('#pc-a2') / g('#pc-b2')) ? n(g('#pc-a2') / g('#pc-b2') * 100) + '%' : '—',
+      () => { const a = g('#pc-a3'), b = g('#pc-b3'); if (!isFinite((b - a) / a)) return '—'; const c = (b - a) / Math.abs(a) * 100; return (c > 0 ? '+' : '') + n(c) + '%'; },
+      () => n(g('#pc-a4') * (1 + g('#pc-b4') / 100)),
+      () => n(g('#pc-a5') * (1 - g('#pc-b5') / 100)),
+      () => isFinite(g('#pc-a6') / g('#pc-b6')) ? n(g('#pc-a6') / (g('#pc-b6') / 100)) : '—',
+    ];
+    const run = () => f.forEach((fn, i) => { $(`#pc-r${i + 1}`).textContent = fn(); });
+    onAny([1,2,3,4,5,6].flatMap(i => [`pc-a${i}`, `pc-b${i}`]), run);
+  }
+});
+
+/* ── Loan / EMI ─────────────────────────────────────────────── */
+calcTool({
+  id:'loan', name:'Loan / EMI', group:'Money',
+  blurb:'Monthly payment (EMI) on any amortising loan, total interest, the payoff date, and how much an extra monthly payment saves — with the year-by-year schedule.',
+  fields: [['p','Loan amount',25000],['r','Annual interest',7.5,'%'],['y','Term',5,'years'],['x','Extra / month',0]],
+  outs: [['pay','Monthly payment'],['int','Total interest'],['tot','Total paid'],['off','Paid off after'],['save','Interest saved by extra']],
+  extra: `<label class="lbl">Schedule</label><div id="loan-tbl"></div>`,
+  calc(v){
+    const n = Math.round(v.y * 12), r = v.r / 1200; if (!(v.p > 0 && n > 0 && v.r >= 0)) return {};
+    const pay = pmt(r, n, v.p), base = amortise(v.p, r, n, pay), ex = amortise(v.p, r, n, pay, v.x > 0 ? v.x : 0);
+    const mo = ex.months;
+    return { pay: money(pay), int: money(ex.interest), tot: money(v.p + ex.interest), off: `${Math.floor(mo / 12)} y ${mo % 12} m (${mo} payments)`,
+      save: v.x > 0 ? `${money(base.interest - ex.interest)} · ${n - mo} payments sooner` : '', _rows: ex.rows };
+  },
+  after(v, r){ $('#loan-tbl').innerHTML = r._rows ? amortTable(r._rows) : ''; }
+});
+
+/* ── Mortgage ───────────────────────────────────────────────── */
+calcTool({
+  id:'mortgage', name:'Mortgage', group:'Money',
+  blurb:'Full monthly housing cost — principal and interest plus property tax, insurance and HOA — from price, down payment, rate and term, with the payoff schedule.',
+  fields: [['price','Home price',400000],['down','Down payment',20,'%'],['r','Interest rate',6.5,'%'],['y','Term',30,'years'],['tax','Property tax',1.1,'%/yr'],['ins','Insurance',1500,'/yr'],['hoa','HOA',0,'/mo']],
+  outs: [['loan','Loan amount'],['pi','Principal & interest'],['mo','Monthly total'],['int','Total interest'],['tot','Total of payments'],['ltv','Loan-to-value']],
+  extra: `<label class="lbl">Payment breakdown</label><div id="mortgage-bars" class="bars"></div><label class="lbl">Schedule</label><div id="mortgage-tbl"></div>`,
+  calc(v){
+    const L = v.price * (1 - v.down / 100), n = Math.round(v.y * 12), r = v.r / 1200;
+    if (!(L > 0 && n > 0 && v.r >= 0)) return {};
+    const pi = pmt(r, n, L), tax = v.price * (v.tax || 0) / 1200, ins = (v.ins || 0) / 12, hoa = v.hoa || 0, a = amortise(L, r, n, pi);
+    return { loan: money(L), pi: money(pi), mo: money(pi + tax + ins + hoa), int: money(a.interest), tot: money(L + a.interest), ltv: pct(100 - v.down, 1),
+      _parts: [['P & I', pi], ['Tax', tax], ['Insurance', ins], ['HOA', hoa]], _rows: a.rows };
+  },
+  after(v, r){
+    $('#mortgage-bars').innerHTML = r._parts ? barsHtml(r._parts, x => money(x)) : '';
+    $('#mortgage-tbl').innerHTML = r._rows ? amortTable(r._rows) : '';
+  }
+});
+
+/* ── Compound interest ──────────────────────────────────────── */
+function compoundGrow(P, rate, years, perYear, monthly){
+  // Contributions land monthly; interest compounds perYear times a year.
+  // Converting to an effective monthly rate keeps both on one clock.
+  const rm = Math.pow(1 + rate / 100 / perYear, perYear / 12) - 1, out = [];
+  let bal = P, contrib = P;
+  for (let m = 1; m <= Math.round(years * 12); m++){
+    bal = bal * (1 + rm) + monthly; contrib += monthly;
+    if (m % 12 === 0 || m === Math.round(years * 12)) out.push({ year: Math.ceil(m / 12), bal, contrib });
+  }
+  return { bal, contrib, rows: out };
+}
+calcTool({
+  id:'compound', name:'Compound interest', group:'Money',
+  blurb:'Grow a starting balance with regular monthly contributions at any compounding frequency, and see how much of the end figure is interest.',
+  fields: [['p','Starting amount',10000],['r','Annual rate',7,'%'],['y','Years',20],['c','Monthly contribution',200],
+    ['sel','f','Compounding',[['1','yearly'],['4','quarterly'],['12','monthly'],['365','daily']],'12']],
+  outs: [['bal','Final balance'],['con','Total contributed'],['int','Interest earned'],['apy','Effective annual rate']],
+  extra: `<label class="lbl">Balance by year</label><div id="compound-bars" class="bars"></div>`,
+  calc(v){
+    if (!(v.y > 0) || !isFinite(v.r)) return {};
+    const k = +v.f, g = compoundGrow(v.p || 0, v.r, v.y, k, v.c || 0);
+    return { bal: money(g.bal), con: money(g.contrib), int: money(g.bal - g.contrib), apy: pct((Math.pow(1 + v.r / 100 / k, k) - 1) * 100, 3), _rows: g.rows };
+  },
+  after(v, r){ const rows = r._rows || []; const step = Math.ceil(rows.length / 15); $('#compound-bars').innerHTML = barsHtml(rows.filter((x, i) => (i + 1) % step === 0 || i === rows.length - 1).map(x => [`Year ${x.year}`, x.bal])); }
+});
+
+/* ── CAGR ───────────────────────────────────────────────────── */
+calcTool({
+  id:'cagr', name:'CAGR', group:'Money',
+  blurb:'Compound annual growth rate between two values, the total return it implies, and where the same rate would take you in more years.',
+  fields: [['a','Start value',1000],['b','End value',2500],['y','Years',6],['f','Project further',5,'years']],
+  outs: [['cagr','CAGR'],['tot','Total growth'],['mult','Multiple'],['proj','Projected value']],
+  calc(v){
+    if (!(v.a > 0 && v.b > 0 && v.y > 0)) return {};
+    const c = Math.pow(v.b / v.a, 1 / v.y) - 1;
+    return { cagr: pct(c * 100, 3), tot: pct((v.b / v.a - 1) * 100), mult: `${fmtN(v.b / v.a, 3)}×`, proj: isFinite(v.f) ? `${money(v.b * Math.pow(1 + c, v.f))} after ${v.f} more years` : '' };
+  }
+});
+
+/* ── SIP ────────────────────────────────────────────────────── */
+calcTool({
+  id:'sip', name:'SIP / monthly investing', group:'Money',
+  blurb:'Systematic investment plan: a fixed monthly investment, an expected annual return and an optional yearly step-up — what you put in, and what it grows to.',
+  fields: [['m','Monthly investment',500],['r','Expected return',12,'%/yr'],['y','Years',15],['s','Annual step-up',0,'%']],
+  outs: [['inv','Total invested'],['val','Estimated value'],['gain','Estimated gains'],['x','Multiple']],
+  extra: `<div id="sip-bars" class="bars"></div>`,
+  calc(v){
+    if (!(v.m > 0 && v.y > 0 && isFinite(v.r))) return {};
+    const rm = Math.pow(1 + v.r / 100, 1 / 12) - 1; let bal = 0, inv = 0, amt = v.m; const rows = [];
+    for (let m = 1; m <= Math.round(v.y * 12); m++){
+      bal = (bal + amt) * (1 + rm); inv += amt;
+      if (m % 12 === 0){ rows.push([`Year ${m / 12}`, bal]); amt *= 1 + (v.s || 0) / 100; }
+    }
+    return { inv: money(inv), val: money(bal), gain: money(bal - inv), x: `${fmtN(bal / inv, 2)}×`, _rows: rows };
+  },
+  after(v, r){ const rows = r._rows || [], step = Math.ceil(rows.length / 15); $('#sip-bars').innerHTML = barsHtml(rows.filter((x, i) => (i + 1) % step === 0 || i === rows.length - 1)); }
+});
+
+/* ── Inflation ──────────────────────────────────────────────── */
+calcTool({
+  id:'inflation', name:'Inflation', group:'Money',
+  blurb:'What something costs after years of inflation, what today’s money will be worth then, and the rate implied by two prices.',
+  fields: [['a','Amount today',100],['r','Inflation rate',3,'%/yr'],['y','Years',10],['p1','Old price (optional)',''],['p2','New price',''],['py','Years between','']],
+  outs: [['fut','Future cost'],['pp','Purchasing power of today’s amount'],['loss','Value lost'],['imp','Implied inflation rate']],
+  calc(v){
+    const o = {};
+    if (isFinite(v.a) && isFinite(v.r) && isFinite(v.y)){
+      const f = Math.pow(1 + v.r / 100, v.y);
+      Object.assign(o, { fut: money(v.a * f), pp: money(v.a / f), loss: pct((1 - 1 / f) * 100) });
+    }
+    if (v.p1 > 0 && v.p2 > 0 && v.py > 0) o.imp = pct((Math.pow(v.p2 / v.p1, 1 / v.py) - 1) * 100, 3) + ' a year';
+    return o;
+  }
+});
+
+/* ── Savings goal ───────────────────────────────────────────── */
+calcTool({
+  id:'savegoal', name:'Savings goal', group:'Money',
+  blurb:'How much to put away each month to reach a target by a deadline, given what you have now and the interest it earns — or how long your current saving takes.',
+  fields: [['g','Goal',20000],['c','Saved so far',2000],['r','Interest',4,'%/yr'],['y','Years to goal',3],['m','Or: I can save',''," /mo"]],
+  outs: [['need','Monthly saving needed'],['tot','You deposit'],['int','Interest earned'],['time','Time at your rate']],
+  calc(v){
+    const o = {}, rm = (v.r || 0) / 1200, c = v.c || 0;
+    if (v.g > 0 && v.y > 0){
+      const n = Math.round(v.y * 12), fvC = c * Math.pow(1 + rm, n), left = v.g - fvC;
+      const need = left <= 0 ? 0 : rm === 0 ? left / n : left * rm / (Math.pow(1 + rm, n) - 1);
+      Object.assign(o, { need: left <= 0 ? '0 — you’ll get there on interest alone' : money(need), tot: money(need * n), int: money(left <= 0 ? fvC - c : v.g - c - need * n) });
+    }
+    if (v.m > 0 && v.g > 0){
+      let bal = c, m = 0; while (bal < v.g && m < 1200){ bal = bal * (1 + rm) + v.m; m++; }
+      o.time = m >= 1200 ? 'over 100 years' : `${Math.floor(m / 12)} y ${m % 12} m`;
+    }
+    return o;
+  }
+});
+
+/* ── Rule of 72 ─────────────────────────────────────────────── */
+calcTool({
+  id:'rule72', name:'Rule of 72', group:'Money',
+  blurb:'How long money takes to double, triple or quadruple at a rate — the quick rules of 72, 114 and 144 next to the exact logarithm, and the rate needed to double in N years.',
+  fields: [['r','Annual rate',8,'%'],['y','Or: double in',10,'years']],
+  outs: [['r72','Rule of 72'],['ex2','Exact doubling time'],['ex3','Tripling (exact · rule of 114)'],['ex4','Quadrupling (exact · rule of 144)'],['need','Rate to double in that time']],
+  calc(v){
+    const o = {};
+    if (v.r > 0){
+      const yrs = k => Math.log(k) / Math.log(1 + v.r / 100);
+      Object.assign(o, { r72: `${fmtN(72 / v.r, 2)} years`, ex2: `${fmtN(yrs(2), 2)} years`, ex3: `${fmtN(yrs(3), 2)} · ${fmtN(114 / v.r, 2)} years`, ex4: `${fmtN(yrs(4), 2)} · ${fmtN(144 / v.r, 2)} years` });
+    }
+    if (v.y > 0) o.need = `${pct((Math.pow(2, 1 / v.y) - 1) * 100, 3)} (rule of 72: ${fmtN(72 / v.y, 2)}%)`;
+    return o;
+  }
+});
+
+/* ── Discount ───────────────────────────────────────────────── */
+calcTool({
+  id:'discount', name:'Discount', group:'Money',
+  blurb:'Sale price after a discount, a stacked extra discount ("20% off, then another 10%") and sales tax — and the single discount it all adds up to.',
+  fields: [['p','Original price',120],['d','Discount',20,'%'],['e','Extra discount',10,'%'],['t','Sales tax',0,'%']],
+  outs: [['sale','Sale price'],['save','You save'],['eff','Effective discount'],['tax','Tax'],['fin','Final price']],
+  calc(v){
+    if (!(v.p >= 0)) return {};
+    const s = v.p * (1 - (v.d || 0) / 100) * (1 - (v.e || 0) / 100), tax = s * (v.t || 0) / 100;
+    return { sale: money(s), save: money(v.p - s), eff: pct(v.p ? (1 - s / v.p) * 100 : 0), tax: money(tax), fin: money(s + tax) };
+  }
+});
+
+/* ── Tip & split ────────────────────────────────────────────── */
+calcTool({
+  id:'tip', name:'Tip & split bill', group:'Money',
+  blurb:'Tip on a bill (before or after tax), split between any number of people, with an option to round each share up to a whole amount.',
+  fields: [['b','Bill',86.4],['t','Tip',18,'%'],['x','Tax included in bill',0],['n','People',3],['sel','rd','Round each share',[['0','no'],['1','up to 1'],['5','up to 5']],'0']],
+  outs: [['tip','Tip'],['tot','Total'],['pp','Each person pays'],['ppt','Of which tip'],['act','Effective tip']],
+  calc(v){
+    if (!(v.b > 0)) return {};
+    const n = Math.max(1, Math.round(v.n) || 1), base = v.b - (v.x || 0), tip = base * (v.t || 0) / 100, tot = v.b + tip;
+    let each = tot / n; const r = +v.rd; if (r) each = Math.ceil(each / r - 1e-9) * r;
+    const real = each * n;
+    return { tip: money(tip), tot: money(real), pp: money(each), ppt: money((real - v.b) / n), act: pct((real - v.b) / base * 100, 1) };
+  }
+});
+
+/* ── Unit price ─────────────────────────────────────────────── */
+const UNIT_BASE = { g:['g',1], kg:['g',1000], mg:['g',.001], oz:['g',28.349523125], lb:['g',453.59237],
+  ml:['ml',1], l:['ml',1000], cl:['ml',10], 'fl oz':['ml',29.5735295625], floz:['ml',29.5735295625], gal:['ml',3785.411784], qt:['ml',946.352946], pt:['ml',473.176473],
+  pc:['pc',1], pcs:['pc',1], ct:['pc',1], count:['pc',1], each:['pc',1], m:['m',1], cm:['m',.01], ft:['m',.3048], yd:['m',.9144], sheet:['sheet',1], sheets:['sheet',1] };
+function unitPrices(text){
+  return text.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+    const m = l.match(/^(.*?)[,;\t]\s*([\d.]+)\s*[,;\t]\s*([\d.]+)\s*([a-z ]*)$/i);
+    if (!m) return { line: l, err: 'expected: name, price, size unit' };
+    const u = (m[4] || 'pc').trim().toLowerCase(), b = UNIT_BASE[u];
+    if (!b) return { line: l, err: `unknown unit "${u}"` };
+    const q = +m[3] * b[1];
+    return { name: m[1].trim(), price: +m[2], qty: +m[3], unit: u, base: b[0], per: +m[2] / q };
+  });
+}
+tool({
+  id:'unitprice', name:'Unit price compare', group:'Money',
+  blurb:'Which pack is cheaper? List items as "name, price, size unit" — mixed units like 500 g vs 2 lb, or 1 l vs 33.8 fl oz, are converted before comparing.',
+  html: `
+    <label class="lbl" for="upr-in">Items — name, price, size unit</label>
+    <textarea id="upr-in" style="min-height:120px">Small, 3.49, 500 g
+Family, 8.99, 1.5 kg
+Import, 6.50, 2 lb</textarea>
+    <label class="lbl">Ranked</label><div id="upr-out"></div>`,
+  wire(){
+    const run = () => {
+      const rows = unitPrices($('#upr-in').value), ok = rows.filter(r => !r.err), groups = {};
+      ok.forEach(r => (groups[r.base] = groups[r.base] || []).push(r));
+      const show = { g:[1000,'kg'], ml:[1000,'l'], pc:[1,'item'], m:[1,'m'], sheet:[100,'100 sheets'] };
+      $('#upr-out').innerHTML = Object.entries(groups).map(([b, list]) => {
+        list.sort((x, y) => x.per - y.per); const best = list[0].per, [k, lab] = show[b];
+        return `<table class="reftable"><thead><tr><th>Item</th><th>Price</th><th>Per ${lab}</th><th></th></tr></thead><tbody>${list.map((r, i) =>
+          `<tr><td>${esc(r.name)}</td><td>${money(r.price)} · ${r.qty} ${esc(r.unit)}</td><td>${money(r.per * k, 3)}</td><td>${i === 0 ? '<b>best</b>' : `+${fmtN((r.per / best - 1) * 100, 1)}%`}</td></tr>`).join('')}</tbody></table>`;
+      }).join('') + rows.filter(r => r.err).map(r => `<p class="hint">${esc(r.line)} — ${esc(r.err)}</p>`).join('');
+    };
+    onAny(['upr-in'], run);
+  }
+});
+
+/* ── VAT / sales tax ────────────────────────────────────────── */
+calcTool({
+  id:'vat', name:'VAT / sales tax', group:'Money',
+  blurb:'Add tax to a net amount or take it out of a gross one — VAT, GST or sales tax at any rate.',
+  fields: [['a','Amount',100],['r','Tax rate',20,'%'],['sel','m','The amount is',[['net','net (before tax)'],['gross','gross (tax included)']],'net']],
+  outs: [['net','Net'],['tax','Tax'],['gross','Gross']],
+  calc(v){
+    if (!isFinite(v.a) || !isFinite(v.r)) return {};
+    const net = v.m === 'net' ? v.a : v.a / (1 + v.r / 100);
+    return { net: money(net), tax: money(net * v.r / 100), gross: money(net * (1 + v.r / 100)) };
+  }
+});
+
+/* ── Margin & markup ────────────────────────────────────────── */
+calcTool({
+  id:'margin', name:'Margin & markup', group:'Money',
+  blurb:'Profit margin and markup from cost and price — or the price you need for a target margin or markup. Margin is profit over price; markup is profit over cost.',
+  fields: [['c','Cost',40],['p','Price',100],['tm','Target margin',30,'%'],['tk','Target markup',50,'%']],
+  outs: [['pr','Profit'],['mg','Margin'],['mk','Markup'],['pm','Price for target margin'],['pk','Price for target markup']],
+  calc(v){
+    const o = {};
+    if (isFinite(v.c) && isFinite(v.p)){ const pr = v.p - v.c; Object.assign(o, { pr: money(pr), mg: v.p ? pct(pr / v.p * 100) : '', mk: v.c ? pct(pr / v.c * 100) : '' }); }
+    if (isFinite(v.c) && v.tm < 100) o.pm = money(v.c / (1 - v.tm / 100));
+    if (isFinite(v.c) && isFinite(v.tk)) o.pk = money(v.c * (1 + v.tk / 100));
+    return o;
+  }
+});
+
+/* ── Break-even ─────────────────────────────────────────────── */
+calcTool({
+  id:'breakeven', name:'Break-even', group:'Money',
+  blurb:'Units and revenue needed to cover fixed costs, contribution margin per unit, and the volume needed for a target profit.',
+  fields: [['f','Fixed costs',12000],['p','Price per unit',50],['v','Variable cost per unit',30],['t','Target profit',0]],
+  outs: [['cm','Contribution margin'],['cmr','Contribution ratio'],['u','Break-even units'],['rev','Break-even revenue'],['ut','Units for target profit']],
+  calc(v){
+    const cm = v.p - v.v; if (!(cm > 0 && v.f >= 0)) return { cm: isFinite(cm) ? `${money(cm)} — price must exceed variable cost` : '' };
+    const u = v.f / cm;
+    return { cm: money(cm), cmr: pct(cm / v.p * 100), u: `${fmtN(Math.ceil(u - 1e-9), 0)} units`, rev: money(u * v.p), ut: `${fmtN(Math.ceil((v.f + (v.t || 0)) / cm - 1e-9), 0)} units` };
+  }
+});
+
+/* ── Ad & marketing metrics ─────────────────────────────────── */
+function adMetrics({ spend, imp, clicks, conv, rev }){
+  const d = (a, b) => (b > 0 && isFinite(a)) ? a / b : NaN;
+  return { ctr: d(clicks, imp) * 100, cpc: d(spend, clicks), cpm: d(spend, imp) * 1000, cvr: d(conv, clicks) * 100, cpa: d(spend, conv), roas: d(rev, spend), roi: d(rev - spend, spend) * 100, aov: d(rev, conv) };
+}
+calcTool({
+  id:'admetrics', name:'Ad metrics (CTR, CPC, ROAS)', group:'Money',
+  blurb:'Fill in what you know — spend, impressions, clicks, conversions, revenue — and get CTR, CPC, CPM, conversion rate, CPA, ROAS, ROI and average order value.',
+  fields: [['spend','Spend',1500],['imp','Impressions',120000],['clicks','Clicks',2400],['conv','Conversions',96],['rev','Revenue',5760]],
+  outs: [['ctr','CTR'],['cpc','CPC'],['cpm','CPM'],['cvr','Conversion rate'],['cpa','CPA / cost per conversion'],['roas','ROAS'],['roi','ROI'],['aov','Avg order value']],
+  calc(v){
+    const m = adMetrics(v), ok = x => isFinite(x);
+    return { ctr: ok(m.ctr) ? pct(m.ctr) : '', cpc: ok(m.cpc) ? money(m.cpc) : '', cpm: ok(m.cpm) ? money(m.cpm) : '', cvr: ok(m.cvr) ? pct(m.cvr) : '',
+      cpa: ok(m.cpa) ? money(m.cpa) : '', roas: ok(m.roas) ? `${fmtN(m.roas, 2)}× (${pct(m.roas * 100, 0)})` : '', roi: ok(m.roi) ? pct(m.roi) : '', aov: ok(m.aov) ? money(m.aov) : '' };
+  }
+});
+
+/* ── ROI ────────────────────────────────────────────────────── */
+calcTool({
+  id:'roi', name:'ROI', group:'Money',
+  blurb:'Return on investment as a plain percentage and annualised over the holding period, so a 50% gain over five years compares fairly with 12% in one.',
+  fields: [['i','Amount invested',5000],['r','Amount returned',7500],['y','Holding period',3,'years']],
+  outs: [['g','Gain'],['roi','ROI'],['ann','Annualised ROI']],
+  calc(v){
+    if (!(v.i > 0) || !isFinite(v.r)) return {};
+    return { g: money(v.r - v.i), roi: pct((v.r / v.i - 1) * 100), ann: v.y > 0 && v.r > 0 ? pct((Math.pow(v.r / v.i, 1 / v.y) - 1) * 100, 3) : '' };
+  }
+});
+
+/* ── Commission ─────────────────────────────────────────────── */
+/* Tiers are "up to: rate" lines; the last can be open-ended ("above: 12").
+   Marginal, like tax brackets: each slice of sales earns its own rate. */
+function commissionCalc(sales, tiers){
+  let prev = 0, total = 0; const rows = [];
+  for (const t of tiers){
+    const top = t.upTo == null ? Infinity : t.upTo, slice = Math.max(0, Math.min(sales, top) - prev);
+    if (slice > 0){ rows.push({ from: prev, to: Math.min(sales, top), rate: t.rate, amt: slice * t.rate / 100 }); total += slice * t.rate / 100; }
+    prev = top; if (sales <= top) break;
+  }
+  return { total, rows };
+}
+const parseTiers = s => s.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+  const m = l.match(/^(above|over|\*|[\d,._ ]+)\s*[:=]\s*([\d.]+)\s*%?$/i); if (!m) return null;
+  return { upTo: /^(above|over|\*)$/i.test(m[1]) ? null : +m[1].replace(/[,_ ]/g, ''), rate: +m[2] };
+}).filter(Boolean);
+tool({
+  id:'commission', name:'Commission', group:'Money',
+  blurb:'Sales commission at a flat rate or in marginal tiers ("first 10,000 at 5%, the next 15,000 at 8%…"), plus base pay for total earnings.',
+  html: `
+    <div class="fields">${fld('cms-s','Sales',42000)}${fld('cms-b','Base pay',3000)}</div>
+    <label class="lbl" for="cms-t">Tiers — "up to: rate" (one line = flat rate)</label>
+    <textarea id="cms-t" style="min-height:90px">10000: 5
+25000: 8
+above: 12</textarea>
+    <div class="outs">${outRow('Commission','cms-c')}${outRow('Effective rate','cms-e')}${outRow('Total earnings','cms-tot')}</div>
+    <div id="cms-rows"></div>`,
+  wire(){
+    const run = () => {
+      const s = numIn('#cms-s'), b = numIn('#cms-b') || 0; let tiers = parseTiers($('#cms-t').value);
+      if (!tiers.length){ const r = parseFloat($('#cms-t').value); if (isFinite(r)) tiers = [{ upTo: null, rate: r }]; }
+      if (!(s >= 0) || !tiers.length){ ['cms-c','cms-e','cms-tot'].forEach(i => $('#' + i).textContent = '—'); $('#cms-rows').innerHTML = ''; return; }
+      const c = commissionCalc(s, tiers);
+      $('#cms-c').textContent = money(c.total); $('#cms-e').textContent = s ? pct(c.total / s * 100) : '—'; $('#cms-tot').textContent = money(c.total + b);
+      $('#cms-rows').innerHTML = `<table class="reftable"><thead><tr><th>Slice</th><th>Rate</th><th>Earns</th></tr></thead><tbody>${c.rows.map(r => `<tr><td>${money(r.from, 0)} – ${money(r.to, 0)}</td><td>${r.rate}%</td><td>${money(r.amt)}</td></tr>`).join('')}</tbody></table>`;
+    };
+    onAny(['cms-s','cms-b','cms-t'], run);
+  }
+});
+
+/* ── Salary converter ───────────────────────────────────────── */
+calcTool({
+  id:'salary', name:'Salary converter', group:'Money',
+  blurb:'Hourly ↔ daily ↔ weekly ↔ monthly ↔ yearly pay, using your real hours per week and paid weeks per year.',
+  fields: [['a','Amount',60000],['sel','per','Per',[['hour','hour'],['day','day'],['week','week'],['month','month'],['year','year']],'year'],['h','Hours / week',40],['d','Days / week',5],['w','Paid weeks / year',52]],
+  outs: [['hour','Hourly'],['day','Daily'],['week','Weekly'],['bi','Bi-weekly'],['month','Monthly'],['year','Yearly']],
+  calc(v){
+    const h = v.h > 0 ? v.h : 40, d = v.d > 0 ? v.d : 5, w = v.w > 0 ? v.w : 52;
+    const perYear = { hour: h * w, day: d * w, week: w, month: 12, year: 1 }[v.per], y = v.a * perYear;
+    if (!isFinite(y)) return {};
+    return { hour: money(y / (h * w)), day: money(y / (d * w)), week: money(y / w), bi: money(y / w * 2), month: money(y / 12), year: money(y) };
+  }
+});
+
+/* ── Freelance rate ─────────────────────────────────────────── */
+calcTool({
+  id:'freelance', name:'Freelance rate', group:'Money',
+  blurb:'The hourly and day rate you need to charge to take home a target income after expenses, tax and the hours you can’t bill.',
+  fields: [['inc','Target take-home',70000,'/yr'],['exp','Business expenses',8000,'/yr'],['tax','Tax rate',25,'%'],['h','Working hours / week',40],['b','Billable share',65,'%'],['off','Weeks off',6,'/yr']],
+  outs: [['gross','Revenue needed'],['bh','Billable hours / year'],['hr','Hourly rate'],['day','Day rate (8 h)'],['mo','Monthly revenue']],
+  calc(v){
+    if (!(v.inc > 0 && v.h > 0 && v.b > 0 && v.tax < 100)) return {};
+    const gross = v.inc / (1 - (v.tax || 0) / 100) + (v.exp || 0), bh = v.h * (v.b / 100) * (52 - (v.off || 0));
+    if (!(bh > 0)) return {};
+    return { gross: money(gross), bh: fmtN(bh, 0), hr: money(gross / bh), day: money(gross / bh * 8), mo: money(gross / 12) };
+  }
+});
+
+/* ── Fractions ──────────────────────────────────────────────── */
+/* Exact rational arithmetic on BigInt: "1/2 + 3 1/4 * 2/3", mixed numbers,
+   decimals (0.125 → 1/8) and repeating decimals ("0.(3)" → 1/3). */
+const bgcd = (a, b) => { a = a < 0n ? -a : a; b = b < 0n ? -b : b; while (b){ [a, b] = [b, a % b]; } return a; };
+const frac = (n, d = 1n) => { if (d === 0n) throw new Error('division by zero'); if (d < 0n){ n = -n; d = -d; } const g = bgcd(n, d) || 1n; return [n / g, d / g]; };
+const fAdd = ([a, b], [c, d]) => frac(a * d + c * b, b * d), fSub = ([a, b], [c, d]) => frac(a * d - c * b, b * d);
+const fMul = ([a, b], [c, d]) => frac(a * c, b * d), fDiv = ([a, b], [c, d]) => frac(a * d, b * c);
+function fracFromDecimal(s){
+  const m = s.match(/^(\d*)(?:\.(\d*)(?:\((\d+)\))?)?$/); if (!m) throw new Error(`can't read "${s}"`);
+  const [, ip = '', fp = '', rp = ''] = m;
+  let r = frac(BigInt(ip || '0') * 10n ** BigInt(fp.length) + BigInt(fp || '0'), 10n ** BigInt(fp.length));
+  if (rp) r = fAdd(r, frac(BigInt(rp), (10n ** BigInt(rp.length) - 1n) * 10n ** BigInt(fp.length)));
+  return r;
+}
+function fracEval(src){
+  const toks = []; const re = /\s*(?:(\d+)\s+(\d+)\/(\d+)|([-+*/×÷()^])|(\d+\.?\d*(?:\(\d+\))?|\.\d+(?:\(\d+\))?))/y; let m, i = 0;
+  src = src.trim();
+  while (i < src.length){
+    re.lastIndex = i; m = re.exec(src); if (!m) throw new Error(`unexpected "${src.slice(i, i + 8)}"`);
+    if (m[1] != null) toks.push({ n: frac(BigInt(m[1]) * BigInt(m[3]) + BigInt(m[2]), BigInt(m[3])) });
+    else if (m[5]) toks.push({ n: fracFromDecimal(m[5]) });
+    else if (m[4]) toks.push({ o: { '×':'*', '÷':'/' }[m[4]] || m[4] });
+    else if (re.lastIndex === i) throw new Error(`unexpected "${src.slice(i, i + 8)}"`);
+    i = re.lastIndex; while (src[i] === ' ') i++;
+  }
+  let p = 0; const peek = () => toks[p], take = () => toks[p++];
+  const atom = () => {
+    const t = take(); if (!t) throw new Error('expression ends early');
+    if (t.o === '-') { const [a, b] = atom(); return [-a, b]; }
+    if (t.o === '(') { const v = sum(); if (take()?.o !== ')') throw new Error('missing )'); return v; }
+    if (t.n) return t.n; throw new Error(`unexpected "${t.o}"`);
+  };
+  const pow = () => { let v = atom(); if (peek()?.o === '^'){ take(); const [e, ed] = atom(); if (ed !== 1n) throw new Error('exponent must be a whole number'); const k = e < 0n ? -e : e; let r = [1n, 1n]; for (let j = 0n; j < k; j++) r = fMul(r, v); v = e < 0n ? fDiv([1n, 1n], r) : r; } return v; };
+  const prod = () => { let v = pow(); while (peek()?.o === '*' || peek()?.o === '/'){ const o = take().o, r = pow(); v = o === '*' ? fMul(v, r) : fDiv(v, r); } return v; };
+  const sum = () => { let v = prod(); while (peek()?.o === '+' || peek()?.o === '-'){ const o = take().o, r = prod(); v = o === '+' ? fAdd(v, r) : fSub(v, r); } return v; };
+  const v = sum(); if (p < toks.length) throw new Error(`unexpected "${toks[p].o ?? 'number'}"`); return v;
+}
+const fracMixed = ([n, d]) => { if (d === 1n) return String(n); const s = n < 0n ? '-' : '', a = n < 0n ? -n : n; return a > d ? `${s}${a / d} ${a % d}/${d}` : `${s}${a}/${d}`; };
+function fracDecimal([n, d]){
+  // Long division with remainder tracking finds the repeating block exactly.
+  const s = n < 0n ? '-' : ''; let a = n < 0n ? -n : n; const ip = a / d; let r = a % d, out = '', seen = new Map();
+  while (r && !seen.has(r) && out.length < 60){ seen.set(r, out.length); r *= 10n; out += String(r / d); r %= d; }
+  if (!r) return s + ip + (out ? '.' + out : '');
+  if (seen.has(r)){ const k = seen.get(r); return `${s}${ip}.${out.slice(0, k)}(${out.slice(k)})`; }
+  return `${s}${ip}.${out}…`;
+}
+tool({
+  id:'fraction', name:'Fraction calculator', group:'Math',
+  blurb:'Exact fraction arithmetic — "1/2 + 3 1/4 × 2/3" — simplified, as a mixed number and as a decimal with its repeating part marked. Converts decimals like 0.375 or 0.(3) back to fractions.',
+  html: `
+    <label class="lbl" for="fr-in">Expression</label>
+    <input id="fr-in" type="text" value="1/2 + 3 1/4 * 2/3" spellcheck="false">
+    <p class="hint">Mixed numbers as "3 1/4"; repeating decimals as 0.1(6). Operators + − × ÷ ^ and brackets.</p>
+    <div class="outs">${outRow('Fraction','fr-f')}${outRow('Mixed number','fr-m')}${outRow('Decimal','fr-d')}${outRow('Percent','fr-p')}</div>
+    <p id="fr-err" class="err"></p>`,
+  wire(){
+    const run = () => {
+      $('#fr-err').textContent = '';
+      try {
+        const v = fracEval($('#fr-in').value); const [n, d] = v;
+        $('#fr-f').textContent = d === 1n ? String(n) : `${n}/${d}`; $('#fr-m').textContent = fracMixed(v); $('#fr-d').textContent = fracDecimal(v);
+        $('#fr-p').textContent = fracDecimal(frac(n * 100n, d)) + '%';
+      } catch (e){ ['fr-f','fr-m','fr-d','fr-p'].forEach(i => $('#' + i).textContent = '—'); if ($('#fr-in').value.trim()) $('#fr-err').textContent = e.message; }
+    };
+    onAny(['fr-in'], run);
+  }
+});
+
+/* ── Quadratic ──────────────────────────────────────────────── */
+function quadSolve(a, b, c){
+  if (a === 0){ if (b === 0) return { kind: c === 0 ? 'every x' : 'no solution', roots: [] }; return { kind: 'linear', roots: [-c / b] }; }
+  const D = b * b - 4 * a * c, vx = -b / (2 * a), vy = c - b * b / (4 * a);
+  if (D > 0){ const q = -0.5 * (b + Math.sign(b || 1) * Math.sqrt(D)); const r = [q / a, c / q].sort((x, y) => x - y); return { D, vx, vy, kind: 'two real roots', roots: r }; }
+  if (D === 0) return { D, vx, vy, kind: 'one repeated root', roots: [vx] };
+  const im = Math.sqrt(-D) / (2 * Math.abs(a)); return { D, vx, vy, kind: 'two complex roots', roots: [], complex: [vx, im] };
+}
+const nfmt = x => isFinite(x) ? String(+x.toPrecision(10)) : '—';
+calcTool({
+  id:'quadratic', name:'Quadratic equation', group:'Math',
+  blurb:'Solve ax² + bx + c = 0 — real or complex roots, discriminant, vertex, axis of symmetry and the factored form — using the numerically stable formula.',
+  fields: [['a','a',1],['b','b',-3],['c','c',2]],
+  outs: [['eq','Equation'],['kind','Discriminant'],['x','Roots'],['v','Vertex'],['f','Factored']],
+  calc(v){
+    if (![v.a, v.b, v.c].every(isFinite)) return {};
+    const q = quadSolve(v.a, v.b, v.c), t = (k, s) => k === 0 ? '' : `${k < 0 ? ' − ' : ' + '}${Math.abs(k) === 1 && s ? '' : nfmt(Math.abs(k))}${s}`;
+    const eq = (`${v.a === 1 ? '' : v.a === -1 ? '−' : nfmt(v.a)}x²${t(v.b, 'x')}${t(v.c, '')} = 0`).replace(/^0x²( \+ )?/, '');
+    return { eq, kind: q.D == null ? q.kind : `${nfmt(q.D)} → ${q.kind}`,
+      x: q.complex ? `${nfmt(q.complex[0])} ± ${nfmt(q.complex[1])}i` : q.roots.length ? q.roots.map(nfmt).join(', ') : q.kind,
+      v: q.vx == null ? '' : `(${nfmt(q.vx)}, ${nfmt(q.vy)}) · axis x = ${nfmt(q.vx)}`,
+      f: q.roots.length === 2 ? `${v.a === 1 ? '' : nfmt(v.a)}(x ${q.roots[0] < 0 ? '+' : '−'} ${nfmt(Math.abs(q.roots[0]))})(x ${q.roots[1] < 0 ? '+' : '−'} ${nfmt(Math.abs(q.roots[1]))})` :
+        q.roots.length === 1 && q.D === 0 ? `${v.a === 1 ? '' : nfmt(v.a)}(x ${q.roots[0] < 0 ? '+' : '−'} ${nfmt(Math.abs(q.roots[0]))})²` : '' };
+  }
+});
+
+/* ── Statistics ─────────────────────────────────────────────── */
+/* Percentiles use linear interpolation between closest ranks (Excel's
+   PERCENTILE.INC / NumPy's default), quartiles likewise. */
+const pctile = (sorted, p) => { if (!sorted.length) return NaN; const h = (sorted.length - 1) * p / 100, lo = Math.floor(h); return sorted[lo] + (h - lo) * ((sorted[lo + 1] ?? sorted[lo]) - sorted[lo]); };
+function describe(xs){
+  const n = xs.length; if (!n) return null;
+  const s = [...xs].sort((a, b) => a - b), sum = xs.reduce((a, b) => a + b, 0), mean = sum / n;
+  const ss = xs.reduce((a, x) => a + (x - mean) ** 2, 0), cnt = new Map(); xs.forEach(x => cnt.set(x, (cnt.get(x) || 0) + 1));
+  const top = Math.max(...cnt.values()), mode = top > 1 ? [...cnt].filter(([, c]) => c === top).map(([x]) => x) : [];
+  const sd = n > 1 ? Math.sqrt(ss / (n - 1)) : NaN;
+  const pos = xs.every(x => x > 0);
+  return { n, sum, mean, median: pctile(s, 50), mode, min: s[0], max: s[n - 1], range: s[n - 1] - s[0],
+    varP: ss / n, sdP: Math.sqrt(ss / n), varS: n > 1 ? ss / (n - 1) : NaN, sdS: sd, q1: pctile(s, 25), q3: pctile(s, 75),
+    sem: sd / Math.sqrt(n), cv: sd / mean * 100, geo: pos ? Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / n) : NaN, harm: pos ? n / xs.reduce((a, x) => a + 1 / x, 0) : NaN,
+    skew: n > 2 ? n / ((n - 1) * (n - 2)) * xs.reduce((a, x) => a + ((x - mean) / sd) ** 3, 0) : NaN, sorted: s };
+}
+const numList = s => (s.match(/-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) || []).map(Number);
+tool({
+  id:'statistics', name:'Statistics', group:'Math',
+  blurb:'Descriptive statistics for a list of numbers — mean, median, mode, sample and population SD, quartiles and IQR, geometric and harmonic means, skewness — plus any percentile and the z-score of a value.',
+  html: `
+    <label class="lbl" for="sx-in">Numbers (any separator)</label>
+    <textarea id="sx-in" style="min-height:110px">12, 15, 11, 18, 15, 22, 14, 19, 15, 30</textarea>
+    <div class="fields">${fld('sx-p','Percentile',90)}${fld('sx-z','z-score of',22)}</div>
+    <div class="outs">${[['Count','n'],['Sum','sum'],['Mean','mean'],['Median','median'],['Mode','mode'],['Min · max','mm'],['Range','range'],['SD (sample)','sdS'],['SD (population)','sdP'],['Variance (sample)','varS'],['Q1 · Q3 · IQR','q'],['Std error of mean','sem'],['Coeff. of variation','cv'],['Geometric · harmonic mean','gh'],['Skewness','skew'],['Percentile','pp'],['z-score','zz'],['Outliers (1.5 × IQR)','out']].map(([l, k]) => outRow(l, 'sx-' + k)).join('')}</div>`,
+  wire(){
+    const run = () => {
+      const d = describe(numList($('#sx-in').value)), set = (k, v) => $('#sx-' + k).textContent = v == null || v === '' ? '—' : v;
+      if (!d){ $$('[id^="sx-"].v').forEach(e => e.textContent = '—'); return; }
+      const f = nfmt, iqr = d.q3 - d.q1, P = numIn('#sx-p'), Z = numIn('#sx-z');
+      set('n', d.n); set('sum', f(d.sum)); set('mean', f(d.mean)); set('median', f(d.median)); set('mode', d.mode.length ? d.mode.map(f).join(', ') : 'none');
+      set('mm', `${f(d.min)} · ${f(d.max)}`); set('range', f(d.range)); set('sdS', f(d.sdS)); set('sdP', f(d.sdP)); set('varS', f(d.varS));
+      set('q', `${f(d.q1)} · ${f(d.q3)} · ${f(iqr)}`); set('sem', f(d.sem)); set('cv', isFinite(d.cv) ? f(d.cv) + '%' : ''); set('gh', `${f(d.geo)} · ${f(d.harm)}`); set('skew', f(d.skew));
+      set('pp', P >= 0 && P <= 100 ? `P${P} = ${f(pctile(d.sorted, P))}` : ''); set('zz', isFinite(Z) && d.sdS > 0 ? f((Z - d.mean) / d.sdS) : '');
+      const lo = d.q1 - 1.5 * iqr, hi = d.q3 + 1.5 * iqr, o = d.sorted.filter(x => x < lo || x > hi); set('out', o.length ? o.map(f).join(', ') : 'none');
+    };
+    onAny(['sx-in','sx-p','sx-z'], run);
+  }
+});
+
+/* ── Averages ───────────────────────────────────────────────── */
+tool({
+  id:'average', name:'Average & weighted average', group:'Math',
+  blurb:'Plain, weighted, geometric and harmonic averages. Give "value weight" pairs (like grade and credits) for a weighted mean; bare numbers get equal weight.',
+  html: `
+    <label class="lbl" for="av-in">Values, or "value weight" per line</label>
+    <textarea id="av-in" style="min-height:110px">90 4
+82 3
+75 3
+95 2</textarea>
+    <div class="outs">${outRow('Arithmetic mean','av-a')}${outRow('Weighted mean','av-w')}${outRow('Total weight','av-tw')}${outRow('Geometric mean','av-g')}${outRow('Harmonic mean','av-h')}${outRow('Median','av-m')}</div>`,
+  wire(){
+    const run = () => {
+      const pairs = $('#av-in').value.split(/\n|;/).map(l => numList(l)).filter(a => a.length).flatMap(a => a.length === 2 ? [[a[0], a[1]]] : a.map(x => [x, 1]));
+      const ids = ['av-a','av-w','av-tw','av-g','av-h','av-m'];
+      if (!pairs.length){ ids.forEach(i => $('#' + i).textContent = '—'); return; }
+      const xs = pairs.map(p => p[0]), d = describe(xs), tw = pairs.reduce((a, p) => a + p[1], 0);
+      $('#av-a').textContent = nfmt(d.mean); $('#av-w').textContent = tw ? nfmt(pairs.reduce((a, p) => a + p[0] * p[1], 0) / tw) : '—';
+      $('#av-tw').textContent = nfmt(tw); $('#av-g').textContent = nfmt(d.geo); $('#av-h').textContent = nfmt(d.harm); $('#av-m').textContent = nfmt(d.median);
+    };
+    onAny(['av-in'], run);
+  }
+});
+
+/* ── GCD & LCM ──────────────────────────────────────────────── */
+tool({
+  id:'gcdlcm', name:'GCD & LCM', group:'Math',
+  blurb:'Greatest common divisor and least common multiple of any list of whole numbers — exact at any size — with the Euclidean steps and Bézout coefficients for two numbers.',
+  html: `
+    <label class="lbl" for="gcl-in">Whole numbers</label>
+    <input id="gcl-in" type="text" value="84, 126, 210" spellcheck="false">
+    <div class="outs">${outRow('GCD','gcl-g')}${outRow('LCM','gcl-l')}${outRow('Coprime','gcl-c')}${outRow('Bézout (first two)','gcl-b')}</div>
+    <label class="lbl">Euclid (first two)</label><pre id="gcl-steps" class="hint" style="white-space:pre-wrap"></pre>`,
+  wire(){
+    const run = () => {
+      const ns = ($('#gcl-in').value.match(/-?\d+/g) || []).map(x => BigInt(x));
+      if (!ns.length){ ['gcl-g','gcl-l','gcl-c','gcl-b'].forEach(i => $('#' + i).textContent = '—'); $('#gcl-steps').textContent = ''; return; }
+      const abs = x => x < 0n ? -x : x, g = ns.reduce(bgcd), l = ns.reduce((a, b) => a === 0n || b === 0n ? 0n : abs(a * b) / bgcd(a, b));
+      $('#gcl-g').textContent = String(g); $('#gcl-l').textContent = String(l); $('#gcl-c').textContent = g === 1n ? 'yes' : 'no';
+      if (ns.length >= 2){
+        let [a, b] = [abs(ns[0]), abs(ns[1])], [x0, x1, y0, y1] = [1n, 0n, 0n, 1n]; const st = [];
+        const A = a, B = b;
+        while (b){ const q = a / b; st.push(`${a} = ${q} × ${b} + ${a % b}`); [a, b] = [b, a % b]; [x0, x1] = [x1, x0 - q * x1]; [y0, y1] = [y1, y0 - q * y1]; }
+        $('#gcl-b').textContent = `${A}·(${x0}) + ${B}·(${y0}) = ${a}`; $('#gcl-steps').textContent = st.join('\n');
+      } else { $('#gcl-b').textContent = '—'; $('#gcl-steps').textContent = ''; }
+    };
+    onAny(['gcl-in'], run);
+  }
+});
+
+/* ── Primes ─────────────────────────────────────────────────── */
+function sieve(lo, hi){
+  const out = []; if (hi < 2) return out; lo = Math.max(2, lo);
+  const lim = Math.floor(Math.sqrt(hi)), small = new Uint8Array(lim + 1), base = [];
+  for (let i = 2; i <= lim; i++) if (!small[i]){ base.push(i); for (let j = i * i; j <= lim; j += i) small[j] = 1; }
+  const seg = new Uint8Array(hi - lo + 1);
+  for (const p of base) for (let j = Math.max(p * p, Math.ceil(lo / p) * p); j <= hi; j += p) seg[j - lo] = 1;
+  for (let i = 0; i < seg.length; i++) if (!seg[i]) out.push(lo + i);
+  return out;
+}
+/* Deterministic Miller–Rabin: these bases are exact for n < 3.3·10^24. */
+function isPrimeBig(n){
+  if (n < 2n) return false;
+  for (const p of [2n,3n,5n,7n,11n,13n,17n,19n,23n,29n,31n,37n,41n]){ if (n === p) return true; if (n % p === 0n) return false; }
+  let d = n - 1n, s = 0; while (!(d & 1n)){ d >>= 1n; s++; }
+  const mp = (b, e, m) => { let r = 1n; b %= m; while (e){ if (e & 1n) r = r * b % m; b = b * b % m; e >>= 1n; } return r; };
+  outer: for (const a of [2n,3n,5n,7n,11n,13n,17n,19n,23n,29n,31n,37n,41n]){
+    let x = mp(a, d, n); if (x === 1n || x === n - 1n) continue;
+    for (let i = 1; i < s; i++){ x = x * x % n; if (x === n - 1n) continue outer; }
+    return false;
+  }
+  return true;
+}
+tool({
+  id:'primes', name:'Prime numbers', group:'Math',
+  blurb:'Is it prime (Miller–Rabin, exact to 24 digits)? The next and previous primes, the nth prime, and every prime in a range via a segmented sieve.',
+  html: `
+    <div class="fields">${fld('pm-n','Number',1000003)}${fld('pm-k','nth prime',100)}${fld('pm-a','Range from',1)}${fld('pm-b','to',100)}</div>
+    <div class="outs">${outRow('Prime?','pm-is')}${outRow('Previous prime','pm-prev')}${outRow('Next prime','pm-next')}${outRow('nth prime','pm-nth')}${outRow('Primes in range','pm-cnt')}</div>
+    <label class="lbl">List ${cpyBtn('#pm-list')}</label><textarea id="pm-list" readonly style="min-height:90px"></textarea>`,
+  wire(){
+    const run = () => {
+      const s = ($('#pm-n').value.match(/\d+/) || [''])[0];
+      if (s){ const n = BigInt(s); $('#pm-is').textContent = !isPrimeBig(n) ? 'no' : n < 3317044064679887385961981n ? 'yes' : 'probably (Miller–Rabin, 13 bases; beyond the proven range)';
+        let p = n - 1n; while (p >= 2n && !isPrimeBig(p)) p--; $('#pm-prev').textContent = p >= 2n ? String(p) : 'none';
+        let q = n + 1n; while (!isPrimeBig(q)) q++; $('#pm-next').textContent = String(q);
+      } else ['pm-is','pm-prev','pm-next'].forEach(i => $('#' + i).textContent = '—');
+      const k = Math.floor(numIn('#pm-k'));
+      if (k >= 1 && k <= 1e6){ const lim = k < 6 ? 15 : Math.ceil(k * (Math.log(k) + Math.log(Math.log(k)))); $('#pm-nth').textContent = String(sieve(2, lim)[k - 1]); } else $('#pm-nth').textContent = k > 1e6 ? 'up to 1,000,000th' : '—';
+      const a = Math.floor(numIn('#pm-a')), b = Math.floor(numIn('#pm-b'));
+      if (a >= 0 && b >= a && b - a <= 5e6 && b <= 1e12){ const l = sieve(a, b); $('#pm-cnt').textContent = fmtN(l.length, 0); $('#pm-list').value = l.length > 20000 ? l.slice(0, 20000).join(', ') + ' …' : l.join(', '); }
+      else { $('#pm-cnt').textContent = b - a > 5e6 ? 'range wider than 5,000,000' : '—'; $('#pm-list').value = ''; }
+    };
+    onAny(['pm-n','pm-k','pm-a','pm-b'], run);
+  }
+});
+
+/* ── Combinatorics ──────────────────────────────────────────── */
+const bfact = n => { let r = 1n; for (let i = 2n; i <= n; i++) r *= i; return r; };
+const bperm = (n, k) => { if (k > n) return 0n; let r = 1n; for (let i = n - k + 1n; i <= n; i++) r *= i; return r; };
+const bchoose = (n, k) => { if (k > n) return 0n; if (k > n - k) k = n - k; let r = 1n; for (let i = 1n; i <= k; i++) r = r * (n - k + i) / i; return r; };
+const bigShort = b => { const s = String(b); return s.length > 15 ? `${s[0]}.${s.slice(1, 7)}e+${s.length - 1} (${s.length} digits)` : s; };
+calcTool({
+  id:'combin', name:'Factorial, nPr & nCr', group:'Math',
+  blurb:'Exact factorials, permutations and combinations (with and without repetition) as big integers — 100! in full, not 9.33e+157.',
+  fields: [['n','n',10],['k','r',3]],
+  outs: [['f','n!'],['p','nPr (order matters)'],['c','nCr (order doesn’t)'],['pr','with repetition: nʳ'],['cr','with repetition: (n+r−1)Cr']],
+  calc(v){
+    if (!(Number.isInteger(v.n) && v.n >= 0 && v.n <= 5000)) return { f: v.n > 5000 ? 'n up to 5000' : '' };
+    const n = BigInt(v.n), o = { f: bigShort(bfact(n)) };
+    if (Number.isInteger(v.k) && v.k >= 0 && v.k <= 5000){ const k = BigInt(v.k); Object.assign(o, { p: bigShort(bperm(n, k)), c: bigShort(bchoose(n, k)), pr: bigShort(n ** k), cr: n + k > 0n ? bigShort(bchoose(n + k - 1n, k)) : '1' }); }
+    return o;
+  }
+});
+
+/* ── Logarithm & exponent ───────────────────────────────────── */
+calcTool({
+  id:'logcalc', name:'Logarithm', group:'Math',
+  blurb:'log of any base, natural and common logs, the antilog, and solving bˣ = y for x — the "how many doublings / powers of ten" question.',
+  fields: [['x','x',64],['b','Base',2]],
+  outs: [['lb','log_b(x)'],['ln','ln(x)'],['l10','log₁₀(x)'],['l2','log₂(x)'],['ex','bˣ'],['ee','eˣ']],
+  calc(v){
+    const o = {};
+    if (v.x > 0){ o.ln = nfmt(Math.log(v.x)); o.l10 = nfmt(Math.log10(v.x)); o.l2 = nfmt(Math.log2(v.x)); if (v.b > 0 && v.b !== 1) o.lb = nfmt(Math.log(v.x) / Math.log(v.b)); }
+    if (isFinite(v.x) && v.b > 0) o.ex = nfmt(Math.pow(v.b, v.x));
+    if (isFinite(v.x)) o.ee = nfmt(Math.exp(v.x));
+    return o;
+  }
+});
+
+/* ── Golden ratio ───────────────────────────────────────────── */
+const PHI = (1 + Math.sqrt(5)) / 2;
+calcTool({
+  id:'golden', name:'Golden ratio', group:'Math',
+  blurb:'Split a length by the golden ratio φ ≈ 1.618 — the long and short parts, the next size up, and a φ-based type or layout scale.',
+  fields: [['a','Length',960],['sel','as','It is the',[['total','whole'],['long','long side'],['short','short side']],'total']],
+  outs: [['t','Whole'],['l','Long part'],['s','Short part'],['up','Next up (×φ)'],['sc','Scale']],
+  calc(v){
+    if (!(v.a > 0)) return {};
+    const L = v.as === 'total' ? v.a / PHI : v.as === 'long' ? v.a : v.a * PHI, S = L / PHI, T = L + S;
+    return { t: nfmt(T), l: nfmt(L), s: nfmt(S), up: nfmt(T * PHI), sc: [-2,-1,0,1,2,3].map(k => fmtN(v.a * Math.pow(PHI, k), 1)).join(' · ') };
+  }
+});
+
+/* ── Random numbers ─────────────────────────────────────────── */
+/* Unbiased integers from a CSPRNG: rejection sampling on 32-bit words. */
+function randInt(lo, hi){
+  const span = hi - lo + 1; if (span <= 1) return lo;
+  if (span > 2 ** 32){ const a = randInt(0, Math.floor(span / 2 ** 32)), b = randInt(0, 2 ** 32 - 1); const v = a * 2 ** 32 + b; return v < span ? lo + v : randInt(lo, hi); }
+  const lim = Math.floor(2 ** 32 / span) * span, u = new Uint32Array(1);
+  do crypto.getRandomValues(u); while (u[0] >= lim);
+  return lo + u[0] % span;
+}
+tool({
+  id:'randnum', name:'Random numbers', group:'Math',
+  blurb:'Random integers or decimals in a range — optionally unique and sorted — from a cryptographically secure generator, never Math.random().',
+  html: `
+    <div class="fields">${fld('rnn-a','Min',1)}${fld('rnn-b','Max',100)}${fld('rnn-n','How many',6)}${fld('rnn-d','Decimals',0)}</div>
+    <div class="row"><label class="check"><input type="checkbox" id="rnn-u" checked> unique</label><label class="check"><input type="checkbox" id="rnn-s"> sorted</label><button class="btn" id="rnn-go">Generate</button></div>
+    <label class="lbl" for="rnn-out">Numbers ${cpyBtn('#rnn-out')}</label>
+    <textarea id="rnn-out" readonly style="min-height:80px"></textarea>
+    <p id="rnn-err" class="err"></p>`,
+  wire(){
+    const run = () => {
+      const a = numIn('#rnn-a'), b = numIn('#rnn-b'), n = Math.floor(numIn('#rnn-n')), d = Math.max(0, Math.min(10, Math.floor(numIn('#rnn-d')) || 0)), uq = $('#rnn-u').checked;
+      $('#rnn-err').textContent = ''; $('#rnn-out').value = '';
+      if (!(isFinite(a) && isFinite(b) && b >= a && n >= 1 && n <= 100000)) return void ($('#rnn-err').textContent = 'Need min ≤ max and 1–100,000 numbers.');
+      const k = 10 ** d, lo = Math.ceil(a * k), hi = Math.floor(b * k), span = hi - lo + 1;
+      if (uq && n > span) return void ($('#rnn-err').textContent = `Only ${span} distinct values fit in that range.`);
+      let out = [];
+      if (uq){ const seen = new Set(); if (n > span / 2 && span <= 1e6){ const all = Array.from({ length: span }, (_, i) => lo + i); for (let i = 0; i < n; i++){ const j = randInt(i, span - 1); [all[i], all[j]] = [all[j], all[i]]; } out = all.slice(0, n); } else { while (seen.size < n) seen.add(randInt(lo, hi)); out = [...seen]; } }
+      else out = Array.from({ length: n }, () => randInt(lo, hi));
+      if ($('#rnn-s').checked) out.sort((x, y) => x - y);
+      $('#rnn-out').value = out.map(x => (x / k).toFixed(d)).join(', ');
+    };
+    $('#rnn-go').addEventListener('click', run); run();
+  }
+});
+
 /* ═══════════════════════ shell: nav, routing, search ═══════════════════════ */
-const GROUPS = ['Encode','Code','Convert','Design','Image','Time','Units','Ops','Crypto','Files','Text','Reference','Toys'];
+const GROUPS = ['Encode','Code','Convert','Design','Image','Time','Units','Math','Money','Ops','Crypto','Files','Text','Reference','Toys'];
 const nav = $('#nav'), main = $('#main');
 
 /* pinned favorites */
@@ -13664,6 +14421,7 @@ const INTENTS = [
   ['Work with dates and times',  ['time','tz','cron','dmath','dur']],
   ['Colours and images',         ['color','contrast','palette','gradient','img','favicon']],
   ['Network and systems',        ['cidr','chmod','curl','ua','http','ports']],
+  ['Money and maths',            ['percent','loan','compound','tip','statistics','fraction']],
 ];
 const toolById = id => TOOLS.find(t => t.id === id);
 /* What you last typed into a tool, read from the same saved fields that
@@ -13708,8 +14466,10 @@ main.innerHTML = `
   <section class="tool" id="tool-home" data-lazy="1" aria-label="All tools">
     <div class="tool-head"><h2>All tools</h2><span class="chip">${TOOLS.length}</span></div>
     <p class="blurb">Pick a tool below, or press <kbd>/</kbd> or <kbd>⌘K</kbd> to search by name.</p>
-  </section>` + TOOLS.map(t => `
-  <section class="tool" id="tool-${t.id}" data-lazy="1" aria-label="${esc(t.name)}">
+  </section>` + TOOLS.map(t => `<section class="tool" id="tool-${t.id}" data-lazy="1" aria-label="${esc(t.name)}"></section>`).join('');
+/* A tool's section stays an empty shell until first opened — with a few
+   hundred tools, even the heading and blurb add up to thousands of nodes. */
+const toolHeadHtml = t => `
     <div class="tool-head">
       <h2>${esc(t.name)}</h2>
       <span style="display:flex;align-items:center;gap:.5rem">
@@ -13717,8 +14477,7 @@ main.innerHTML = `
         <span class="chip">${t.group}</span>
       </span>
     </div>
-    <p class="blurb">${esc(t.blurb)}</p>
-  </section>`).join('');
+    <p class="blurb">${esc(t.blurb)}</p>`;
 
 const syncPins = () => {
   $$('.pin').forEach(b => {
@@ -13772,6 +14531,7 @@ function hydrate(id){
   if (id === 'home'){ sec.removeAttribute('data-lazy'); sec.insertAdjacentHTML('beforeend', homeHtml()); return; }
   const t = TOOLS.find(x => x.id === id); if (!t) return;
   sec.removeAttribute('data-lazy');
+  sec.insertAdjacentHTML('afterbegin', toolHeadHtml(t));
   const blurb = sec.querySelector('.blurb');
   let anchor = blurb;
   if (RULES[id]){
