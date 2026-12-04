@@ -449,6 +449,7 @@ button.rec{background:var(--bad) !important;border-color:var(--bad) !important}
 .tm h4 small{color:var(--faint);font-weight:400}
 .tm div{padding:.12rem 0;border-top:1px solid var(--border)}
 .tm ol{margin:0;padding-left:1.4rem}
+.pprperm{gap:.4rem 1rem}
 .navhome{font-weight:600 !important}
 .brand{cursor:pointer}
 .navtoggle{display:none;background:none;border:1px solid var(--border-2);border-radius:var(--ctl-r);
@@ -16146,7 +16147,7 @@ async function pdfDecode(st){
   }
   return data;
 }
-async function pdfLoad(bytes){
+async function pdfLoad(bytes, opts = {}){
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const head = String.fromCharCode(...b.subarray(0, 1024)), hp = head.indexOf('%PDF-');
   if (hp < 0) throw new Error('Not a PDF (no %PDF- header)');
@@ -16165,7 +16166,9 @@ async function pdfLoad(bytes){
   }
   trailers.sort((x, y) => x.pos - y.pos);
   const tget = k => { for (let i = trailers.length - 1; i >= 0; i--) if (trailers[i].d.has(k)) return trailers[i].d.get(k); };
-  if (tget('Encrypt')) throw new Error('This PDF is encrypted (password-protected or permissions-locked). Remove the protection first.');
+  /* Encrypted: try the given password (empty by default, which opens files
+     that only restrict printing or copying) and decrypt before unpacking. */
+  const security = tget('Encrypt') ? await pdfUnlockObjs(objs, tget('Encrypt'), tget('ID'), opts.password ?? '') : null;
   for (const [, o] of [...objs]){
     const v = o.v; if (!(v instanceof PdfStream) || v.dict.get('Type')?.n !== 'ObjStm') continue;
     try {
@@ -16177,7 +16180,7 @@ async function pdfLoad(bytes){
   let root = tget('Root');
   if (!(root instanceof PdfRef)) for (const [num, o] of objs) if (o.v instanceof PdfDict && o.v.get('Type')?.n === 'Catalog') root = new PdfRef(num, o.gen);
   if (!root) throw new Error('No document catalog found — the file may be damaged.');
-  const doc = { bytes: b, version, objs, trailer: { Root: root, Info: tget('Info'), ID: tget('ID') } };
+  const doc = { bytes: b, version, objs, security, trailer: { Root: root, Info: tget('Info'), ID: tget('ID') } };
   doc.get = v => { for (let i = 0; i < 32 && v instanceof PdfRef; i++){ const o = objs.get(v.num); v = o ? o.v : null; } return v; };
   doc.pages = pdfPages(doc);
   if (!doc.pages.length) throw new Error('No pages found.');
@@ -16255,7 +16258,7 @@ class PdfWriter {
     if (v instanceof PdfDict){ const d = new PdfDict(); for (const [k, x] of Object.entries(v.m)) d.m[k] = this.copy(doc, x, memo); return d; }
     return v;
   }
-  bytes(root, info){
+  bytes(root, info, extra = {}){
     const enc = new TextEncoder(), parts = [], offs = []; let pos = 0;
     const push = x => { const u = typeof x === 'string' ? latin1Bytes(x) : x; parts.push(u); pos += u.length; };
     push('%PDF-1.7\n%\xe2\xe3\xcf\xd3\n');
@@ -16265,7 +16268,7 @@ class PdfWriter {
     }
     const xref = pos, n = this.objs.length;
     push(`xref\n0 ${n}\n0000000000 65535 f \n` + offs.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join(''));
-    const id = new PdfStr(crypto.getRandomValues(new Uint8Array(16)), true), t = new PdfDict({ Size: n, Root: root, ...(info ? { Info: info } : {}), ID: [id, id] }), out = []; pdfSer(t, out);
+    const id = new PdfStr(crypto.getRandomValues(new Uint8Array(16)), true), t = new PdfDict({ Size: n, Root: root, ...(info ? { Info: info } : {}), ID: [id, id], ...extra }), out = []; pdfSer(t, out);
     push('trailer\n'); out.forEach(push); push(`\nstartxref\n${xref}\n%%EOF\n`);
     const all = new Uint8Array(pos); let o = 0; for (const p of parts){ all.set(p, o); o += p.length; } return all;
   }
@@ -19890,6 +19893,335 @@ tool({
       $('#amw-f').textContent = cur === 'NONE' ? n.toLocaleString($('#amw-ind').checked ? 'en-IN' : 'en-US', { minimumFractionDigits: dig, maximumFractionDigits: dig }) : n.toLocaleString($('#amw-ind').checked ? 'en-IN' : 'en-US', { style: 'currency', currency: cur, minimumFractionDigits: dig, maximumFractionDigits: dig });
     };
     onAny(['amw-n', 'amw-cur', 'amw-st', 'amw-case', 'amw-ind', 'amw-and', 'amw-only'], run);
+  }
+});
+
+/* ═══════════════════════ PDF batch 3a: passwords, compress, flatten ═══════════════════════ */
+/* ── Standard security handler (ISO 32000-2 §7.6.4): RC4 40/128, AES-128, AES-256 ── */
+const catBytes = (...parts) => { const n = parts.reduce((a, p) => a + p.length, 0), o = new Uint8Array(n); let i = 0; for (const p of parts){ o.set(p, i); i += p.length; } return o; };
+const eqBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+const rndBytes = n => crypto.getRandomValues(new Uint8Array(n));
+const md5b = b => Uint8Array.from(md5(b).match(/../g), h => parseInt(h, 16));
+const shaB = async (alg, b) => new Uint8Array(await crypto.subtle.digest(alg, b));
+function rc4(key, data){
+  const S = new Uint8Array(256); for (let i = 0; i < 256; i++) S[i] = i;
+  for (let i = 0, j = 0; i < 256; i++){ j = (j + S[i] + key[i % key.length]) & 255; [S[i], S[j]] = [S[j], S[i]]; }
+  const out = new Uint8Array(data.length);
+  for (let k = 0, i = 0, j = 0; k < data.length; k++){ i = (i + 1) & 255; j = (j + S[i]) & 255; [S[i], S[j]] = [S[j], S[i]]; out[k] = data[k] ^ S[(S[i] + S[j]) & 255]; }
+  return out;
+}
+const PDF_PAD = Uint8Array.from([0x28,0xBF,0x4E,0x5E,0x4E,0x75,0x8A,0x41,0x64,0x00,0x4E,0x56,0xFF,0xFA,0x01,0x08,0x2E,0x2E,0x00,0xB6,0xD0,0x68,0x3E,0x80,0x2F,0x0C,0xA9,0xFE,0x64,0x53,0x69,0x7A]);
+const aesKeyOf = (k, use) => crypto.subtle.importKey('raw', k, 'AES-CBC', false, [use]);
+/* AES-CBC. WebCrypto always pads, so "no padding" encryption drops the
+   final pad block, and decryption appends a block that decrypts to a full
+   pad block (E(last ⊕ 0x10…)) so WebCrypto's padding check passes. */
+async function aesCbc(key, iv, data, encrypt, pad = true){
+  if (encrypt){ const r = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv }, await aesKeyOf(key, 'encrypt'), data)); return pad ? r : r.subarray(0, data.length); }
+  if (!pad){ const last = data.subarray(data.length - 16), extra = (await aesCbc(key, last, new Uint8Array(16).fill(16), true)).subarray(0, 16); data = catBytes(data, extra); }
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, await aesKeyOf(key, 'decrypt'), data));
+}
+/* Algorithm 2.B (revision 6): SHA-256/384/512 rounds keyed by AES-128. */
+async function pdfHash6(pw, salt, udata = new Uint8Array(0)){
+  let K = await shaB('SHA-256', catBytes(pw, salt, udata)), E, i = 0;
+  while (i < 64 || E[E.length - 1] > i - 32){
+    const one = catBytes(pw, K, udata), K1 = new Uint8Array(one.length * 64); for (let r = 0; r < 64; r++) K1.set(one, r * one.length);
+    E = await aesCbc(K.subarray(0, 16), K.subarray(16, 32), K1, true, false);
+    let sum = 0; for (let k = 0; k < 16; k++) sum += E[k];
+    K = await shaB(['SHA-256', 'SHA-384', 'SHA-512'][sum % 3], E); i++;
+  }
+  return K.subarray(0, 32);
+}
+const PDF_PERM_BITS = { print: 3, modify: 4, copy: 5, annotate: 6, fill: 9, extract: 10, assemble: 11, printHigh: 12 };
+const pdfPerms = P => Object.fromEntries(Object.entries(PDF_PERM_BITS).map(([k, b]) => [k, !!(P & (1 << (b - 1)))]));
+/* Work out the file key from a password (user or owner). Throws an error
+   with code PDF_PASSWORD when the password does not open the file. */
+async function pdfSecurity(E, id, password = ''){
+  const V = +E.get('V') || 0, R = +E.get('R') || 2, P = E.get('P') | 0, O = E.get('O')?.b || new Uint8Array(48), U = E.get('U')?.b || new Uint8Array(48), encMeta = E.get('EncryptMetadata') !== false;
+  const cf = E.get('CF') instanceof PdfDict ? E.get('CF') : null;
+  const cfm = nm => { if (V < 4) return 'RC4'; if (!nm || nm === 'Identity') return 'Identity'; const m = cf?.get(nm)?.get?.('CFM')?.n; return m === 'AESV2' ? 'AESV2' : m === 'AESV3' ? 'AESV3' : m === 'None' ? 'Identity' : 'RC4'; };
+  const stmM = cfm(E.get('StmF')?.n), strM = cfm(E.get('StrF')?.n);
+  const len = V >= 5 ? 32 : V === 4 ? 16 : V === 1 || R === 2 ? 5 : Math.max(5, Math.min(16, (+E.get('Length') || 40) / 8));
+  let key = null, owner = false;
+  if (R >= 5){
+    const pw = te.encode(password.normalize('NFKC')).subarray(0, 127), none = new Uint8Array(0), u48 = U.subarray(0, 48);
+    const H = (salt, ud) => R === 5 ? shaB('SHA-256', catBytes(pw, salt, ud)).then(h => h.subarray(0, 32)) : pdfHash6(pw, salt, ud);
+    if (eqBytes(await H(O.subarray(32, 40), u48), O.subarray(0, 32))){ key = await aesCbc(await H(O.subarray(40, 48), u48), new Uint8Array(16), E.get('OE').b, false, false); owner = true; }
+    else if (eqBytes(await H(U.subarray(32, 40), none), U.subarray(0, 32))) key = await aesCbc(await H(U.subarray(40, 48), none), new Uint8Array(16), E.get('UE').b, false, false);
+  } else {
+    const id0 = (Array.isArray(id) && id[0] instanceof PdfStr) ? id[0].b : new Uint8Array(0), pw = Uint8Array.from([...password].map(c => c.charCodeAt(0) & 255)).subarray(0, 32);
+    const padPw = p => catBytes(p, PDF_PAD).subarray(0, 32), le = new Uint8Array(4); new DataView(le.buffer).setInt32(0, P, true);
+    const userKey = up => { let h = md5b(catBytes(padPw(up), O.subarray(0, 32), le, id0, R >= 4 && !encMeta ? Uint8Array.of(255, 255, 255, 255) : new Uint8Array(0))); if (R >= 3) for (let i = 0; i < 50; i++) h = md5b(h.subarray(0, len)); return h.subarray(0, len); };
+    const isUser = k => { if (R === 2) return eqBytes(rc4(k, PDF_PAD), U.subarray(0, 32)); let x = rc4(k, md5b(catBytes(PDF_PAD, id0))); for (let i = 1; i <= 19; i++) x = rc4(k.map(b => b ^ i), x); return eqBytes(x.subarray(0, 16), U.subarray(0, 16)); };
+    let h = md5b(padPw(pw)); if (R >= 3) for (let i = 0; i < 50; i++) h = md5b(h.subarray(0, len)); const rk = h.subarray(0, len);
+    let up = O.subarray(0, 32); if (R === 2) up = rc4(rk, up); else for (let i = 19; i >= 0; i--) up = rc4(rk.map(b => b ^ i), up);
+    const ko = userKey(up); if (isUser(ko)){ key = ko; owner = true; } else { const ku = userKey(pw); if (isUser(ku)) key = ku; }
+  }
+  if (!key) throw Object.assign(new Error(password ? 'That password does not open this PDF.' : 'This PDF needs a password to open. Open it with “Unlock PDF” and its password first.'), { code: 'PDF_PASSWORD' });
+  const objKey = (num, gen, aes) => md5b(catBytes(key, Uint8Array.of(num & 255, num >> 8 & 255, num >> 16 & 255, gen & 255, gen >> 8 & 255), aes ? Uint8Array.of(0x73, 0x41, 0x6C, 0x54) : new Uint8Array(0))).subarray(0, Math.min(len + 5, 16));
+  const crypt = async (m, data, num, gen, enc) => {
+    if (m === 'Identity' || !data.length) return data;
+    if (m === 'RC4') return rc4(objKey(num, gen, false), data);
+    const k = m === 'AESV3' ? key : objKey(num, gen, true);
+    if (enc){ const iv = rndBytes(16); return catBytes(iv, await aesCbc(k, iv, data, true)); }
+    if (data.length < 32 || data.length % 16) return data.length === 16 ? new Uint8Array(0) : data;
+    try { return await aesCbc(k, data.subarray(0, 16), data.subarray(16), false); } catch { return await aesCbc(k, data.subarray(0, 16), data.subarray(16), false, false); }
+  };
+  const label = V >= 5 ? `AES-256 (revision ${R})` : stmM === 'AESV2' ? 'AES-128' : `RC4 ${len * 8}-bit`;
+  return { key, R, V, P, encMeta, owner, label, perms: pdfPerms(P), str: (d, n, g, e) => crypt(strM, d, n, g, e), stm: (d, n, g, e) => crypt(stmM, d, n, g, e) };
+}
+/* Encrypt or decrypt every string and stream in one object (returns a copy). */
+async function pdfCryptValue(v, sec, num, gen, enc){
+  if (v instanceof PdfStr) return new PdfStr(await sec.str(v.b, num, gen, enc), enc || v.hex);
+  if (Array.isArray(v)){ const out = []; for (const x of v) out.push(await pdfCryptValue(x, sec, num, gen, enc)); return out; }
+  if (v instanceof PdfDict){ const d = new PdfDict(); for (const [k, x] of Object.entries(v.m)) d.m[k] = await pdfCryptValue(x, sec, num, gen, enc); return d; }
+  if (v instanceof PdfStream){ const t = v.dict.get('Type')?.n, skip = t === 'XRef' || (t === 'Metadata' && !sec.encMeta); return new PdfStream(await pdfCryptValue(v.dict, sec, num, gen, enc), skip ? v.data : await sec.stm(v.data, num, gen, enc)); }
+  return v;
+}
+/* Decrypt the raw objects of an encrypted file in place (before object streams are unpacked). */
+async function pdfUnlockObjs(objs, encV, id, password){
+  const encNum = encV instanceof PdfRef ? encV.num : -1, E = encV instanceof PdfRef ? objs.get(encV.num)?.v : encV;
+  if (!(E instanceof PdfDict)) throw new Error('This PDF is encrypted, but its encryption dictionary is damaged.');
+  const f = E.get('Filter')?.n; if (f !== 'Standard') throw new Error(`This PDF is locked with the “${f}” handler (certificates or DRM) — only password protection can be removed.`);
+  const sec = await pdfSecurity(E, id, password);
+  for (const [num, o] of objs){ if (num !== encNum) o.v = await pdfCryptValue(o.v, sec, num, o.gen, false); }
+  return sec;
+}
+
+/* ── whole-document rewrite ───────────────────────────────── */
+/* Copy everything reachable from the catalog and Info into a fresh writer:
+   unused objects and old revisions drop out. canon maps an object number
+   to the one that should stand for it (used to merge duplicates). */
+function pdfDeepCopy(doc, { canon = null } = {}){
+  const W = new PdfWriter(), memo = new Map();
+  const cp = v => {
+    if (v instanceof PdfRef){ const n = canon ? canon(v.num) : v.num; if (memo.has(n)) return memo.get(n); const r = W.alloc(); memo.set(n, r); W.set(r, cp(doc.get(new PdfRef(n)))); return r; }
+    if (Array.isArray(v)) return v.map(cp);
+    if (v instanceof PdfStream) return new PdfStream(cp(v.dict), v.data);
+    if (v instanceof PdfDict){ const d = new PdfDict(); for (const [k, x] of Object.entries(v.m)) d.m[k] = cp(x); return d; }
+    return v;
+  };
+  const root = cp(doc.trailer.Root), info = doc.trailer.Info ? cp(doc.trailer.Info) : null;
+  return { W, root, info, memo, cp };
+}
+/* A writer viewed as a document, so helpers that take a doc can read it. */
+const writerDoc = (W, root, info, canon = null) => ({ objs: new Map(), trailer: { Root: root, Info: info },
+  get: v => { for (let i = 0; i < 32 && v instanceof PdfRef; i++) v = W.objs[canon ? canon(v.num) : v.num]; return v ?? null; } });
+const wGet = (W, v) => { for (let i = 0; i < 32 && v instanceof PdfRef; i++) v = W.objs[v.num]; return v; };
+
+/* AES-256 (revision 6) protection with an open password and permissions. */
+async function pdfEncrypt(doc, { user = '', owner = '', perms = {} } = {}){
+  const { W, root, info } = pdfDeepCopy(doc), z16 = new Uint8Array(16), none = new Uint8Array(0), key = rndBytes(32);
+  const pw = s => te.encode(s.normalize('NFKC')).subarray(0, 127), up = pw(user), op = pw(owner);
+  const uv = rndBytes(8), uk = rndBytes(8), ov = rndBytes(8), okS = rndBytes(8);
+  const U = catBytes(await pdfHash6(up, uv, none), uv, uk), UE = await aesCbc(await pdfHash6(up, uk, none), z16, key, true, false);
+  const O = catBytes(await pdfHash6(op, ov, U), ov, okS), OE = await aesCbc(await pdfHash6(op, okS, U), z16, key, true, false);
+  let P = 0xFFFFF0C0; for (const [k, b] of Object.entries(PDF_PERM_BITS)) if (perms[k]) P |= 1 << (b - 1); P |= 0;
+  const pb = new Uint8Array(16); new DataView(pb.buffer).setInt32(0, P, true); pb.set([255, 255, 255, 255, 0x54, 0x61, 0x64, 0x62], 4); pb.set(rndBytes(4), 12);
+  const Perms = await aesCbc(key, z16, pb, true, false);
+  const sec = { encMeta: true, str: async d => { const iv = rndBytes(16); return catBytes(iv, await aesCbc(key, iv, d, true)); } }; sec.stm = sec.str;
+  for (let i = 1; i < W.objs.length; i++) W.objs[i] = await pdfCryptValue(W.objs[i], sec, i, 0, true);
+  const cat = wGet(W, root); if (cat instanceof PdfDict) cat.m.Extensions = new PdfDict({ ADBE: new PdfDict({ BaseVersion: pN('1.7'), ExtensionLevel: 8 }) });
+  const enc = W.add(new PdfDict({ Filter: pN('Standard'), V: 5, R: 6, Length: 256, CF: new PdfDict({ StdCF: new PdfDict({ AuthEvent: pN('DocOpen'), CFM: pN('AESV3'), Length: 32 }) }), StmF: pN('StdCF'), StrF: pN('StdCF'),
+    P, O: new PdfStr(O, true), U: new PdfStr(U, true), OE: new PdfStr(OE, true), UE: new PdfStr(UE, true), Perms: new PdfStr(Perms, true), EncryptMetadata: true }));
+  return W.bytes(root, info, { Encrypt: enc });
+}
+/* Write a decrypted (or plain) document back out without any protection. */
+const pdfUnprotected = doc => { const { W, root, info } = pdfDeepCopy(doc); return W.bytes(root, info); };
+
+/* ── compression ───────────────────────────────────────────── */
+const PDF_SQUEEZE = { lossless: null, balanced: { q: .72, dpi: 150 }, strong: { q: .55, dpi: 100 } };
+async function pdfCompress(doc, { level = 'balanced', onProgress } = {}){
+  const { W, root, info } = pdfDeepCopy(doc), D = writerDoc(W, root, info), opt = PDF_SQUEEZE[level], st = { images: 0, imageBytes: 0, streams: 0, dups: 0, stripped: 0, objects: doc.objs.size };
+  const maxIn = Math.max(...doc.pages.map(p => { const g = pdfPageBox(doc, p); return Math.max(g.w, g.h) / 72; }));
+  const masks = new Set(); W.objs.forEach(v => { if (v instanceof PdfStream) for (const k of ['SMask', 'Mask']){ const r = v.dict.get(k); if (r instanceof PdfRef) masks.add(r.num); } });
+  for (let i = 1; i < W.objs.length; i++){
+    onProgress?.(i / W.objs.length); const v = W.objs[i];
+    if (v instanceof PdfDict){ for (const k of ['PieceInfo', 'Thumb']) if (v.m[k] !== undefined){ v.m[k] = undefined; st.stripped++; } continue; }
+    if (!(v instanceof PdfStream)) continue;
+    const d = v.dict, fl = filtersOf(v), img = d.get('Subtype')?.n === 'Image';
+    if (img){
+      if (!opt || masks.has(i) || D.get(d.get('ImageMask')) === true || d.has('Decode') || (+D.get(d.get('BitsPerComponent')) || 8) !== 8 || v.data.length < 12000) continue;
+      if (!fl.every(f => ['FlateDecode', 'Fl', 'DCTDecode'].includes(f))) continue;
+      try {
+        const c = await pdfImageCanvas(D, v), lim = Math.round(maxIn * opt.dpi), s = Math.min(1, lim / Math.max(c.width, c.height)); let cv = c;
+        if (s < 1){ cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(c.width * s)); cv.height = Math.max(1, Math.round(c.height * s)); const g = cv.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, cv.width, cv.height); }
+        const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', opt.q)), jpg = new Uint8Array(await blob.arrayBuffer());
+        if (jpg.length < v.data.length * .9){
+          const nd = new PdfDict({ Type: pN('XObject'), Subtype: pN('Image'), Width: cv.width, Height: cv.height, ColorSpace: pN('DeviceRGB'), BitsPerComponent: 8, Filter: pN('DCTDecode') });
+          for (const k of ['SMask', 'Intent', 'Interpolate', 'OC', 'Metadata', 'Name']) if (d.m[k] !== undefined) nd.m[k] = d.m[k];
+          if (d.get('Mask') instanceof PdfRef) nd.m.Mask = d.m.Mask;
+          st.imageBytes += v.data.length - jpg.length; st.images++; W.objs[i] = new PdfStream(nd, jpg);
+        }
+      } catch {}
+      continue;
+    }
+    if (fl.length && !(fl.every(f => f === 'FlateDecode' || f === 'Fl') && !d.has('DecodeParms'))) continue;
+    try {
+      const raw = fl.length ? await pdfDecode(v) : v.data; if (raw.length < 48) continue;
+      const z = await streamBytes(raw, new CompressionStream('deflate'));
+      if (z.length < v.data.length - 8){ const nd = new PdfDict({ ...d.m, Filter: pN('FlateDecode') }); delete nd.m.DecodeParms; delete nd.m.Length; W.objs[i] = new PdfStream(nd, z); st.streams++; }
+    } catch {}
+  }
+  /* Merge byte-identical streams (fonts and logos embedded once per page). */
+  const seen = new Map(), remap = new Map();
+  for (let i = 1; i < W.objs.length; i++){
+    const v = W.objs[i]; if (!(v instanceof PdfStream) || v.data.length < 200) continue;
+    const parts = []; pdfSer(v.dict, parts); const sig = parts.join('') + '|' + [...await shaB('SHA-1', v.data)].map(hex2).join('');
+    if (seen.has(sig)){ remap.set(i, seen.get(sig)); st.dups++; } else seen.set(sig, i);
+  }
+  const canon = n => remap.get(n) ?? n, again = pdfDeepCopy(writerDoc(W, root, info, canon), { canon });
+  const bytes = again.W.bytes(again.root, again.info);
+  return { bytes, ...st, after: again.W.objs.length - 1 };
+}
+
+/* ── flatten annotations and form fields ───────────────────── */
+async function pdfFlatten(doc, { keepLinks = true } = {}){
+  const { W, root, info, memo, cp } = pdfDeepCopy(doc), R = v => wGet(W, v), st = { flattened: 0, removed: 0, kept: 0, noAppearance: 0, pages: 0 };
+  doc.pages.forEach((page, pi) => {
+    const pg = R(memo.get(page.ref.num)); if (!(pg instanceof PdfDict)) return;
+    const annots = R(pg.get('Annots')); if (!Array.isArray(annots) || !annots.length) return;
+    const keep = [], xo = {}; let body = '';
+    annots.forEach((a, k) => {
+      const ad = R(a); if (!(ad instanceof PdfDict)) return; const sub = ad.get('Subtype')?.n, flags = +R(ad.get('F')) || 0;
+      if (sub === 'Link' && keepLinks){ keep.push(a); st.kept++; return; }
+      if (sub === 'Popup' || flags & 2 || flags & 32){ st.removed++; return; }
+      let nRef = R(ad.get('AP'))?.get?.('N'), n = R(nRef); if (n instanceof PdfDict && !(n instanceof PdfStream)){ const as = R(ad.get('AS')); nRef = as instanceof PdfName ? n.get(as.n) : null; n = R(nRef); }
+      if (!(n instanceof PdfStream)){ if (sub !== 'Link') st.noAppearance++; st.removed++; return; }
+      const rect = (R(ad.get('Rect')) || []).map(x => +R(x)); if (rect.length !== 4) return;
+      const [rx0, rx1] = [Math.min(rect[0], rect[2]), Math.max(rect[0], rect[2])], [ry0, ry1] = [Math.min(rect[1], rect[3]), Math.max(rect[1], rect[3])];
+      const bb = (R(n.dict.get('BBox')) || [0, 0, rx1 - rx0, ry1 - ry0]).map(x => +R(x)), m = (R(n.dict.get('Matrix')) || [1, 0, 0, 1, 0, 0]).map(x => +R(x));
+      const pts = [[bb[0], bb[1]], [bb[2], bb[1]], [bb[0], bb[3]], [bb[2], bb[3]]].map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
+      const tx0 = Math.min(...pts.map(p => p[0])), tx1 = Math.max(...pts.map(p => p[0])), ty0 = Math.min(...pts.map(p => p[1])), ty1 = Math.max(...pts.map(p => p[1]));
+      if (tx1 - tx0 < 1e-6 || ty1 - ty0 < 1e-6){ st.removed++; return; }
+      const sx = (rx1 - rx0) / (tx1 - tx0), sy = (ry1 - ry0) / (ty1 - ty0);
+      if (n.dict.get('Subtype')?.n !== 'Form'){ n.dict.m.Type = pN('XObject'); n.dict.m.Subtype = pN('Form'); }
+      const nm = `PTFlat${k}`; xo[nm] = nRef instanceof PdfRef ? nRef : W.add(n);
+      body += `q ${[sx, 0, 0, sy, rx0 - tx0 * sx, ry0 - ty0 * sy].map(pdfNum).join(' ')} cm /${nm} Do Q\n`; st.flattened++;
+    });
+    if (!body && keep.length === annots.length) return;
+    st.pages++;
+    const res0 = pg.get('Resources') !== undefined ? R(pg.get('Resources')) : R(cp(page.inh.Resources ?? new PdfDict()));
+    const res = new PdfDict({ ...(res0 instanceof PdfDict ? res0.m : {}) }), xo0 = R(res.get('XObject'));
+    res.m.XObject = new PdfDict({ ...(xo0 instanceof PdfDict ? xo0.m : {}), ...xo }); pg.m.Resources = res;
+    if (body){ let cs = pg.get('Contents'); cs = cs == null ? [] : Array.isArray(R(cs)) ? R(cs) : [cs]; pg.m.Contents = [W.add(new PdfStream(new PdfDict(), latin1Bytes('q\n'))), ...cs, W.add(new PdfStream(new PdfDict(), latin1Bytes('Q\n' + body)))]; }
+    pg.m.Annots = keep.length ? keep : undefined;
+  });
+  const cat = R(root); if (cat instanceof PdfDict && cat.m.AcroForm !== undefined){ st.form = true; cat.m.AcroForm = undefined; }
+  const again = pdfDeepCopy(writerDoc(W, root, info));
+  return { bytes: again.W.bytes(again.root, again.info), ...st };
+}
+
+/* ── tools ─────────────────────────────────────────────────── */
+const permLabels = { print: 'print', printHigh: 'print in high quality', copy: 'copy text and images', extract: 'extract for accessibility', modify: 'edit the content', annotate: 'comment and fill forms', fill: 'fill in form fields', assemble: 'insert, rotate or delete pages' };
+tool({
+  id:'pdfprotect', name:'Password-protect PDF', group:'PDF',
+  blurb:'Lock a PDF with a password using AES-256 encryption — the strongest the PDF standard offers — and choose whether people may print, copy or edit it. Encryption happens in your browser.',
+  html: `
+    ${pdfDropHtml('ppr', 'Drop a PDF here, or click to choose')}
+    <p class="hint" id="ppr-info"></p>
+    <div class="fields" style="grid-template-columns:repeat(auto-fill,minmax(17rem,1fr))"><label class="fld"><span>Password to open</span><span class="fi"><input id="ppr-u" type="password" autocomplete="new-password" placeholder="leave empty: anyone can open"></span></label>
+      <label class="fld"><span>Owner password (to change permissions later)</span><span class="fi"><input id="ppr-o" type="password" autocomplete="new-password" placeholder="empty: a random one"></span></label></div>
+    <div class="row"><label class="check"><input type="checkbox" id="ppr-show"> show passwords</label><span class="hint" id="ppr-str"></span></div>
+    <label class="lbl">Allow</label>
+    <div class="row pprperm">${['print', 'printHigh', 'copy', 'extract', 'modify', 'annotate', 'fill', 'assemble'].map(k => `<label class="check"><input type="checkbox" data-p="${k}"${['print', 'printHigh', 'extract', 'fill'].includes(k) ? ' checked' : ''}> ${permLabels[k]}</label>`).join('')}</div>
+    <p class="err" id="ppr-err"></p>
+    <div class="row"><button class="act" id="ppr-go">Encrypt &amp; download</button><span class="hint" id="ppr-msg"></span></div>
+    <p class="hint">Permissions are honoured by mainstream readers but are not strong protection on their own — anyone with the open password can still read the content. Only the open password keeps the content secret.</p>`,
+  wire(){
+    let doc = null, name = 'protected';
+    const strength = s => !s ? '' : s.length < 8 ? 'weak password — under 8 characters' : new Set(s).size < 6 ? 'weak — too many repeats' : s.length >= 14 || (/[a-z]/.test(s) + /[A-Z]/.test(s) + /\d/.test(s) + /[^\w]/.test(s)) >= 3 ? 'strong password' : 'fair password';
+    $('#ppr-show').addEventListener('change', e => ['#ppr-u', '#ppr-o'].forEach(s => $(s).type = e.target.checked ? 'text' : 'password'));
+    $('#ppr-u').addEventListener('input', () => $('#ppr-str').textContent = strength($('#ppr-u').value));
+    wirePdfIn('ppr', (l, e) => { $('#ppr-err').textContent = e.join('\n'); if (l[0]){ doc = l[0].doc; name = l[0].name; $('#ppr-info').textContent = `${l[0].name}.pdf · ${doc.pages.length} page${doc.pages.length > 1 ? 's' : ''} · ${humanBytes(l[0].size)}`; } });
+    $('#ppr-go').addEventListener('click', async () => {
+      $('#ppr-err').textContent = ''; if (!doc){ $('#ppr-err').textContent = 'Choose a PDF first.'; return; }
+      const user = $('#ppr-u').value, owner = $('#ppr-o').value || [...rndBytes(16)].map(hex2).join('');
+      if (owner === user && user) { $('#ppr-err').textContent = 'Use a different owner password, or leave it empty.'; return; }
+      const perms = Object.fromEntries($$('.pprperm input').map(i => [i.dataset.p, i.checked]));
+      $('#ppr-msg').textContent = 'encrypting…';
+      try { const out = await pdfEncrypt(doc, { user, owner, perms }); pdfSave(out, name + '-protected'); $('#ppr-msg').textContent = `Saved · AES-256 · ${user ? 'needs the password to open' : 'opens without a password, permissions restricted'}${$('#ppr-o').value ? '' : ' · owner password is random (permissions can’t be changed later)'}`; }
+      catch (e){ $('#ppr-err').textContent = e.message; $('#ppr-msg').textContent = ''; }
+    });
+  }
+});
+tool({
+  id:'pdfunlock', name:'Unlock PDF', group:'PDF',
+  blurb:'Remove the password and the print / copy / edit restrictions from a PDF you have the password for — RC4 and AES (128 and 256-bit) are supported. Files that only restrict printing or copying open without one.',
+  html: `
+    ${pdfDropHtml('pul', 'Drop a protected PDF here, or click to choose')}
+    <div class="row"><input type="password" id="pul-pw" style="width:16rem" placeholder="password (if it asks for one)" autocomplete="off"><button class="act" id="pul-go" disabled>Unlock &amp; download</button></div>
+    <p class="err" id="pul-err"></p>
+    <div class="outs" id="pul-out" style="display:none">${outRow('Protection', 'pul-m')}${outRow('Opened with', 'pul-w')}${outRow('Was restricted', 'pul-r')}</div>`,
+  wire(){
+    let bytes = null, name = 'unlocked';
+    const tryOpen = async () => {
+      $('#pul-err').textContent = ''; if (!bytes) return;
+      try {
+        const doc = await pdfLoad(bytes, { password: $('#pul-pw').value }), s = doc.security;
+        $('#pul-out').style.display = ''; $('#pul-go').disabled = false;
+        $('#pul-m').textContent = s ? s.label : 'none — this PDF is not encrypted';
+        $('#pul-w').textContent = !s ? '—' : s.owner ? 'owner password (full access)' : $('#pul-pw').value ? 'open password' : 'no password needed';
+        $('#pul-r').textContent = !s ? '—' : Object.entries(s.perms).filter(([k, v]) => !v && permLabels[k]).map(([k]) => permLabels[k]).join(', ') || 'nothing';
+        return doc;
+      } catch (e){ $('#pul-out').style.display = 'none'; $('#pul-go').disabled = e.code !== 'PDF_PASSWORD' ? true : false; $('#pul-err').textContent = e.code === 'PDF_PASSWORD' ? ($('#pul-pw').value ? 'That password does not open this PDF.' : 'This PDF needs its password — type it above.') : e.message; return null; }
+    };
+    wireDrop('#pul-drop', '#pul-file', async ([f]) => { bytes = await readBytes(f); name = baseName(f); await tryOpen(); });
+    $('#pul-pw').addEventListener('keydown', e => { if (e.key === 'Enter') $('#pul-go').click(); });
+    $('#pul-pw').addEventListener('input', () => { $('#pul-go').disabled = !bytes; });
+    $('#pul-go').addEventListener('click', async () => { const doc = await tryOpen(); if (doc) pdfSave(pdfUnprotected(doc), name + '-unlocked'); });
+  }
+});
+tool({
+  id:'pdfcompress', name:'Compress PDF', group:'PDF',
+  blurb:'Make a PDF smaller: drop unused objects and old revisions, merge duplicate fonts and images, deflate uncompressed streams and — if you allow it — re-encode big images as JPEG at screen or e-mail resolution.',
+  html: `
+    ${pdfDropHtml('pcm', 'Drop a PDF here, or click to choose')}
+    <div class="row"><div class="seg" id="pcm-lvl"><button data-l="lossless">Lossless</button><button class="on" data-l="balanced">Balanced · 150 dpi</button><button data-l="strong">Smallest · 100 dpi</button></div><button class="act" id="pcm-go">Compress &amp; download</button></div>
+    <p class="err" id="pcm-err"></p>
+    <div class="outs" id="pcm-out" style="display:none">${outRow('Size', 'pcm-sz')}${outRow('Images', 'pcm-im')}${outRow('Streams', 'pcm-st')}${outRow('Objects', 'pcm-ob')}</div>
+    <p class="hint">Lossless keeps every pixel. Balanced and Smallest re-encode photos and scans larger than the page needs; text and vector drawings stay sharp at any level.</p>`,
+  wire(){
+    let doc = null, name = 'compressed', size = 0;
+    wirePdfIn('pcm', (l, e) => { $('#pcm-err').textContent = e.join('\n'); if (l[0]){ doc = l[0].doc; name = l[0].name; size = l[0].size; $('#pcm-out').style.display = 'none'; } });
+    wireSeg('#pcm-lvl', 'l', () => {});
+    $('#pcm-go').addEventListener('click', async () => {
+      $('#pcm-err').textContent = ''; if (!doc){ $('#pcm-err').textContent = 'Choose a PDF first.'; return; }
+      const b = $('#pcm-go'); b.disabled = true; b.textContent = 'Compressing…';
+      try {
+        const r = await pdfCompress(doc, { level: segVal('#pcm-lvl', 'l'), onProgress: p => b.textContent = `Compressing… ${Math.round(p * 100)}%` }), before = size || doc.bytes.length, saved = before - r.bytes.length;
+        $('#pcm-out').style.display = '';
+        $('#pcm-sz').textContent = saved > 0 ? `${humanBytes(before)} → ${humanBytes(r.bytes.length)} (${Math.round(saved / before * 100)}% smaller)` : `${humanBytes(before)} — already as small as this level gets; the original is unchanged`;
+        $('#pcm-im').textContent = r.images ? `${r.images} re-encoded, ${humanBytes(r.imageBytes)} saved` : 'none changed';
+        $('#pcm-st').textContent = `${r.streams} re-compressed · ${r.dups} duplicate${r.dups === 1 ? '' : 's'} merged`;
+        $('#pcm-ob').textContent = `${r.objects} → ${r.after}${r.stripped ? ` · ${r.stripped} editor leftovers removed` : ''}`;
+        if (saved > 0) pdfSave(r.bytes, name + '-compressed');
+      } catch (e){ $('#pcm-err').textContent = e.message; }
+      b.disabled = false; b.textContent = 'Compress & download';
+    });
+  }
+});
+tool({
+  id:'pdfflatten', name:'Flatten PDF forms & annotations', group:'PDF',
+  blurb:'Burn filled-in form fields, stamps, signatures, highlights and comments into the page so they print everywhere and can no longer be edited or removed. Links can stay clickable.',
+  html: `
+    ${pdfDropHtml('pfl', 'Drop a PDF here, or click to choose')}
+    <div class="row"><label class="check"><input type="checkbox" id="pfl-links" checked> keep links clickable</label><button class="act" id="pfl-go">Flatten &amp; download</button></div>
+    <p class="err" id="pfl-err"></p>
+    <div class="outs" id="pfl-out" style="display:none">${outRow('Flattened', 'pfl-n')}${outRow('Removed', 'pfl-r')}${outRow('Form', 'pfl-f')}</div>`,
+  wire(){
+    let doc = null, name = 'flat';
+    wirePdfIn('pfl', (l, e) => { $('#pfl-err').textContent = e.join('\n'); if (l[0]){ doc = l[0].doc; name = l[0].name; $('#pfl-out').style.display = 'none'; } });
+    $('#pfl-go').addEventListener('click', async () => {
+      $('#pfl-err').textContent = ''; if (!doc){ $('#pfl-err').textContent = 'Choose a PDF first.'; return; }
+      try {
+        const r = await pdfFlatten(doc, { keepLinks: $('#pfl-links').checked });
+        $('#pfl-out').style.display = '';
+        $('#pfl-n').textContent = `${r.flattened} annotation${r.flattened === 1 ? '' : 's'} on ${r.pages} page${r.pages === 1 ? '' : 's'}${r.kept ? ` · ${r.kept} link${r.kept === 1 ? '' : 's'} kept` : ''}`;
+        $('#pfl-r').textContent = r.removed ? `${r.removed} (popups, hidden ones${r.noAppearance ? `, ${r.noAppearance} with no drawn appearance` : ''})` : 'none';
+        $('#pfl-f').textContent = r.form ? 'interactive form removed' : 'no interactive form';
+        pdfSave(r.bytes, name + '-flattened');
+      } catch (e){ $('#pfl-err').textContent = e.message; }
+    });
   }
 });
 
