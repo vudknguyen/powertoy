@@ -378,6 +378,47 @@ button.rec{background:var(--bad) !important;border-color:var(--bad) !important}
 .dtmfpad button{height:3rem;font-size:1.15rem;font-weight:600}
 .thumbs figure.off{opacity:.35;outline:2px dashed var(--bad)}
 .thumbs figure[data-i]{cursor:pointer}
+.csvops{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);padding:.5rem .7rem;display:flex;flex-direction:column;gap:.45rem;margin:.3rem 0 .6rem}
+.csvops .row{gap:.45rem .55rem;font-size:.82rem;color:var(--muted)}
+.csvops .opk{width:4.6rem;font-weight:600;color:var(--ink);font-size:.8rem}
+.csvops input[type=text]{width:10rem}
+.csvops select,.cjkey select{width:auto;max-width:15rem}
+.row input.narrow{width:4.2rem}
+.row input.wide{flex:1 1 16rem;width:auto}
+.csvprev{max-height:320px;overflow:auto}
+.csvprev td{white-space:pre-wrap}
+.cpfiss{list-style:none;margin:.4rem 0;padding:0;display:flex;flex-direction:column;gap:.25rem;font-size:.84rem}
+.cpfiss li{padding:.3rem .6rem;border-radius:var(--radius);border-left:3px solid var(--faint);background:var(--inset);color:var(--ink)}
+.cpfiss li.bad{border-color:var(--bad)}
+.cpfiss li.warn{border-color:#d49a22}
+.reftable td.nw{white-space:nowrap}
+.cpftop{display:flex;flex-wrap:wrap;gap:.25rem .4rem}
+.cpftop span{background:var(--inset);border-radius:4px;padding:.05rem .35rem;white-space:nowrap}
+.cpftop em{font-style:normal;color:var(--faint);font-size:.75rem}
+.cpfkey{font-size:.68rem;color:var(--good);border:1px solid currentColor;border-radius:4px;padding:0 .3rem;margin-left:.3rem;white-space:nowrap}
+.cpfchart{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);overflow:auto;padding:0}
+.cpfchart canvas{display:block}
+.cjgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(17rem,1fr));gap:.8rem;margin:.6rem 0}
+.cjgrid textarea{min-height:130px}
+.cjkey{margin-top:.35rem;font-size:.82rem;color:var(--muted)}
+.ajrow em{font-style:normal}
+.jtpath{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin:.5rem 0}
+.jtpath code{flex:1 1 14rem;font-family:var(--mono);font-size:.8rem;background:var(--code-bg);color:var(--accent-2);border:1px solid var(--border);border-radius:var(--ctl-r);padding:.35rem .6rem;overflow-x:auto;white-space:nowrap}
+.jtree{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);padding:.4rem .2rem;font-family:var(--mono);font-size:.8rem;max-height:560px;overflow:auto;line-height:1.55}
+.jch{display:none;margin-left:1.1rem;border-left:1px dotted var(--border-2);padding-left:.3rem}
+.jn.open > .jch{display:block}
+.jl{padding:0 .4rem;border-radius:4px;cursor:pointer;white-space:pre-wrap;word-break:break-all}
+.jl:hover{background:var(--hover)}
+.jn.sel > .jl{background:var(--tint)}
+.jn.hit > .jl{box-shadow:inset 3px 0 0 #e0a030;background:color-mix(in srgb,#e0a030 14%,transparent)}
+.jtog{display:inline-block;width:1rem;color:var(--faint)}
+.jk{color:var(--accent-2)}
+.jk.ji{color:var(--faint)}
+.jv.jstring{color:var(--good)}
+.jv.jnumber{color:#c7702a}
+.jv.jboolean,.jv.jnull{color:#b0479f}
+.jv.jobject,.jv.jarray{color:var(--faint)}
+.jmore{margin:.2rem 0 .2rem 1rem;padding:.05rem .5rem;font-size:.75rem}
 .navhome{font-weight:600 !important}
 .brand{cursor:pointer}
 .navtoggle{display:none;background:none;border:1px solid var(--border-2);border-radius:var(--ctl-r);
@@ -18510,8 +18551,740 @@ tool({
   }
 });
 
+/* ═══════════════════════ data batch: CSV studio, profile, join, split, JSON tree, tables ═══════════════════════ */
+/* Delimiter sniffing over the first lines (quoted text ignored): the
+   candidate with the same non-zero count on the most lines wins, so a TSV
+   whose text contains commas is still read as a TSV. */
+function sniffDelim(text){
+  const lines = text.split(/\r?\n/).filter(l => l.trim()).slice(0, 20).map(l => l.replace(/"(?:[^"]|"")*"/g, '""'));
+  let best = ',', score = -1;
+  for (const d of [',', '\t', ';', '|']){
+    const counts = lines.map(l => l.split(d).length - 1);
+    if (!counts.length || !counts[0]) continue;
+    const s = counts.filter(c => c === counts[0]).length * 1000 + counts[0];
+    if (s > score){ score = s; best = d; }
+  }
+  return best;
+}
+/* Text → { delim, head, rows, widths }. Rows are padded to the widest row;
+   widths keeps each row's real field count for the validator. Without a
+   header row the columns are called Column 1, 2, … */
+function readTable(text, { delim = '', header = true } = {}){
+  text = String(text).replace(/^\uFEFF/, '');
+  const d = delim || sniffDelim(text), all = csvRows(text, d);
+  let w = 0; for (const r of all) if (r.length > w) w = r.length;
+  const pad = r => r.length < w ? r.concat(Array(w - r.length).fill('')) : r;
+  const body = header ? all.slice(1) : all, rawHead = header && all.length ? pad(all[0]) : [];
+  return { delim: d, rawHead, head: Array.from({ length: w }, (_, i) => (rawHead[i] || '').trim() || `Column ${i + 1}`),
+    widths: body.map(r => r.length), rows: body.map(pad), header };
+}
+/* Cell values: numbers may carry a currency sign, a % or thousands commas. */
+const asNum = s => { const t = String(s).trim().replace(/^[$€£¥]\s?|\s?%$/g, '').replace(/,(?=\d{3}(?!\d))/g, ''); return t !== '' && /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t) ? +t : NaN; };
+const DATE_RE = /^(\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{1,2}[/.]\d{1,2}[/.]\d{4})$/;
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}/;
+const BOOL_RE = /^(true|false|yes|no)$/i;
+const EMAIL_RE = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
+const NAT = new Intl.Collator(undefined, { numeric:true, sensitivity:'base' });
+/* Numbers compare as numbers, everything else in natural order. */
+const cellCmp = (a, b) => { const x = asNum(a), y = asNum(b); return !isNaN(x) && !isNaN(y) ? x - y : NAT.compare(a, b); };
+const colIndex = (head, ref) => { ref = String(ref ?? '').trim(); if (!ref) return -1; const i = head.indexOf(ref); if (i >= 0) return i; const lc = head.findIndex(h => h.toLowerCase() === ref.toLowerCase()); if (lc >= 0) return lc; return /^\d+$/.test(ref) && +ref >= 1 && +ref <= head.length ? +ref - 1 : -1; };
+const listRefs = s => String(s || '').split(',').map(x => x.trim()).filter(Boolean);
+const FILTER_OPS = [['contains', 'contains'], ['!contains', 'does not contain'], ['=', '='], ['!=', '≠'], ['>', '>'], ['<', '<'], ['>=', '≥'], ['<=', '≤'], ['starts', 'starts with'], ['ends', 'ends with'], ['empty', 'is empty'], ['!empty', 'is not empty'], ['regex', 'matches regex']];
+/* Against a number, only numeric cells compare (NaN fails every test). */
+const opCmp = (a, q) => { const y = asNum(q); if (isNaN(y)) return NAT.compare(a, q); const x = asNum(a); return isNaN(x) ? NaN : x - y; };
+function rowMatches(v, op, q){
+  const a = String(v ?? ''), lo = a.toLowerCase(), ql = String(q).toLowerCase();
+  switch (op){
+    case 'contains': return lo.includes(ql);
+    case '!contains': return !lo.includes(ql);
+    case '=': return isNaN(asNum(a)) || isNaN(asNum(q)) ? lo === ql : asNum(a) === asNum(q);
+    case '!=': return !rowMatches(v, '=', q);
+    case '>': return a !== '' && opCmp(a, q) > 0;
+    case '<': return a !== '' && opCmp(a, q) < 0;
+    case '>=': return a !== '' && opCmp(a, q) >= 0;
+    case '<=': return a !== '' && opCmp(a, q) <= 0;
+    case 'starts': return lo.startsWith(ql);
+    case 'ends': return lo.endsWith(ql);
+    case 'empty': return a.trim() === '';
+    case '!empty': return a.trim() !== '';
+    case 'regex': return new RegExp(q, 'i').test(a);
+  }
+  return true;
+}
+/* The CSV studio pipeline. Steps run in a fixed order: tidy → drop empty →
+   find/replace → split → merge → filter → dedupe → sort → pick columns.
+   Columns are named, so a step after split/merge sees the new columns. */
+function csvTransform(T, o = {}){
+  let head = T.head.slice(), rows = T.rows.map(r => r.slice());
+  const log = [], plural = (n, w) => `${n.toLocaleString('en-US')} ${w}${n === 1 ? '' : 's'}`, miss = c => log.push(`no column "${c}"`);
+  if (o.trim){ let n = 0; rows = rows.map(r => r.map(v => { const t = v.trim().replace(/[ \t]{2,}/g, ' '); if (t !== v) n++; return t; })); if (n) log.push(`${plural(n, 'cell')} tidied`); }
+  if (o.dropEmpty){ const k = rows.length; rows = rows.filter(r => r.some(v => v.trim() !== '')); if (k - rows.length) log.push(`${plural(k - rows.length, 'empty row')} dropped`); }
+  if (o.find){
+    const re = new RegExp(o.regex ? o.find : reEscape(o.find), 'g' + (o.icase ? 'i' : '')), rep = o.regex ? (o.repl || '') : (o.repl || '').replace(/\$/g, '$$$$');
+    const ci = o.findCol ? colIndex(head, o.findCol) : -1; let n = 0;
+    if (o.findCol && ci < 0) miss(o.findCol);
+    else rows = rows.map(r => r.map((v, i) => { if (ci >= 0 && i !== ci) return v; const m = v.match(re); if (!m) return v; n += m.length; return v.replace(re, rep); }));
+    log.push(`${plural(n, 'replacement')}`);
+  }
+  if (o.splitCol){
+    const i = colIndex(head, o.splitCol), sep = o.splitSep || ' ', max = Math.max(0, o.splitMax | 0);
+    if (i < 0) miss(o.splitCol);
+    else {
+      const parts = rows.map(r => { const p = r[i] === '' ? [] : r[i].split(sep).map(x => x.trim()); return max && p.length > max ? [...p.slice(0, max - 1), p.slice(max - 1).join(sep)] : p; });
+      let n = 1; for (const p of parts) if (p.length > n) n = p.length; n = Math.min(50, n);
+      head.splice(i, 1, ...Array.from({ length: n }, (_, k) => `${head[i]} ${k + 1}`));
+      rows = rows.map((r, j) => { r.splice(i, 1, ...Array.from({ length: n }, (_, k) => parts[j][k] ?? '')); return r; });
+      log.push(`split into ${n} columns`);
+    }
+  }
+  const mcols = listRefs(o.mergeCols);
+  if (mcols.length >= 2){
+    const idx = mcols.map(c => colIndex(head, c));
+    if (idx.some(i => i < 0)) mcols.filter((c, k) => idx[k] < 0).forEach(miss);
+    else {
+      const sep = o.mergeSep ?? ' ', name = (o.mergeName || '').trim() || idx.map(i => head[i]).join(' ');
+      const at = Math.min(...idx), keep = head.map((_, i) => i).filter(i => !idx.includes(i) || i === at);
+      rows = rows.map(r => keep.map(i => i === at ? idx.map(k => r[k]).filter(v => v !== '').join(sep) : r[i]));
+      head = keep.map(i => i === at ? name : head[i]);
+      log.push(`merged ${idx.length} columns`);
+    }
+  }
+  if (o.filterCol && o.filterOp){
+    const i = colIndex(head, o.filterCol);
+    if (i < 0) miss(o.filterCol);
+    else if (o.filterVal !== '' || /empty/.test(o.filterOp)){
+      const re = o.filterOp === 'regex' ? new RegExp(o.filterVal, 'i') : null;
+      const k = rows.length; rows = rows.filter(r => re ? re.test(r[i]) : rowMatches(r[i], o.filterOp, o.filterVal ?? ''));
+      log.push(`${plural(k - rows.length, 'row')} filtered out`);
+    }
+  }
+  if (o.dedupe){
+    const i = o.dedupe === '*' ? -1 : colIndex(head, o.dedupe), seen = new Set(), k = rows.length;
+    if (o.dedupe !== '*' && i < 0) miss(o.dedupe);
+    else {
+      rows = rows.filter(r => { let key = i < 0 ? r.join('\u0001') : r[i]; if (o.dedupeCase) key = key.toLowerCase(); if (seen.has(key)) return false; seen.add(key); return true; });
+      log.push(`${plural(k - rows.length, 'duplicate')} removed`);
+    }
+  }
+  if (o.sortCol){
+    const i = colIndex(head, o.sortCol), dir = o.sortDir < 0 ? -1 : 1;
+    if (i < 0) miss(o.sortCol);
+    else rows.sort((a, b) => { const x = a[i].trim(), y = b[i].trim(); if (x === '' || y === '') return x === y ? 0 : x === '' ? 1 : -1; return dir * cellCmp(x, y); });
+  }
+  const keep = listRefs(o.keep);
+  if (keep.length){
+    const idx = keep.map(c => colIndex(head, c)); keep.filter((c, k) => idx[k] < 0).forEach(miss);
+    const ok = idx.filter(i => i >= 0);
+    if (ok.length){ head = ok.map(i => head[i]); rows = rows.map(r => ok.map(i => r[i])); }
+  }
+  return { head, rows, log };
+}
+
+/* ── table output: delimited, JSON, Markdown, ASCII, box, HTML, LaTeX, wiki ── */
+const WIDE_CH = /[\u1100-\u115F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA000-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]|\p{Extended_Pictographic}/u;
+const cellW = s => { s = String(s); if (/^[\x20-\x7e]*$/.test(s)) return s.length; let w = 0; for (const g of graphemes(s)) w += WIDE_CH.test(g) ? 2 : 1; return w; };
+const padCell = (s, w, a) => { const gap = Math.max(0, w - cellW(s)); return a === 'right' ? ' '.repeat(gap) + s : a === 'center' ? ' '.repeat(gap >> 1) + s + ' '.repeat(gap - (gap >> 1)) : s + ' '.repeat(gap); };
+/* auto: a column whose filled cells are all numbers is right-aligned. */
+const colAligns = (head, rows, align = 'auto') => head.map((_, i) => {
+  if (align !== 'auto') return align;
+  let n = 0; for (const r of rows){ const v = (r[i] ?? '').trim(); if (v === '') continue; if (isNaN(asNum(v))) return 'left'; n++; }
+  return n ? 'right' : 'left';
+});
+const jsonScalar = v => v === '' ? '' : /^-?(0|[1-9]\d{0,14})(\.\d+)?([eE][+-]?\d+)?$/.test(v) ? +v : v === 'true' ? true : v === 'false' ? false : v === 'null' ? null : v;
+const DELIMS = { csv:',', tsv:'\t', semi:';', pipe:'|' };
+function formatTable(head, rows, fmt = 'csv', { header = true, align = 'auto', compact = false, types = true } = {}){
+  const flat = s => String(s ?? '').replace(/\r?\n/g, ' ');
+  if (DELIMS[fmt]){ const d = DELIMS[fmt]; return (header ? [head, ...rows] : rows).map(r => r.map(v => csvCell(String(v ?? ''), d)).join(d)).join('\n'); }
+  if (fmt === 'json' || fmt === 'jsonl'){
+    const val = v => types ? jsonScalar(String(v ?? '')) : String(v ?? '');
+    const objs = header ? rows.map(r => head.reduce((o, h, i) => setKey(o, h, val(r[i])), {})) : rows.map(r => r.map(val));
+    return fmt === 'jsonl' ? objs.map(o => JSON.stringify(o)).join('\n') : JSON.stringify(objs, null, 2);
+  }
+  const al = colAligns(head, rows, align);
+  if (fmt === 'md'){
+    const md = s => flat(s).replace(/\|/g, '\\|');
+    const H = head.map(md), B = rows.map(r => head.map((_, i) => md(r[i])));
+    const w = head.map((_, i) => compact ? 3 : Math.max(3, cellW(H[i]), ...B.map(r => cellW(r[i]))));
+    const line = r => '| ' + r.map((c, i) => compact ? c : padCell(c, w[i], al[i])).join(' | ') + ' |';
+    const sep = '|' + w.map((n, i) => ' ' + (al[i] === 'center' ? ':' + '-'.repeat(n - 2) + ':' : al[i] === 'right' ? '-'.repeat(n - 1) + ':' : '-'.repeat(n)) + ' ').join('|') + '|';
+    return [line(H), sep, ...B.map(line)].join('\n');
+  }
+  if (fmt === 'ascii' || fmt === 'box'){
+    const B = [...(header ? [head] : []), ...rows].map(r => head.map((_, i) => flat(r[i])));
+    const w = head.map((_, i) => Math.max(1, ...B.map(r => cellW(r[i]))));
+    const [h, v, tl, tm, tr, ml, mm, mr, bl, bm, br] = fmt === 'box' ? ['─', '│', '┌', '┬', '┐', '├', '┼', '┤', '└', '┴', '┘'] : ['-', '|', '+', '+', '+', '+', '+', '+', '+', '+', '+'];
+    const rule = (l, m, r) => l + w.map(n => h.repeat(n + 2)).join(m) + r;
+    const line = r => v + r.map((c, i) => ' ' + padCell(c, w[i], al[i]) + ' ').join(v) + v;
+    const out = [rule(tl, tm, tr)];
+    B.forEach((r, k) => { out.push(line(r)); if (header && k === 0) out.push(rule(ml, mm, mr)); });
+    out.push(rule(bl, bm, br)); return out.join('\n');
+  }
+  if (fmt === 'html'){
+    const st = i => al[i] === 'left' ? '' : ` style="text-align:${al[i]}"`, cell = s => esc(String(s ?? '')).replace(/\r?\n/g, '<br>');
+    return ['<table>', ...(header ? ['  <thead>', '    <tr>', ...head.map((c, i) => `      <th${st(i)}>${cell(c)}</th>`), '    </tr>', '  </thead>'] : []), '  <tbody>',
+      ...rows.flatMap(r => ['    <tr>', ...head.map((_, i) => `      <td${st(i)}>${cell(r[i])}</td>`), '    </tr>']), '  </tbody>', '</table>'].join('\n');
+  }
+  if (fmt === 'latex'){
+    const tex = s => flat(s).replace(/[\\{}&%$#_~^]/g, c => ({ '\\':'\\textbackslash{}', '~':'\\textasciitilde{}', '^':'\\textasciicircum{}' }[c] || '\\' + c));
+    const line = r => '  ' + head.map((_, i) => tex(r[i])).join(' & ') + ' \\\\';
+    return [`\\begin{tabular}{|${al.map(a => a[0]).join('|')}|}`, '  \\hline', ...(header ? [line(head), '  \\hline'] : []), ...rows.map(line), '  \\hline', '\\end{tabular}'].join('\n');
+  }
+  if (fmt === 'wiki'){
+    const wk = s => flat(s).replace(/\|/g, '&#124;'), st = i => al[i] === 'left' ? '' : `style="text-align:${al[i]}" | `;
+    return ['{| class="wikitable"', ...(header ? ['! ' + head.map(wk).join(' !! ')] : []), ...rows.flatMap(r => ['|-', '| ' + head.map((_, i) => st(i) + wk(r[i])).join(' || ')]), '|}'].join('\n');
+  }
+  return '';
+}
+/* Any pasted table → { head, rows, from }: JSON (array of objects or arrays,
+   or an object of objects), Markdown, ASCII/box-drawn, or delimited text. */
+function parseAnyTable(text, header = true){
+  const t = String(text).replace(/^\uFEFF/, '').trim(); if (!t) return { head: [], rows: [], from: '' };
+  const str = v => v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  if (/^[[{]/.test(t)){
+    let j; try { j = JSON.parse(t); } catch (e){ throw new Error('Looks like JSON but does not parse: ' + e.message); }
+    let objs, keyCol = null;
+    if (Array.isArray(j) && j.every(Array.isArray)){
+      const w = Math.max(0, ...j.map(r => r.length)), all = j.map(r => Array.from({ length: w }, (_, i) => str(r[i])));
+      return header && all.length ? { head: all[0].map((h, i) => h || `Column ${i + 1}`), rows: all.slice(1), from: 'JSON' } : { head: Array.from({ length: w }, (_, i) => `Column ${i + 1}`), rows: all, from: 'JSON' };
+    }
+    if (Array.isArray(j)) objs = j.map(x => x && typeof x === 'object' && !Array.isArray(x) ? x : { value: x });
+    else if (j && typeof j === 'object'){ keyCol = 'key'; objs = Object.entries(j).map(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? { [keyCol]: k, ...v } : { [keyCol]: k, value: v }); }
+    else throw new Error('JSON needs to be an array or an object');
+    const head = []; for (const o of objs) for (const k of Object.keys(o)) if (!head.includes(k)) head.push(k);
+    return { head, rows: objs.map(o => head.map(k => str(o[k]))), from: 'JSON' };
+  }
+  const lines = t.split(/\r?\n/);
+  const cells = l => { const out = [], box = /[│┃]/.test(l); let cur = ''; for (let i = 0; i < l.length; i++){ const c = l[i]; if (!box && c === '\\' && l[i + 1] === '|'){ cur += '|'; i++; } else if (box ? c === '│' || c === '┃' : c === '|'){ out.push(cur.trim()); cur = ''; } else cur += c; } out.push(cur.trim()); if (/^\s*[|│┃]/.test(l)) out.shift(); if (/[|│┃]\s*$/.test(l)) out.pop(); return out; };
+  const isRule = l => /^[\s+\-=|:┌┐└┘├┤┬┴┼─═╞╡╪╒╕╘╛│┃━]+$/.test(l) && /[-─═━]/.test(l);
+  if (lines.some(l => /^\s*\|?\s*:?-{3,}:?\s*\|/.test(l)) && lines.filter(l => l.includes('|')).length >= 2 || /^\s*[+┌╒]/.test(lines[0])){
+    const data = lines.filter(l => l.trim() && !isRule(l)).map(cells);
+    const w = Math.max(0, ...data.map(r => r.length)), pad = r => Array.from({ length: w }, (_, i) => r[i] ?? '');
+    const from = /^\s*[+┌╒]/.test(lines[0]) ? 'drawn table' : 'Markdown';
+    return header && data.length ? { head: pad(data[0]).map((h, i) => h || `Column ${i + 1}`), rows: data.slice(1).map(pad), from } : { head: Array.from({ length: w }, (_, i) => `Column ${i + 1}`), rows: data.map(pad), from };
+  }
+  const T = readTable(t, { header }); return { head: T.head, rows: T.rows, from: { ',':'CSV', '\t':'TSV', ';':'semicolon-separated', '|':'pipe-separated' }[T.delim] };
+}
+
+/* ── column profile & validation ───────────────────────────── */
+function profileTable(T){
+  const { head, rows } = T, issues = [], N = rows.length, rowList = a => a.slice(0, 5).map(k => k + 1).join(', ') + (a.length > 5 ? ` and ${a.length - 5} more` : '');
+  const cols = head.map((name, i) => {
+    let n = 0, nNum = 0, nInt = 0, nDate = 0, nBool = 0, nEmail = 0, sum = 0, mn = Infinity, mx = -Infinity, dmin = null, dmax = null, sci = 0, lead0 = 0;
+    const freq = new Map(), notNum = [], badEmail = [], ws = [];
+    rows.forEach((r, k) => {
+      const v = r[i] ?? '', t = v.trim(); if (t === '') return; n++;
+      if (t !== v) ws.push(k); freq.set(t, (freq.get(t) || 0) + 1);
+      const x = asNum(t);
+      if (!isNaN(x)){ nNum++; if (Number.isInteger(x)) nInt++; sum += x; if (x < mn) mn = x; if (x > mx) mx = x; if (/^\d(\.\d+)?e\+\d+$/i.test(t)) sci++; if (/^0\d/.test(t)) lead0++; }
+      else { notNum.push(k); if (DATE_RE.test(t)){ nDate++; if (ISO_DAY.test(t)){ if (dmin === null || t < dmin) dmin = t; if (dmax === null || t > dmax) dmax = t; } } else if (BOOL_RE.test(t)) nBool++; }
+      if (EMAIL_RE.test(t)) nEmail++; else if (t.includes('@') || /e-?mail/i.test(name)) badEmail.push(k);
+    });
+    const type = !n ? 'empty' : nNum === n ? (nInt === n ? 'integer' : 'decimal') : nDate === n ? 'date' : nBool === n ? 'yes/no' : nEmail === n ? 'email' : 'text';
+    if (n && nNum < n && nNum >= Math.max(2, n * .8)) issues.push({ lvl:'warn', text:`“${name}” is mostly numbers, but ${n - nNum} value${n - nNum > 1 ? 's are' : ' is'} not (row ${rowList(notNum)})` });
+    if (nEmail && badEmail.length && nEmail >= n * .5) issues.push({ lvl:'warn', text:`“${name}”: ${badEmail.length} value${badEmail.length > 1 ? 's do' : ' does'} not look like an email address (row ${rowList(badEmail)})` });
+    if (ws.length) issues.push({ lvl:'info', text:`“${name}”: ${ws.length} value${ws.length > 1 ? 's have' : ' has'} leading or trailing spaces (row ${rowList(ws)})` });
+    if (sci) issues.push({ lvl:'warn', text:`“${name}” has ${sci} value${sci > 1 ? 's' : ''} like 1.2E+15 — a spreadsheet may have rounded long numbers such as IDs or phone numbers` });
+    if (lead0 && type === 'integer') issues.push({ lvl:'info', text:`“${name}” has values with leading zeros — import it as text in a spreadsheet to keep them` });
+    if (!n && N) issues.push({ lvl:'info', text:`“${name}” is empty in every row` });
+    const top = [...freq].sort((a, b) => b[1] - a[1]).slice(0, 3);
+    const isNum = type === 'integer' || type === 'decimal';
+    return { name, type, filled: n, empty: N - n, unique: freq.size, key: n === N && freq.size === N && N > 1,
+      min: isNum ? mn : dmin, max: isNum ? mx : dmax, mean: isNum && n ? sum / n : null, sum: isNum ? sum : null, top };
+  });
+  const bad = []; (T.widths || []).forEach((w, k) => { if (w !== head.length && rows[k].some(v => v !== '')) bad.push(k); });
+  if (bad.length) issues.unshift({ lvl:'bad', text:`${bad.length} row${bad.length > 1 ? 's have' : ' has'} a different number of fields than the header's ${head.length} (row ${rowList(bad)})` });
+  if (T.rawHead && T.header){
+    const seen = new Map(); T.rawHead.forEach((h, i) => { h = h.trim(); if (!h) issues.unshift({ lvl:'warn', text:`Column ${i + 1} has no header name` }); else seen.set(h, (seen.get(h) || 0) + 1); });
+    [...seen].filter(([, c]) => c > 1).forEach(([h, c]) => issues.unshift({ lvl:'bad', text:`Header “${h}” appears ${c} times` }));
+  }
+  const dupSeen = new Set(); let dups = 0, empties = 0;
+  for (const r of rows){ if (r.every(v => v.trim() === '')){ empties++; continue; } const k = r.join('\u0001'); if (dupSeen.has(k)) dups++; else dupSeen.add(k); }
+  if (dups) issues.push({ lvl:'warn', text:`${dups} duplicate row${dups > 1 ? 's' : ''}` });
+  if (empties) issues.push({ lvl:'info', text:`${empties} empty row${empties > 1 ? 's' : ''}` });
+  return { cols, issues };
+}
+/* Group by column xi and aggregate column yi (yi < 0 counts rows). Ordered
+   columns (numbers, dates) stay in key order; categories are ranked and the
+   tail folds into “Other” for counts and sums. */
+function aggregate(T, xi, yi = -1, agg = 'sum', limit = 25){
+  const m = new Map();
+  for (const r of T.rows){
+    if (r.every(v => v.trim() === '')) continue;
+    const k = (r[xi] ?? '').trim() || '(blank)'; let e = m.get(k);
+    if (!e) m.set(k, e = { n: 0, c: 0, s: 0, mn: Infinity, mx: -Infinity });
+    e.n++; if (yi >= 0){ const y = asNum(r[yi]); if (!isNaN(y)){ e.c++; e.s += y; if (y < e.mn) e.mn = y; if (y > e.mx) e.mx = y; } }
+  }
+  const val = e => yi < 0 || agg === 'count' ? e.n : !e.c ? 0 : agg === 'avg' ? e.s / e.c : agg === 'min' ? e.mn : agg === 'max' ? e.mx : e.s;
+  let pts = [...m].map(([k, e]) => [k, val(e)]);
+  const keys = pts.map(p => p[0]).filter(k => k !== '(blank)'), ordered = keys.length > 1 && (keys.every(k => !isNaN(asNum(k))) || keys.every(k => DATE_RE.test(k)));
+  if (ordered){ pts.sort((a, b) => a[0] === '(blank)' ? 1 : b[0] === '(blank)' ? -1 : cellCmp(a[0], b[0])); return { pts, ordered, folded: 0 }; }
+  pts.sort((a, b) => b[1] - a[1]); let folded = 0;
+  if (pts.length > limit){ const rest = pts.splice(limit - 1); folded = rest.length; if (yi < 0 || agg === 'count' || agg === 'sum') pts.push([`Other (${rest.length})`, rest.reduce((s, p) => s + p[1], 0)]); }
+  return { pts, ordered, folded };
+}
+const niceStep = span => { const raw = span / 5, p = 10 ** Math.floor(Math.log10(raw || 1)), f = raw / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; };
+const shortNum = v => { const a = Math.abs(v); return a >= 1e9 ? +(v / 1e9).toFixed(2) + 'B' : a >= 1e6 ? +(v / 1e6).toFixed(2) + 'M' : a >= 1e4 ? +(v / 1e3).toFixed(1) + 'k' : +v.toFixed(a < 10 ? 2 : a < 100 ? 1 : 0) + ''; };
+/* Bar (horizontal, ranked categories) or line (ordered keys) chart. */
+function drawChart(cv, pts, { kind = 'bar', width = 720 } = {}){
+  const cs = getComputedStyle(cv), C = k => cs.getPropertyValue(k).trim();
+  const ink = C('--ink') || '#222', muted = C('--muted') || '#666', grid = C('--border') || '#ddd', accent = C('--accent') || '#5a5fd4', bg = C('--surface') || '#fff';
+  const dpr = window.devicePixelRatio || 1, font = '12px ui-sans-serif, system-ui, sans-serif';
+  const W = Math.max(320, width), H = kind === 'bar' ? 24 + pts.length * 26 : 300;
+  cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = bg; g.fillRect(0, 0, W, H); g.font = font; g.textBaseline = 'middle';
+  if (!pts.length) return cv;
+  const lo = Math.min(0, ...pts.map(p => p[1])), hi = Math.max(0, ...pts.map(p => p[1])), step = niceStep(hi - lo || 1);
+  const y0 = Math.floor(lo / step) * step, y1 = Math.ceil(hi / step) * step || step;
+  if (kind === 'bar'){
+    const clip = s => s.length > 22 ? s.slice(0, 21) + '…' : s, labW = Math.min(170, 12 + Math.max(...pts.map(p => g.measureText(clip(p[0])).width)));
+    const valW = 12 + Math.max(...pts.map(p => g.measureText(shortNum(p[1])).width)), x0 = labW + 8, span = W - x0 - valW - 8, X = v => x0 + (v - y0) / (y1 - y0) * span;
+    g.strokeStyle = grid; g.lineWidth = 1;
+    for (let v = y0; v <= y1 + 1e-9; v += step){ const x = Math.round(X(v)) + .5; g.beginPath(); g.moveTo(x, 8); g.lineTo(x, H - 8); g.stroke(); }
+    pts.forEach(([k, v], i) => {
+      const y = 12 + i * 26 + 13, a = X(Math.min(0, v)), b = X(Math.max(0, v));
+      g.fillStyle = muted; g.textAlign = 'right'; g.fillText(clip(k), labW, y);
+      g.fillStyle = accent; g.beginPath(); g.roundRect ? g.roundRect(a, y - 8, Math.max(2, b - a), 16, 3) : g.rect(a, y - 8, Math.max(2, b - a), 16); g.fill();
+      g.fillStyle = ink; g.textAlign = 'left'; g.fillText(shortNum(v), b + 6, y);
+    });
+    return cv;
+  }
+  const L = 12 + Math.max(...[y0, y1].map(v => g.measureText(shortNum(v)).width)), R = 16, T = 14, B = 40, n = pts.length;
+  const X = i => L + (n === 1 ? (W - L - R) / 2 : i / (n - 1) * (W - L - R)), Y = v => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B);
+  g.strokeStyle = grid; g.lineWidth = 1; g.fillStyle = muted; g.textAlign = 'right';
+  for (let v = y0; v <= y1 + 1e-9; v += step){ const y = Math.round(Y(v)) + .5; g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke(); g.fillText(shortNum(v), L - 6, y); }
+  g.strokeStyle = accent; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath(); pts.forEach(([, v], i) => i ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v))); g.stroke();
+  if (n <= 60){ g.fillStyle = accent; pts.forEach(([, v], i) => { g.beginPath(); g.arc(X(i), Y(v), 3, 0, 7); g.fill(); }); }
+  g.fillStyle = muted; g.textBaseline = 'top'; const ticks = Math.min(n, Math.max(2, Math.floor((W - L - R) / 110))); let last = -Infinity;
+  for (let t = 0; t < ticks; t++){ const i = ticks === 1 ? 0 : Math.round(t * (n - 1) / (ticks - 1)); if (i === last) continue; last = i; g.textAlign = t === 0 ? 'left' : t === ticks - 1 ? 'right' : 'center'; g.fillText(pts[i][0].slice(0, 16), X(i), H - B + 10); }
+  return cv;
+}
+
+/* ── join / append two tables ──────────────────────────────── */
+function joinTables(A, B, { mode = 'inner', ka = 0, kb = 0, icase = false } = {}){
+  if (mode === 'append'){
+    const head = A.head.slice(); B.head.forEach(h => { if (!head.includes(h)) head.push(h); });
+    const fit = T => { const idx = head.map(h => T.head.indexOf(h)); return T.rows.map(r => idx.map(i => i < 0 ? '' : r[i] ?? '')); };
+    const added = head.length - A.head.length;
+    return { head, rows: [...fit(A), ...fit(B)], stats: `${A.rows.length.toLocaleString('en-US')} + ${B.rows.length.toLocaleString('en-US')} rows, columns matched by name${added ? ` (${added} only in B)` : ''}` };
+  }
+  const key = v => { v = String(v ?? '').trim(); return icase ? v.toLowerCase() : v; };
+  const idx = new Map(); B.rows.forEach((r, j) => { const k = key(r[kb]); if (k === '') return; if (!idx.has(k)) idx.set(k, []); idx.get(k).push(j); });
+  if (mode === 'anti'){ const rows = A.rows.filter(r => !idx.has(key(r[ka]))); return { head: A.head.slice(), rows: rows.map(r => r.slice()), stats: `${rows.length.toLocaleString('en-US')} of ${A.rows.length.toLocaleString('en-US')} A rows have no match in B` }; }
+  const bCols = B.head.map((_, i) => i).filter(i => i !== kb);
+  const head = [...A.head, ...bCols.map(i => A.head.includes(B.head[i]) ? B.head[i] + ' (B)' : B.head[i])];
+  const rows = [], usedB = new Set(); let matched = 0;
+  for (const r of A.rows){
+    const hits = idx.get(key(r[ka])) || [];
+    if (hits.length){ matched++; for (const j of hits){ usedB.add(j); rows.push([...r, ...bCols.map(i => B.rows[j][i] ?? '')]); } }
+    else if (mode !== 'inner') rows.push([...r, ...bCols.map(() => '')]);
+  }
+  if (mode === 'full') B.rows.forEach((r, j) => { if (!usedB.has(j)) rows.push([...A.head.map((_, i) => i === ka ? r[kb] ?? '' : ''), ...bCols.map(i => r[i] ?? '')]); });
+  return { head, rows, stats: `${matched.toLocaleString('en-US')} of ${A.rows.length.toLocaleString('en-US')} A rows matched · ${(B.rows.length - usedB.size).toLocaleString('en-US')} B rows unmatched` };
+}
+/* ── split a table into parts ──────────────────────────────── */
+function splitTable(T, { mode = 'rows', n = 1000, col = 0 } = {}){
+  const parts = []; T = { ...T, rows: T.rows.filter(r => r.some(v => v.trim() !== '')) };
+  if (mode === 'value'){
+    const m = new Map(); for (const r of T.rows){ const k = (r[col] ?? '').trim() || '(blank)'; if (!m.has(k)) m.set(k, []); m.get(k).push(r); }
+    for (const [k, rows] of m) parts.push({ key: k, rows });
+  } else {
+    n = Math.max(1, n | 0); const size = mode === 'files' ? Math.ceil(T.rows.length / n) || 1 : n;
+    for (let i = 0; i < T.rows.length; i += size) parts.push({ key: String(parts.length + 1), rows: T.rows.slice(i, i + size) });
+  }
+  return parts;
+}
+const fileSlug = s => String(s).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'blank';
+
+/* ── JSON tree helpers ─────────────────────────────────────── */
+const IDENT_RE = /^[A-Za-z_$][\w$]*$/;
+function jsonPathOf(path, style = 'js'){
+  if (style === 'jq'){ const s = path.map(p => typeof p === 'number' ? `[${p}]` : IDENT_RE.test(p) ? '.' + p : `[${JSON.stringify(p)}]`).join(''); return !s ? '.' : s[0] === '[' ? '.' + s : s; }
+  if (style === 'jp') return '$' + path.map(p => typeof p === 'number' ? `[${p}]` : IDENT_RE.test(p) ? '.' + p : `['${p.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}']`).join('');
+  return 'data' + path.map(p => typeof p === 'number' ? `[${p}]` : IDENT_RE.test(p) ? '.' + p : `[${JSON.stringify(p)}]`).join('');
+}
+function jsonStats(v){
+  const s = { objects: 0, arrays: 0, strings: 0, numbers: 0, booleans: 0, nulls: 0, keys: 0, depth: 0 };
+  const stack = [[v, 1]];
+  while (stack.length){
+    const [x, d] = stack.pop(); if (d > s.depth) s.depth = d;
+    if (x === null) s.nulls++;
+    else if (Array.isArray(x)){ s.arrays++; for (const y of x) stack.push([y, d + 1]); }
+    else if (typeof x === 'object'){ s.objects++; for (const k in x){ s.keys++; stack.push([x[k], d + 1]); } }
+    else s[{ string: 'strings', number: 'numbers', boolean: 'booleans' }[typeof x]]++;
+  }
+  return s;
+}
+/* Paths whose key or scalar value contains q (case-insensitive). */
+function jsonSearch(v, q, limit = 500){
+  q = q.toLowerCase(); const hits = [], stack = [[v, []]];
+  while (stack.length && hits.length < limit){
+    const [x, path] = stack.pop();
+    if (x && typeof x === 'object'){
+      const ent = Array.isArray(x) ? x.map((y, i) => [i, y]) : Object.entries(x);
+      for (let i = ent.length - 1; i >= 0; i--){ const [k, y] = ent[i]; if (typeof k === 'string' && k.toLowerCase().includes(q)) hits.push([...path, k]); else stack.push([y, [...path, k]]); }
+    } else if (path.length && String(x).toLowerCase().includes(q)) hits.push(path);
+  }
+  return hits.slice(0, limit);
+}
+/* JSON.parse with a line:column in the error, and NDJSON as a fallback. */
+function parseJsonLoose(text){
+  try { return { value: JSON.parse(text), kind: 'JSON' }; }
+  catch (e){
+    const lines = text.split(/\r?\n/).filter(l => l.trim());
+    if (lines.length > 1){ try { return { value: lines.map(l => JSON.parse(l)), kind: 'NDJSON' }; } catch {} }
+    let msg = e.message; const m = msg.match(/position (\d+)/);
+    if (m && !/line \d+/.test(msg)){ const pre = text.slice(0, +m[1]).split('\n'); msg += ` (line ${pre.length}, column ${pre[pre.length - 1].length + 1})`; }
+    throw new Error(msg);
+  }
+}
+
+/* ── shared UI bits for the data tools ─────────────────────── */
+const DELIM_OPTS = `<option value="">auto delimiter</option><option value=",">comma</option><option value=";">semicolon</option><option value="&#9;">tab</option><option value="|">pipe</option>`;
+const DELIM_NAME = { ',':'comma', ';':'semicolon', '\t':'tab', '|':'pipe' };
+const SAMPLE_CSV = `id,name,email,city,signup,plan,spend
+1,Ada Lovelace,ada@example.com,London,2024-01-14,Pro,"1,240.50"
+2,Grace Hopper,grace@example.com,New York,2024-02-03,Team,980
+3,Alan Turing,alan@example,London,2024-02-19,Pro,410.25
+4,Katherine Johnson,kj@example.com,Hampton,2024-03-07,Free,0
+5,  Linus Torvalds ,linus@example.com,Portland,2024-03-21,Team,1520
+2,Grace Hopper,grace@example.com,New York,2024-02-03,Team,980
+6,Margaret Hamilton,margaret@example.com,Boston,2024-04-02,Pro,n/a
+7,Tim Berners-Lee,tim@example.com,London,2024-04-28,Free,0
+
+8,Barbara Liskov,barbara@example.com,Boston,2024-05-11,Team,760`;
+/* Preview of the first rows as an escaped table. */
+const tablePreview = (head, rows, max = 200) => !head.length ? '' :
+  `<table><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.slice(0, max).map(r => `<tr>${head.map((_, i) => `<td>${esc(r[i] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+/* A textarea that can also hold a dropped file too big to show: the text
+   is kept aside and the box shows a note; typing replaces it. */
+function bigTextSource(taSel, dropSel, fileSel, onLoad){
+  const ta = $(taSel); let big = null, name = '';
+  wireDrop(dropSel, fileSel, async ([f]) => {
+    const text = await f.text(); name = f.name;
+    if (text.length > 1.5e6){ big = text; ta.value = ''; ta.placeholder = `${f.name} (${humanBytes(f.size)}) is loaded — it is too big to show here. Paste to replace it.`; }
+    else { big = null; ta.value = text; }
+    onLoad();
+  });
+  ta.addEventListener('input', () => { if (ta.value) big = null; });
+  return { text: () => ta.value || big || '', name: () => name ? baseName({ name }) : 'data' };
+}
+const debounced = (fn, ms = 120) => { let h; return () => { clearTimeout(h); h = setTimeout(fn, ms); }; };
+const fillCols = (sel, head, first) => { const el = $(sel), cur = el.value, opts = (first ? `<option value="">${first}</option>` : '') + head.map(h => `<option value="${esc(h)}">${esc(h)}</option>`).join(''); if (el.dataset.sig === opts) return; el.innerHTML = opts; el.dataset.sig = opts; if ([...el.options].some(o => o.value === cur)) el.value = cur; };
+const showOut = (sel, text) => { $(sel).value = text.length > 1e6 ? text.slice(0, 1e6) + '\n… (preview cut at 1 MB — Download has all of it)' : text; };
+const TABLE_EXT = { csv:['csv', 'text/csv'], tsv:['tsv', 'text/tab-separated-values'], semi:['csv', 'text/csv'], pipe:['txt', 'text/plain'], json:['json', 'application/json'], jsonl:['jsonl', 'application/x-ndjson'], md:['md', 'text/markdown'], html:['html', 'text/html'], ascii:['txt', 'text/plain'], box:['txt', 'text/plain'], latex:['tex', 'text/x-tex'], wiki:['txt', 'text/plain'] };
+
+tool({
+  id:'csvstudio', name:'CSV cleaner & editor', group:'Data',
+  blurb:'Clean up a CSV in one pass: trim spaces, drop empty rows, find & replace, split or merge columns, filter, remove duplicates, sort and pick columns — then save as CSV, TSV, JSON or Markdown. Nothing leaves your browser.',
+  html: `
+    <div class="drop slim" id="csvs-drop" data-single>Drop a CSV or TSV file, or paste below</div><input type="file" id="csvs-file" accept=".csv,.tsv,.txt,text/csv,text/plain" style="display:none">
+    <div class="row"><select id="csvs-delim" aria-label="Delimiter" style="width:auto">${DELIM_OPTS}</select><label class="check"><input type="checkbox" id="csvs-hdr" checked> first row is header</label><span class="hint" id="csvs-info"></span></div>
+    <textarea id="csvs-in" spellcheck="false" style="min-height:130px">${SAMPLE_CSV}</textarea>
+    <label class="lbl">Clean &amp; transform <span class="hint">steps run top to bottom — leave one blank to skip it</span></label>
+    <div class="csvops">
+      <div class="row"><span class="opk">Tidy</span><label class="check"><input type="checkbox" id="csvs-trim" checked> trim spaces</label><label class="check"><input type="checkbox" id="csvs-empty" checked> drop empty rows</label></div>
+      <div class="row"><span class="opk">Replace</span><input type="text" id="csvs-find" placeholder="find"><span>→</span><input type="text" id="csvs-repl" placeholder="replace with"><span>in</span><select id="csvs-fcol"></select><label class="check"><input type="checkbox" id="csvs-rx"> regex</label><label class="check"><input type="checkbox" id="csvs-ic"> ignore case</label></div>
+      <div class="row"><span class="opk">Split</span><select id="csvs-scol"></select><span>on</span><input type="text" id="csvs-ssep" value=" " class="narrow" aria-label="Split on"><span>into at most</span><input type="text" id="csvs-smax" class="narrow" placeholder="any" aria-label="Maximum parts"><span>parts</span></div>
+      <div class="row"><span class="opk">Merge</span><input type="text" id="csvs-mcols" placeholder="columns, e.g. city, plan"><span>joined by</span><input type="text" id="csvs-msep" value=" " class="narrow" aria-label="Join with"><span>as</span><input type="text" id="csvs-mname" placeholder="new column name"></div>
+      <div class="row"><span class="opk">Filter</span><select id="csvs-qcol"></select><select id="csvs-qop">${FILTER_OPS.map(([v, t]) => `<option value="${esc(v)}">${t}</option>`).join('')}</select><input type="text" id="csvs-qval" placeholder="value"></div>
+      <div class="row"><span class="opk">Dedupe</span><select id="csvs-dcol"></select><label class="check"><input type="checkbox" id="csvs-dic"> ignore case</label></div>
+      <div class="row"><span class="opk">Sort</span><select id="csvs-sort"></select><div class="seg" id="csvs-dir"><button class="on" data-d="1">A → Z, 0 → 9</button><button data-d="-1">Z → A, 9 → 0</button></div></div>
+      <div class="row"><span class="opk">Columns</span><input type="text" id="csvs-keep" class="wide" placeholder="all — or list names or numbers in the order you want them"></div>
+    </div>
+    <p class="err" id="csvs-err"></p>
+    <div class="row"><div class="seg" id="csvs-fmt"><button class="on" data-f="csv">CSV</button><button data-f="tsv">TSV</button><button data-f="semi">Semicolon</button><button data-f="json">JSON</button><button data-f="md">Markdown</button></div><button class="ghost" id="csvs-dl">Download</button>${cpyBtn('#csvs-out')}<span class="hint" id="csvs-log"></span></div>
+    <div class="reftable csvprev" id="csvs-prev"></div>
+    <label class="lbl" for="csvs-out">Output</label>
+    <textarea id="csvs-out" readonly spellcheck="false" style="min-height:130px"></textarea>`,
+  wire(){
+    let last = null;
+    const src = bigTextSource('#csvs-in', '#csvs-drop', '#csvs-file', () => run());
+    const v = id => $('#csvs-' + id).value, c = id => $('#csvs-' + id).checked;
+    const run = () => {
+      $('#csvs-err').textContent = '';
+      const T = readTable(src.text(), { delim: v('delim'), header: c('hdr') });
+      fillCols('#csvs-fcol', T.head, 'any column'); fillCols('#csvs-scol', T.head, '—'); fillCols('#csvs-qcol', T.head, '—'); fillCols('#csvs-sort', T.head, '—');
+      { const el = $('#csvs-dcol'), cur = el.value, opts = `<option value="">off</option><option value="*">whole row</option>` + T.head.map(h => `<option value="${esc(h)}">same ${esc(h)}</option>`).join(''); if (el.dataset.sig !== opts){ const first = !el.dataset.sig; el.innerHTML = opts; el.dataset.sig = opts; el.value = first ? '*' : [...el.options].some(o => o.value === cur) ? cur : ''; } }
+      $('#csvs-info').textContent = T.head.length ? `${T.rows.length.toLocaleString('en-US')} rows · ${T.head.length} columns · ${DELIM_NAME[T.delim]}` : '';
+      let R;
+      try {
+        R = csvTransform(T, { trim: c('trim'), dropEmpty: c('empty'), find: v('find'), repl: v('repl'), findCol: v('fcol'), regex: c('rx'), icase: c('ic'),
+          splitCol: v('scol'), splitSep: v('ssep'), splitMax: parseInt(v('smax')) || 0, mergeCols: v('mcols'), mergeSep: v('msep'), mergeName: v('mname'),
+          filterCol: v('qcol'), filterOp: v('qop'), filterVal: v('qval'), dedupe: v('dcol'), dedupeCase: c('dic'), sortCol: v('sort'), sortDir: +segVal('#csvs-dir', 'd'), keep: v('keep') });
+      } catch (e){ $('#csvs-err').textContent = e.message; return; }
+      last = R; const fmt = segVal('#csvs-fmt', 'f');
+      $('#csvs-log').textContent = T.head.length ? [`${R.rows.length.toLocaleString('en-US')} rows out`, ...R.log].join(' · ') : '';
+      $('#csvs-prev').innerHTML = tablePreview(R.head, R.rows) + (R.rows.length > 200 ? `<p class="hint" style="padding:.4rem .6rem">Showing 200 of ${R.rows.length.toLocaleString('en-US')} rows</p>` : '');
+      showOut('#csvs-out', T.head.length ? formatTable(R.head, R.rows, fmt, { header: c('hdr') || fmt === 'md' || fmt === 'json' }) : '');
+    };
+    const go = debounced(run);
+    ['delim', 'hdr', 'trim', 'empty', 'find', 'repl', 'fcol', 'rx', 'ic', 'scol', 'ssep', 'smax', 'mcols', 'msep', 'mname', 'qcol', 'qop', 'qval', 'dcol', 'dic', 'sort', 'keep', 'in'].forEach(id => { const el = $('#csvs-' + id); el.addEventListener('input', go); el.addEventListener('change', go); });
+    wireSeg('#csvs-dir', 'd', run); wireSeg('#csvs-fmt', 'f', run);
+    $('#csvs-dl').addEventListener('click', () => { if (!last) return; const fmt = segVal('#csvs-fmt', 'f'), [ext, type] = TABLE_EXT[fmt];
+      saveBlob(new Blob([formatTable(last.head, last.rows, fmt, { header: c('hdr') || fmt === 'md' || fmt === 'json' })], { type }), `${src.name()}-clean.${ext}`); });
+    run();
+  }
+});
+
+tool({
+  id:'csvprofile', name:'CSV validator, profile & chart', group:'Data',
+  blurb:'Check a CSV before you import it: ragged rows, duplicate headers and rows, numbers that are not numbers, bad emails, stray spaces and spreadsheet-mangled IDs. See each column’s type, fill rate, unique count and range, and chart any column.',
+  html: `
+    <div class="drop slim" id="cpf-drop">Drop a CSV or TSV file, or paste below</div><input type="file" id="cpf-file" accept=".csv,.tsv,.txt,text/csv,text/plain" style="display:none">
+    <div class="row"><select id="cpf-delim" aria-label="Delimiter" style="width:auto">${DELIM_OPTS}</select><label class="check"><input type="checkbox" id="cpf-hdr" checked> first row is header</label></div>
+    <textarea id="cpf-in" spellcheck="false" style="min-height:120px">${SAMPLE_CSV}</textarea>
+    <div class="chips soc" id="cpf-sum"></div>
+    <ul class="cpfiss" id="cpf-iss"></ul>
+    <div class="reftable" id="cpf-cols"></div>
+    <label class="lbl">Chart</label>
+    <div class="row"><span>Group by</span><select id="cpf-x" style="width:auto"></select><span>value</span><select id="cpf-y" style="width:auto"></select>
+      <div class="seg" id="cpf-agg"><button class="on" data-a="sum">sum</button><button data-a="avg">average</button><button data-a="min">min</button><button data-a="max">max</button></div>
+      <div class="seg" id="cpf-kind"><button class="on" data-k="auto">auto</button><button data-k="bar">bars</button><button data-k="line">line</button></div>
+      <button class="ghost" id="cpf-png">Save PNG</button></div>
+    <p class="hint" id="cpf-note"></p>
+    <div class="cpfchart"><canvas id="cpf-cv"></canvas></div>`,
+  wire(){
+    let T = null, P = null;
+    const src = bigTextSource('#cpf-in', '#cpf-drop', '#cpf-file', () => run());
+    const fmtV = (v, type) => v === null || v === undefined || v === Infinity || v === -Infinity ? '' : typeof v === 'number' ? (Math.abs(v) >= 1e15 ? v.toExponential(3) : +v.toFixed(type === 'integer' ? 0 : 2)).toLocaleString('en-US') : String(v);
+    const chart = () => {
+      if (!T || !T.head.length) return;
+      const xi = T.head.indexOf($('#cpf-x').value), yv = $('#cpf-y').value, yi = yv === '' ? -1 : T.head.indexOf(yv);
+      $('#cpf-agg').style.display = yi < 0 ? 'none' : '';
+      if (xi < 0) return;
+      const A = aggregate(T, xi, yi, segVal('#cpf-agg', 'a')), k = segVal('#cpf-kind', 'k'), kind = k === 'auto' ? (A.ordered && A.pts.length > 2 ? 'line' : 'bar') : k;
+      if (kind === 'bar' && A.pts.length > 60) A.pts.length = 60;
+      drawChart($('#cpf-cv'), A.pts, { kind, width: Math.min(960, ($('#cpf-cv').parentElement.clientWidth || 722) - 2) });
+      $('#cpf-note').textContent = `${yi < 0 ? 'Rows' : `${segVal('#cpf-agg', 'a') === 'avg' ? 'Average' : segVal('#cpf-agg', 'a')[0].toUpperCase() + segVal('#cpf-agg', 'a').slice(1)} of ${yv}`} per ${T.head[xi]}${A.folded ? ` — top ${A.pts.length - 1} shown, ${A.folded} smaller groups folded into “Other”` : ''}`;
+    };
+    const run = () => {
+      T = readTable(src.text(), { delim: $('#cpf-delim').value, header: $('#cpf-hdr').checked });
+      if (!T.head.length){ ['#cpf-sum', '#cpf-iss', '#cpf-cols'].forEach(s => $(s).innerHTML = ''); return; }
+      P = profileTable(T);
+      const bad = P.issues.filter(i => i.lvl === 'bad').length, warn = P.issues.filter(i => i.lvl === 'warn').length;
+      $('#cpf-sum').innerHTML = [`${T.rows.length.toLocaleString('en-US')} rows`, `${T.head.length} columns`, `${DELIM_NAME[T.delim]}-separated`,
+        bad + warn ? `<span style="color:var(--${bad ? 'bad' : 'warn, #c08a1a'})">${bad + warn} problem${bad + warn > 1 ? 's' : ''}</span>` : `<span style="color:var(--good)">✓ no problems found</span>`].map(x => `<span class="chip">${x}</span>`).join('');
+      $('#cpf-iss').innerHTML = P.issues.map(i => `<li class="${i.lvl}">${esc(i.text)}</li>`).join('');
+      $('#cpf-cols').innerHTML = `<table><thead><tr><th>Column</th><th>Type</th><th>Filled</th><th>Unique</th><th>Min</th><th>Max</th><th>Mean</th><th>Most common</th></tr></thead><tbody>${P.cols.map(c =>
+        `<tr><td><b>${esc(c.name)}</b>${c.key ? ' <span class="cpfkey">unique key</span>' : ''}</td><td>${c.type}</td><td class="nw">${T.rows.length ? Math.round(c.filled / T.rows.length * 100) : 0}%${c.empty ? ` <span class="hint">(${c.empty} empty)</span>` : ''}</td><td>${c.unique.toLocaleString('en-US')}</td><td class="nw">${esc(fmtV(c.min, c.type))}</td><td class="nw">${esc(fmtV(c.max, c.type))}</td><td>${esc(fmtV(c.mean, 'decimal'))}</td><td class="cpftop">${c.top.map(([v, n]) => `<span><code>${esc(v.length > 24 ? v.slice(0, 23) + '…' : v)}</code> <em>×${n}</em></span>`).join('')}</td></tr>`).join('')}</tbody></table>`;
+      const cats = P.cols.filter(c => c.unique > 1 && c.unique < Math.max(3, T.rows.length) && c.type !== 'decimal' || c.type === 'date').sort((a, b) => (a.type === 'date') - (b.type === 'date') || a.unique - b.unique).map(c => c.name);
+      const nums = P.cols.filter(c => c.type === 'integer' || c.type === 'decimal' || c.filled && c.type === 'text' && T.rows.filter(r => !isNaN(asNum(r[T.head.indexOf(c.name)]))).length >= c.filled * .8).map(c => c.name);
+      fillCols('#cpf-x', cats.length ? cats : T.head); fillCols('#cpf-y', nums, 'count of rows');
+      chart();
+    };
+    const go = debounced(run);
+    ['#cpf-in', '#cpf-delim', '#cpf-hdr'].forEach(s => { $(s).addEventListener('input', go); $(s).addEventListener('change', go); });
+    ['#cpf-x', '#cpf-y'].forEach(s => $(s).addEventListener('change', chart));
+    wireSeg('#cpf-agg', 'a', chart); wireSeg('#cpf-kind', 'k', chart);
+    $('#cpf-png').addEventListener('click', () => $('#cpf-cv').toBlob(b => b && saveBlob(b, `${src.name()}-chart.png`)));
+    new MutationObserver(chart).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    document.addEventListener('pt-tool-change', () => $('#tool-csvprofile')?.classList.contains('active') && chart());
+    run();
+  }
+});
+
+tool({
+  id:'csvjoin', name:'Merge & join CSV files', group:'Data',
+  blurb:'Stack two CSVs with columns matched by name, or join them on a key column like a spreadsheet VLOOKUP — inner, left or full join, or find the rows of A that are missing from B.',
+  html: `
+    <div class="row" data-single><div class="seg" id="cjn-mode"><button class="on" data-m="left">Left join</button><button data-m="inner">Inner join</button><button data-m="full">Full join</button><button data-m="anti">A rows not in B</button><button data-m="append">Append rows</button></div>
+      <label class="check"><input type="checkbox" id="cjn-ic" checked> keys ignore case</label></div>
+    <div class="cjgrid">
+      <div><div class="drop slim" id="cjn-da">Table A — drop a file or paste</div><input type="file" id="cjn-fa" accept=".csv,.tsv,.txt" style="display:none">
+        <textarea id="cjn-a" spellcheck="false">order,customer,total
+1001,C01,250
+1002,C02,90
+1003,C01,40
+1004,C09,120</textarea><div class="row cjkey"><span>key</span><select id="cjn-ka"></select><span class="hint" id="cjn-ia"></span></div></div>
+      <div><div class="drop slim" id="cjn-db">Table B — drop a file or paste</div><input type="file" id="cjn-fb" accept=".csv,.tsv,.txt" style="display:none">
+        <textarea id="cjn-b" spellcheck="false">customer,name,country
+C01,Ada,UK
+C02,Grace,US
+C03,Alan,UK</textarea><div class="row cjkey"><span>key</span><select id="cjn-kb"></select><span class="hint" id="cjn-ib"></span></div></div>
+    </div>
+    <div class="row"><div class="seg" id="cjn-fmt"><button class="on" data-f="csv">CSV</button><button data-f="tsv">TSV</button><button data-f="json">JSON</button><button data-f="md">Markdown</button></div><button class="ghost" id="cjn-dl">Download</button>${cpyBtn('#cjn-out')}<span class="hint" id="cjn-log"></span></div>
+    <div class="reftable csvprev" id="cjn-prev"></div>
+    <label class="lbl" for="cjn-out">Output</label>
+    <textarea id="cjn-out" readonly spellcheck="false"></textarea>`,
+  wire(){
+    let R = null, names = ['', ''];
+    const A = bigTextSource('#cjn-a', '#cjn-da', '#cjn-fa', () => { names[0] = A.name(); run(); }), B = bigTextSource('#cjn-b', '#cjn-db', '#cjn-fb', () => { names[1] = B.name(); run(); });
+    const run = () => {
+      const ta = readTable(A.text()), tb = readTable(B.text()), mode = segVal('#cjn-mode', 'm');
+      const prevA = $('#cjn-ka').dataset.sig, prevB = $('#cjn-kb').dataset.sig;
+      fillCols('#cjn-ka', ta.head); fillCols('#cjn-kb', tb.head);
+      if ($('#cjn-ka').dataset.sig !== prevA || $('#cjn-kb').dataset.sig !== prevB){ const common = ta.head.find(h => tb.head.includes(h)); if (common){ $('#cjn-ka').value = common; $('#cjn-kb').value = common; } }
+      $('#cjn-ia').textContent = ta.head.length ? `${ta.rows.length.toLocaleString('en-US')} rows` : ''; $('#cjn-ib').textContent = tb.head.length ? `${tb.rows.length.toLocaleString('en-US')} rows` : '';
+      $$('.cjkey').forEach(el => el.style.visibility = mode === 'append' ? 'hidden' : '');
+      if (!ta.head.length || !tb.head.length){ R = null; $('#cjn-prev').innerHTML = ''; $('#cjn-out').value = ''; $('#cjn-log').textContent = 'Fill in both tables.'; return; }
+      R = joinTables(ta, tb, { mode, ka: Math.max(0, ta.head.indexOf($('#cjn-ka').value)), kb: Math.max(0, tb.head.indexOf($('#cjn-kb').value)), icase: $('#cjn-ic').checked });
+      $('#cjn-log').textContent = `${R.rows.length.toLocaleString('en-US')} rows out · ${R.stats}`;
+      $('#cjn-prev').innerHTML = tablePreview(R.head, R.rows);
+      showOut('#cjn-out', formatTable(R.head, R.rows, segVal('#cjn-fmt', 'f')));
+    };
+    const go = debounced(run);
+    ['#cjn-a', '#cjn-b'].forEach(s => $(s).addEventListener('input', go));
+    ['#cjn-ka', '#cjn-kb', '#cjn-ic'].forEach(s => $(s).addEventListener('change', run));
+    wireSeg('#cjn-mode', 'm', run); wireSeg('#cjn-fmt', 'f', run);
+    $('#cjn-dl').addEventListener('click', () => { if (!R) return; const f = segVal('#cjn-fmt', 'f'), [ext, type] = TABLE_EXT[f]; saveBlob(new Blob([formatTable(R.head, R.rows, f)], { type }), `${names[0] || 'a'}-${segVal('#cjn-mode', 'm')}-${names[1] || 'b'}.${ext}`); });
+    run();
+  }
+});
+
+tool({
+  id:'csvsplit', name:'Split a CSV file', group:'Data',
+  blurb:'Cut a big CSV into smaller files — every N rows, into N equal parts, or one file per value of a column (per country, per customer…). The header is repeated in every part; download them one by one or as a ZIP.',
+  html: `
+    <div class="drop slim" id="csx-drop">Drop a CSV or TSV file, or paste below</div><input type="file" id="csx-file" accept=".csv,.tsv,.txt,text/csv,text/plain" style="display:none">
+    <div class="row"><select id="csx-delim" aria-label="Delimiter" style="width:auto">${DELIM_OPTS}</select><label class="check"><input type="checkbox" id="csx-hdr" checked> first row is header (repeat it in every part)</label><span class="hint" id="csx-info"></span></div>
+    <textarea id="csx-in" spellcheck="false" style="min-height:110px">${SAMPLE_CSV}</textarea>
+    <div class="row"><div class="seg" id="csx-mode"><button class="on" data-m="rows">Every N rows</button><button data-m="files">Into N files</button><button data-m="value">One file per value</button></div>
+      <input type="text" id="csx-n" value="3" class="narrow" aria-label="N"><select id="csx-col" style="width:auto;display:none"></select>
+      <button class="act" id="csx-zip">Download all (ZIP)</button></div>
+    <div class="ajlist" id="csx-list"></div>`,
+  wire(){
+    let parts = [], T = null;
+    const src = bigTextSource('#csx-in', '#csx-drop', '#csx-file', () => run());
+    const body = p => formatTable(T.head, p.rows, { ',':'csv', '\t':'tsv', ';':'semi', '|':'pipe' }[T.delim], { header: $('#csx-hdr').checked }) + '\n';
+    const run = () => {
+      const mode = segVal('#csx-mode', 'm');
+      T = readTable(src.text(), { delim: $('#csx-delim').value, header: $('#csx-hdr').checked });
+      fillCols('#csx-col', T.head);
+      $('#csx-n').style.display = mode === 'value' ? 'none' : ''; $('#csx-col').style.display = mode === 'value' ? '' : 'none';
+      $('#csx-info').textContent = T.head.length ? `${T.rows.length.toLocaleString('en-US')} rows · ${T.head.length} columns` : '';
+      parts = T.head.length ? splitTable(T, { mode, n: parseInt($('#csx-n').value) || 1, col: Math.max(0, T.head.indexOf($('#csx-col').value)) }) : [];
+      const ext = T.delim === '\t' ? 'tsv' : 'csv', used = new Set(), base = src.name();
+      parts.forEach(p => { let nm = `${base}-${mode === 'value' ? fileSlug(p.key) : 'part-' + p.key.padStart(String(parts.length).length, '0')}`, k = nm, i = 2; while (used.has(k)) k = `${nm}-${i++}`; used.add(k); p.file = `${k}.${ext}`; });
+      $('#csx-list').innerHTML = parts.length > 2000 ? `<p class="err">That would make ${parts.length.toLocaleString('en-US')} files — choose a bigger N or another column.</p>` :
+        parts.slice(0, 300).map((p, i) => `<div class="ajrow"><b>${i + 1}</b><span>${esc(p.file)}${mode === 'value' ? ` — ${esc(p.key)}` : ''}</span><em class="hint">${p.rows.length.toLocaleString('en-US')} row${p.rows.length === 1 ? '' : 's'}</em><button class="ghost" data-i="${i}">Download</button></div>`).join('') + (parts.length > 300 ? `<p class="hint">…and ${parts.length - 300} more in the ZIP</p>` : '');
+      $('#csx-zip').disabled = !parts.length || parts.length > 2000;
+    };
+    const go = debounced(run);
+    ['#csx-in', '#csx-n', '#csx-delim', '#csx-hdr', '#csx-col'].forEach(s => { $(s).addEventListener('input', go); $(s).addEventListener('change', go); });
+    wireSeg('#csx-mode', 'm', run);
+    $('#csx-list').addEventListener('click', e => { const b = e.target.closest('button[data-i]'); if (!b) return; const p = parts[+b.dataset.i]; saveBlob(new Blob([body(p)], { type: 'text/csv' }), p.file); });
+    $('#csx-zip').addEventListener('click', async () => { if (!parts.length) return; saveBlob(await zipBuild(parts.map(p => ({ name: p.file, data: te.encode(body(p)) }))), `${src.name()}-split.zip`); });
+    run();
+  }
+});
+
+tool({
+  id:'jsontree', name:'JSON tree viewer', group:'Data',
+  blurb:'Explore big JSON as a collapsible tree: search keys and values, click any node to copy its path (JavaScript, JSONPath or jq) or its value, and see counts by type and depth. Accepts NDJSON too.',
+  html: `
+    <div class="drop slim" id="jtv-drop">Drop a .json file, or paste below</div><input type="file" id="jtv-file" accept=".json,.ndjson,.jsonl,.txt,application/json" style="display:none">
+    <textarea id="jtv-in" spellcheck="false" style="min-height:110px">{"store":{"name":"Corner Books","open":true,"tags":["books","coffee"],"address":{"street":"1 Main St","city":"Springfield","geo":{"lat":39.78,"lng":-89.65}},"books":[{"title":"Dune","author":"Frank Herbert","price":9.99,"in stock":true},{"title":"Neuromancer","author":"William Gibson","price":8.5,"in stock":false},{"title":"Snow Crash","author":"Neal Stephenson","price":11,"in stock":true,"series":null}]}}</textarea>
+    <p class="err" id="jtv-err"></p>
+    <div class="row"><input type="search" id="jtv-q" class="wide" placeholder="Search keys and values"><button class="ghost" id="jtv-exp">Expand all</button><button class="ghost" id="jtv-col">Collapse all</button><span class="hint" id="jtv-hits"></span></div>
+    <div class="jtpath"><code id="jtv-path">data</code><div class="seg" id="jtv-ps"><button class="on" data-p="js">JavaScript</button><button data-p="jp">JSONPath</button><button data-p="jq">jq</button></div>${cpyBtn('#jtv-path', 'Copy path')}<button class="ghost" id="jtv-cv">Copy value</button></div>
+    <div class="jtree" id="jtv-tree"></div>
+    <div class="chips soc" id="jtv-stats"></div>`,
+  wire(){
+    let root, selPath = [], selVal;
+    const tree = $('#jtv-tree'), CHUNK = 200;
+    const kind = v => v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v;
+    const preview = v => { const k = kind(v); if (k === 'string'){ const s = JSON.stringify(v); return s.length > 300 ? s.slice(0, 299) + '…"' : s; } return k === 'object' ? `{${Object.keys(v).length}}` : k === 'array' ? `[${v.length}]` : String(v); };
+    const entries = v => Array.isArray(v) ? v.map((x, i) => [i, x]) : Object.entries(v);
+    const node = (key, v, path) => {
+      const el = document.createElement('div'); el.className = 'jn'; el._path = path; el._val = v;
+      const line = document.createElement('div'); line.className = 'jl';
+      const box = v !== null && typeof v === 'object', n = box ? (Array.isArray(v) ? v.length : Object.keys(v).length) : 0;
+      const tog = document.createElement('span'); tog.className = 'jtog'; tog.textContent = box && n ? '▸' : ''; line.append(tog);
+      if (key !== null){ const k = document.createElement('span'); k.className = typeof key === 'number' ? 'jk ji' : 'jk'; k.textContent = typeof key === 'number' ? key : JSON.stringify(key); line.append(k, ': '); }
+      const val = document.createElement('span'); val.className = 'jv j' + kind(v); val.textContent = box ? (Array.isArray(v) ? `Array(${n})` : `{${n} key${n === 1 ? '' : 's'}}`) : preview(v); line.append(val);
+      el.append(line); return el;
+    };
+    const kids = el => el.querySelector(':scope > .jch');
+    const renderMore = (el, upto) => {
+      let ch = kids(el); const ent = entries(el._val);
+      if (!ch){ ch = document.createElement('div'); ch.className = 'jch'; el.append(ch); ch._n = 0; }
+      const more = ch.querySelector(':scope > .jmore'); if (more) more.remove();
+      const end = Math.min(ent.length, Math.max(ch._n + CHUNK, upto + 1));
+      for (let i = ch._n; i < end; i++){ const [k, x] = ent[i]; ch.append(node(k, x, [...el._path, k])); }
+      ch._n = end;
+      if (end < ent.length){ const b = document.createElement('button'); b.className = 'ghost jmore'; b.textContent = `Show ${Math.min(CHUNK, ent.length - end)} more of ${ent.length - end}`; ch.append(b); }
+      return ch;
+    };
+    const setOpen = (el, open) => { if (!(el._val && typeof el._val === 'object')) return; if (open && !kids(el)) renderMore(el, 0); el.classList.toggle('open', open); const t = el.querySelector(':scope > .jl > .jtog'); if (t.textContent) t.textContent = open ? '▾' : '▸'; };
+    const showPath = () => { $('#jtv-path').textContent = jsonPathOf(selPath, segVal('#jtv-ps', 'p')); };
+    const select = el => { $$('.jn.sel', tree).forEach(x => x.classList.remove('sel')); el.classList.add('sel'); selPath = el._path; selVal = el._val; showPath(); };
+    /* Open every ancestor of path and return its node (rendering chunks on the way). */
+    const reveal = path => { let el = tree.firstElementChild; for (const seg of path){ setOpen(el, true); const ent = entries(el._val), i = typeof seg === 'number' ? seg : ent.findIndex(e => e[0] === seg); const ch = renderMore(el, i); el = [...ch.children].filter(x => x.classList.contains('jn'))[i]; if (!el) return null; } return el; };
+    tree.addEventListener('click', e => {
+      if (e.target.classList.contains('jmore')){ const el = e.target.closest('.jn'); renderMore(el, 0); return; }
+      const line = e.target.closest('.jl'); if (!line) return; const el = line.parentElement;
+      setOpen(el, !el.classList.contains('open'));
+      select(el);
+    });
+    const expandAll = (el, budget = { n: 3000 }) => { if (budget.n <= 0 || !(el._val && typeof el._val === 'object')) return; setOpen(el, true); budget.n--; for (const c of kids(el)?.children || []) if (c.classList.contains('jn')) expandAll(c, budget); };
+    const search = () => {
+      $$('.jn.hit', tree).forEach(x => x.classList.remove('hit'));
+      const q = $('#jtv-q').value.trim(); if (!q || root === undefined){ $('#jtv-hits').textContent = ''; return; }
+      const hits = jsonSearch(root, q); let first = null;
+      hits.slice(0, 200).forEach(p => { const el = reveal(p); if (el){ el.classList.add('hit'); first = first || el; } });
+      $('#jtv-hits').textContent = hits.length ? `${hits.length >= 500 ? '500+' : hits.length} match${hits.length === 1 ? '' : 'es'}${hits.length > 200 ? ' (first 200 opened)' : ''}` : 'no matches';
+      if (first){ select(first); first.scrollIntoView({ block: 'nearest' }); }
+    };
+    const run = text => {
+      $('#jtv-err').textContent = ''; tree.innerHTML = ''; $('#jtv-stats').innerHTML = ''; root = undefined;
+      text = text ?? $('#jtv-in').value; if (!text.trim()) return;
+      let P; try { P = parseJsonLoose(text); } catch (e){ $('#jtv-err').textContent = e.message; return; }
+      root = P.value; const top = node(null, root, []); tree.append(top); setOpen(top, true);
+      if (top._val && typeof top._val === 'object') for (const c of kids(top)?.children || []) if (c.classList.contains('jn') && entries(top._val).length <= 20) setOpen(c, true);
+      select(top);
+      const s = jsonStats(root);
+      $('#jtv-stats').innerHTML = [P.kind === 'NDJSON' ? `NDJSON · ${root.length} lines` : '', humanBytes(te.encode(text).length), `depth ${s.depth}`, `${s.objects} object${s.objects === 1 ? '' : 's'}`, `${s.arrays} array${s.arrays === 1 ? '' : 's'}`, `${s.keys} keys`, `${s.strings} strings`, `${s.numbers} numbers`, `${s.booleans} booleans`, `${s.nulls} nulls`].filter(Boolean).map(x => `<span class="chip">${x}</span>`).join('');
+      if ($('#jtv-q').value.trim()) search();
+    };
+    let big = null;
+    wireDrop('#jtv-drop', '#jtv-file', async ([f]) => { const t = await f.text(); if (t.length > 1.5e6){ big = t; $('#jtv-in').value = ''; $('#jtv-in').placeholder = `${f.name} (${humanBytes(f.size)}) is loaded — paste to replace it`; run(t); } else { big = null; $('#jtv-in').value = t; run(); } });
+    $('#jtv-in').addEventListener('input', debounced(() => { big = null; run(); }, 200));
+    $('#jtv-q').addEventListener('input', debounced(search, 200));
+    $('#jtv-exp').addEventListener('click', () => tree.firstElementChild && expandAll(tree.firstElementChild));
+    $('#jtv-col').addEventListener('click', () => { const top = tree.firstElementChild; if (!top) return; $$('.jn.open', tree).forEach(el => el !== top && setOpen(el, false)); });
+    wireSeg('#jtv-ps', 'p', showPath);
+    $('#jtv-cv').addEventListener('click', async e => { if (root === undefined) return; const ok = await copyText(JSON.stringify(selVal, null, 2) ?? 'undefined'); const b = e.target, t = b.textContent; b.textContent = ok ? 'Copied' : 'Copy failed'; setTimeout(() => b.textContent = t, 900); });
+    run(big);
+  }
+});
+
+tool({
+  id:'tablefmt', name:'Table formatter', group:'Data',
+  blurb:'Paste a table from Excel, Google Sheets, CSV, Markdown or JSON and get it back as a Markdown, ASCII or box-drawn table, HTML, LaTeX, MediaWiki, CSV or JSON — aligned, with numbers right-aligned.',
+  html: `
+    <label class="lbl" for="tbf-in">Table <span class="hint">CSV, TSV (copied from a spreadsheet), Markdown, a drawn table, or a JSON array</span></label>
+    <textarea id="tbf-in" spellcheck="false" style="min-height:120px">Planet	Moons	Diameter (km)	Ring system
+Mercury	0	4,879	no
+Earth	1	12,742	no
+Jupiter	95	139,820	yes
+Saturn	146	116,460	yes</textarea>
+    <p class="err" id="tbf-err"></p>
+    <div class="row"><span>Output as</span><select id="tbf-fmt" style="width:auto"><option value="md">Markdown</option><option value="ascii">ASCII (+---+)</option><option value="box">Box drawing (┌──┐)</option><option value="html">HTML</option><option value="latex">LaTeX</option><option value="wiki">MediaWiki</option><option value="csv">CSV</option><option value="tsv">TSV</option><option value="json">JSON</option></select></div>
+    <div class="row"><span>Align</span><div class="seg" id="tbf-al"><button class="on" data-a="auto">auto</button><button data-a="left">left</button><button data-a="center">center</button><button data-a="right">right</button></div>
+      <label class="check"><input type="checkbox" id="tbf-hdr" checked> first row is header</label><label class="check"><input type="checkbox" id="tbf-cmp"> compact Markdown</label><span class="hint" id="tbf-info"></span></div>
+    <label class="lbl" for="tbf-out">Output ${cpyBtn('#tbf-out')}</label>
+    <textarea id="tbf-out" readonly spellcheck="false" style="min-height:150px"></textarea>
+    <label class="lbl">Preview</label>
+    <div class="reftable" id="tbf-prev"></div>`,
+  wire(){
+    const run = () => {
+      $('#tbf-err').textContent = '';
+      let T; try { T = parseAnyTable($('#tbf-in').value, $('#tbf-hdr').checked); } catch (e){ $('#tbf-err').textContent = e.message; return; }
+      const fmt = $('#tbf-fmt').value, header = $('#tbf-hdr').checked;
+      $('#tbf-info').textContent = T.head.length ? `read as ${T.from} · ${T.rows.length} rows × ${T.head.length} columns` : '';
+      $('#tbf-out').value = T.head.length ? formatTable(T.head, T.rows, fmt, { header: header || fmt === 'md' || fmt === 'json', align: segVal('#tbf-al', 'a'), compact: $('#tbf-cmp').checked }) : '';
+      const al = colAligns(T.head, T.rows, segVal('#tbf-al', 'a'));
+      $('#tbf-prev').innerHTML = !T.head.length ? '' : `<table>${header ? `<thead><tr>${T.head.map((h, i) => `<th style="text-align:${al[i]}">${esc(h)}</th>`).join('')}</tr></thead>` : ''}<tbody>${T.rows.slice(0, 200).map(r => `<tr>${T.head.map((_, i) => `<td style="text-align:${al[i]}">${esc(r[i] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    };
+    $('#tbf-in').addEventListener('input', debounced(run));
+    ['#tbf-hdr', '#tbf-cmp', '#tbf-fmt'].forEach(s => $(s).addEventListener('change', run));
+    wireSeg('#tbf-al', 'a', run);
+    run();
+  }
+});
+
 /* ═══════════════════════ shell: nav, routing, search ═══════════════════════ */
-const GROUPS = ['Encode','Code','Convert','Design','Image','Time','Units','Math','Money','Ops','Crypto','Files','PDF','Media','Social','Text','Reference','Toys'];
+const GROUPS = ['Encode','Code','Convert','Data','Design','Image','Time','Units','Math','Money','Ops','Crypto','Files','PDF','Media','Social','Text','Reference','Toys'];
 const nav = $('#nav'), main = $('#main');
 
 /* pinned favorites */
@@ -18576,6 +19349,7 @@ const INTENTS = [
   ['Money and maths',            ['percent','loan','compound','tip','statistics','fraction']],
   ['Work with PDFs',             ['pdfmerge','pdfsplit','pdforganize','pdfnumbers','img2pdf','pdfmeta']],
   ['Post on social media',       ['postcheck','thread','hashtags','socialimg','socialsizes','ogmeta']],
+  ['Clean up spreadsheet data',  ['csvstudio','csvprofile','csvjoin','csvsplit','tablefmt','jsontree']],
 ];
 const toolById = id => TOOLS.find(t => t.id === id);
 /* What you last typed into a tool, read from the same saved fields that
@@ -18721,6 +19495,7 @@ function hydrate(id){
 const OUT_SEL = '.outs, textarea[readonly], input[readonly]';
 function layoutTool(sec, anchor){
   if (sec.querySelector('canvas')) return;              // games and image tools own their layout
+  if (sec.querySelector('[data-single]')) return;       // tools whose step panels need the full width
   const body = [];
   for (let n = anchor.nextElementSibling; n; n = n.nextElementSibling) body.push(n);
   if (body.length < 2) return;
@@ -19301,6 +20076,7 @@ const PIPE_OUT = {
   ws:'#ws-out', slug:'#sl-out',
 };
 const PIPE_IN = {
+  csvstudio:'#csvs-in', csvprofile:'#cpf-in', jsontree:'#jtv-in', tablefmt:'#tbf-in',
   base64:'#b64-in', url:'#url-in', entity:'#ent-in', hex:'#hx-in', b32:'#b32-in',
   uni:'#uni-in', rot:'#rot-in', gz:'#gz-in', b58:'#b58-in', bin:'#bin-in',
   jstr:'#js2-in', b85:'#b85-in', b62:'#b62-in', json:'#js-in', xor:'#xr-in',

@@ -1507,6 +1507,102 @@ t('video edit geometry: crop aspect, rotation and even sizes', async () => {
   await go('videoedit'); assert($('#ved-go'), 'export button');
 });
 
+/* ---------- data batch ---------- */
+t('readTable sniffs delimiters, pads ragged rows and keeps real widths', () => {
+  const R = (s, o) => W().readTable(s, o);
+  eq(R('a\tb,c\tz\n1\t2,3\t4').delim, '\t'); eq(R('a;b;c\n1;"2;5";3').delim, ';'); eq(R('a,b\n1,2').delim, ',');
+  const T = R('\uFEFFname,age\n"Lee, A",3\nB\n'); eq(T.head.join('|'), 'name|age'); eq(T.rows[0][0], 'Lee, A'); eq(T.rows[1].length, 2); eq(T.widths.join(), '2,1');
+  eq(R('x,y\n1,2', { header: false }).head.join('|'), 'Column 1|Column 2'); eq(R('', {}).rows.length, 0);
+  eq(W().eval('asNum')('$1,234.50'), 1234.5); eq(W().eval('asNum')('12%'), 12); assert(isNaN(W().eval('asNum')('1,23')), '1,23 is not a number'); assert(isNaN(W().eval('asNum')('n/a')), 'n/a');
+});
+t('CSV studio pipeline: tidy, replace, split, merge, filter, dedupe, sort, columns', () => {
+  const T = W().readTable('id,name,city,spend\n3, Ada  Love ,London,10\n1,Grace Hopper,NYC,200\n\n2,Ada Love,london,9\n4,Alan Turing,Paris,n/a');
+  const X = o => W().csvTransform(T, o);
+  let r = X({ trim: true, dropEmpty: true }); eq(r.rows.length, 4); eq(r.rows[0][1], 'Ada Love'); inc(r.log.join(), '1 empty row dropped');
+  r = X({ trim: true, dropEmpty: true, dedupe: 'name', dedupeCase: true }); eq(r.rows.length, 3);
+  r = X({ dropEmpty: true, dedupe: 'city', dedupeCase: true }); eq(r.rows.map(x => x[0]).join(), '3,1,4');
+  r = X({ dropEmpty: true, sortCol: 'spend', sortDir: 1 }); eq(r.rows.map(x => x[0]).join(), '2,3,1,4');
+  r = X({ dropEmpty: true, sortCol: 'spend', sortDir: -1 }); eq(r.rows.map(x => x[3]).join(), 'n/a,200,10,9');
+  r = X({ dropEmpty: true, filterCol: 'spend', filterOp: '>', filterVal: '9' }); eq(r.rows.map(x => x[0]).join(), '3,1');
+  r = X({ dropEmpty: true, filterCol: 'city', filterOp: '=', filterVal: 'LONDON' }); eq(r.rows.length, 2);
+  r = X({ dropEmpty: true, filterCol: 'name', filterOp: 'regex', filterVal: '^a' }); eq(r.rows.length, 2);
+  r = X({ trim: true, dropEmpty: true, splitCol: 'name', splitSep: ' ', splitMax: 2 }); eq(r.head.join('|'), 'id|name 1|name 2|city|spend'); eq(r.rows[1].slice(1, 3).join('|'), 'Grace|Hopper');
+  r = X({ dropEmpty: true, mergeCols: 'city, id', mergeSep: '-', mergeName: 'key' }); eq(r.head.join('|'), 'key|name|spend'); eq(r.rows[0][0], 'London-3');
+  r = X({ dropEmpty: true, find: 'a', repl: '$', icase: true, findCol: 'name' }); eq(r.rows[2][1], '$d$ Love'); inc(r.log.join(), '7 replacements');
+  r = X({ dropEmpty: true, find: '(\\w+) (\\w+)', repl: '$2, $1', regex: true, findCol: 'name' }); eq(r.rows[1][1], 'Hopper, Grace');
+  r = X({ dropEmpty: true, keep: 'spend, 2, nope' }); eq(r.head.join('|'), 'spend|name'); inc(r.log.join(), 'no column "nope"');
+  let msg = ''; try { X({ find: '(', regex: true }); } catch (e){ msg = e.message; } assert(msg, 'bad regex throws');
+});
+t('table formatter: Markdown, ASCII, box, HTML, LaTeX, wiki and JSON', () => {
+  const F = (f, o) => W().formatTable(['Name', 'Qty'], [['A|b', '5'], ['Zoë', '120']], f, o);
+  eq(F('md'), '| Name | Qty |\n| ---- | --: |\n| A\\|b |   5 |\n| Zoë  | 120 |');
+  eq(F('md', { compact: true, align: 'left' }).split('\n')[1], '| --- | --- |');
+  eq(F('ascii'), '+------+-----+\n| Name | Qty |\n+------+-----+\n| A|b  |   5 |\n| Zoë  | 120 |\n+------+-----+');
+  inc(F('box'), '┌──────┬─────┐'); inc(F('box'), '├──────┼─────┤');
+  inc(F('html'), '<td style="text-align:right">120</td>'); inc(W().formatTable(['x'], [['<b>']], 'html'), '&lt;b&gt;');
+  eq(W().formatTable(['a_b', 'c'], [['50%', '#1']], 'latex', { align: 'left' }), '\\begin{tabular}{|l|l|}\n  \\hline\n  a\\_b & c \\\\\n  \\hline\n  50\\% & \\#1 \\\\\n  \\hline\n\\end{tabular}');
+  inc(F('wiki'), '| A&#124;b ||'); eq(JSON.parse(F('json'))[1].Qty, 120); eq(JSON.parse(W().formatTable(['zip'], [['02134']], 'json'))[0].zip, '02134');
+  eq(W().formatTable(['a', 'b'], [['1,2', 'x"y']], 'csv'), 'a,b\n"1,2","x""y"');
+  eq(W().eval('cellW')('日本'), 4); eq(W().eval('cellW')('ab'), 2);
+  const P = s => W().parseAnyTable(s);
+  let T = P('| a | b |\n|---|:-:|\n| 1 | x\\|y |'); eq(T.from, 'Markdown'); eq(T.rows[0][1], 'x|y');
+  T = P(F('box')); eq(T.from, 'drawn table'); eq(T.rows[1].join(), 'Zoë,120');
+  T = P('[{"a":1,"b":{"c":2}},{"a":3,"d":null}]'); eq(T.head.join(), 'a,b,d'); eq(T.rows[0][1], '{"c":2}'); eq(T.rows[1][2], '');
+  T = P('{"x":{"n":1},"y":{"n":2}}'); eq(T.head.join(), 'key,n'); eq(T.rows[1].join(), 'y,2');
+  T = P('a\tb\n1\t2'); eq(T.from, 'TSV');
+});
+t('CSV profile flags ragged rows, bad values, dup headers and mangled IDs', () => {
+  const T = W().readTable('id,email,id,amount,phone\n1,a@x.com,1,10,4.47E+11\n2,bad-email,2,12,4.47E+11\n3,c@y.org,3,x,447123\n3,c@y.org,3,x,447123\n4,d@z.io\n');
+  const P = W().profileTable(T), txt2 = P.issues.map(i => i.text).join('\n');
+  inc(txt2, 'Header “id” appears 2 times'); inc(txt2, '1 row has a different number of fields'); inc(txt2, 'row 5');
+  inc(txt2, '“email”: 1 value does not look like an email address (row 2)'); inc(txt2, '1 duplicate row'); inc(txt2, '1.2E+15');
+  eq(P.cols[0].type, 'integer'); eq(P.cols[0].min, 1); eq(P.cols[0].max, 4); eq(P.cols[3].type, 'text');
+  const A = W().aggregate(W().readTable('k,v\nb,1\na,2\nb,3\n,4'), 0, 1, 'sum'); eq(JSON.stringify(A.pts), '[["b",4],["(blank)",4],["a",2]]');
+  const D = W().aggregate(W().readTable('d,v\n2024-03-01,1\n2024-01-01,2\n2024-02-01,3'), 0, 1, 'avg'); assert(D.ordered, 'dates are ordered'); eq(D.pts.map(p => p[0]).join(), '2024-01-01,2024-02-01,2024-03-01');
+  const many = W().readTable('c\n' + Array.from({ length: 40 }, (_, i) => 'v' + (i % 30)).join('\n')); const M = W().aggregate(many, 0, -1, 'count', 25); eq(M.pts.length, 25); eq(M.folded, 6); inc(M.pts[24][0], 'Other');
+});
+t('join, anti-join, append and split', () => {
+  const A = W().readTable('id,name\n1,Ada\n2,Grace\n3,Alan\n'), B = W().readTable('ID,name,team\n1,X,red\n1,Y,blue\n4,Z,green');
+  let r = W().joinTables(A, B, { mode: 'inner', ka: 0, kb: 0 }); eq(r.head.join('|'), 'id|name|name (B)|team'); eq(r.rows.length, 2);
+  r = W().joinTables(A, B, { mode: 'left' }); eq(r.rows.length, 4); eq(r.rows[3].join('|'), '3|Alan||');
+  r = W().joinTables(A, B, { mode: 'full' }); eq(r.rows.length, 5); eq(r.rows[4].join('|'), '4||Z|green'); inc(r.stats, '1 B rows unmatched');
+  r = W().joinTables(A, B, { mode: 'anti' }); eq(r.rows.map(x => x[1]).join(), 'Grace,Alan');
+  r = W().joinTables(A, B, { mode: 'append' }); eq(r.head.join('|'), 'id|name|ID|team'); eq(r.rows.length, 6); eq(r.rows[3].join('|'), '|X|1|red');
+  const C = W().joinTables(W().readTable('k\nAB'), W().readTable('k,v\nab,1'), { mode: 'inner', icase: true }); eq(C.rows.length, 1);
+  const T = W().readTable('c,v\nx,1\ny,2\nx,3\n\nz,4\ny,5');
+  eq(W().splitTable(T, { mode: 'rows', n: 2 }).map(p => p.rows.length).join(), '2,2,1');
+  eq(W().splitTable(T, { mode: 'files', n: 2 }).map(p => p.rows.length).join(), '3,2');
+  eq(W().splitTable(T, { mode: 'value', col: 0 }).map(p => p.key + p.rows.length).join(), 'x2,y2,z1');
+  eq(W().eval('fileSlug')('São Paulo / BR'), 'Sao-Paulo-BR');
+});
+t('JSON tree helpers: paths, stats, search, NDJSON, error positions', () => {
+  const P = (p, s) => W().jsonPathOf(p, s), path = ['store', 'in stock', 0, 'a'];
+  eq(P(path, 'js'), 'data.store["in stock"][0].a'); eq(P(path, 'jp'), "$.store['in stock'][0].a"); eq(P(path, 'jq'), '.store["in stock"][0].a');
+  eq(P([], 'jq'), '.'); eq(P([2, 'x'], 'jq'), '.[2].x'); eq(P(["it's"], 'jp'), "$['it\\'s']");
+  const v = { a: [1, 'two', null, { b: true }], c: { hello: 'World' } }, s = W().jsonStats(v);
+  eq(`${s.objects},${s.arrays},${s.strings},${s.numbers},${s.booleans},${s.nulls},${s.keys},${s.depth}`, '3,1,2,1,1,1,4,4');
+  eq(JSON.stringify(W().jsonSearch(v, 'WOR')), '[["c","hello"]]'); eq(JSON.stringify(W().jsonSearch(v, 'hel')), '[["c","hello"]]'); eq(W().jsonSearch(v, 'zzz').length, 0);
+  eq(W().parseJsonLoose('{"a":1}\n{"a":2}').kind, 'NDJSON');
+  let msg = ''; try { W().parseJsonLoose('{\n  "a": 1,\n  oops\n}'); } catch (e){ msg = e.message; } inc(msg, 'line 3');
+});
+t('data tools work end to end in the UI', async () => {
+  await go('csvstudio'); await wait(250);
+  inc(txt('#csvs-log'), '8 rows out'); inc(txt('#csvs-log'), '1 duplicate removed'); eq($$('#csvs-prev tbody tr').length, 8);
+  $('#csvs-sort').value = 'spend'; $('#csvs-sort').dispatchEvent(new Event('change')); $('#csvs-dir button[data-d="-1"]').click(); await wait(250);
+  eq($('#csvs-prev tbody tr td:nth-child(2)').textContent, 'Margaret Hamilton');
+  $('#csvs-fmt button[data-f="json"]').click(); await wait(50); eq(JSON.parse($('#csvs-out').value).length, 8);
+  await go('csvprofile'); await wait(250); inc(txt('#cpf-iss'), 'duplicate row'); eq($$('#cpf-cols tbody tr').length, 7); assert($('#cpf-cv').width > 100, 'chart drawn'); inc(txt('#cpf-note'), 'Rows per plan');
+  await go('csvjoin'); await wait(250); eq($('#cjn-ka').value, 'customer'); inc(txt('#cjn-log'), '3 of 4 A rows matched');
+  $('#cjn-mode button[data-m="anti"]').click(); await wait(50); inc(txt('#cjn-log'), '1 of 4 A rows have no match');
+  await go('csvsplit'); await wait(250); eq($$('#csx-list .ajrow').length, 3);
+  $('#csx-mode button[data-m="value"]').click(); $('#csx-col').value = 'plan'; $('#csx-col').dispatchEvent(new Event('change')); await wait(250); inc(txt('#csx-list'), 'data-Team.csv');
+  await go('jsontree'); await wait(250); eq($('#jtv-path').textContent, 'data');
+  set('#jtv-q', 'gibson'); await wait(350); inc(txt('#jtv-hits'), '1 match'); eq($('#jtv-path').textContent, 'data.store.books[1].author');
+  $('#jtv-ps button[data-p="jq"]').click(); eq($('#jtv-path').textContent, '.store.books[1].author');
+  set('#jtv-in', '{"a":'); await wait(350); inc(txt('#jtv-err'), 'JSON');
+  await go('tablefmt'); await wait(100); inc($('#tbf-out').value, '| Jupiter |'); inc(txt('#tbf-info'), 'TSV');
+  $('#tbf-fmt').value = 'box'; $('#tbf-fmt').dispatchEvent(new Event('change')); inc($('#tbf-out').value, '┌');
+});
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */
