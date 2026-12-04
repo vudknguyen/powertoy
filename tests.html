@@ -1367,6 +1367,41 @@ t('meta tag generator escapes values and warns on lengths', async () => {
   set('#og-d', 'x'.repeat(200)); inc(txt('#og-warn'), 'description is 200 chars'); set('#og-i', 'http://a/b.png'); inc(txt('#og-warn'), 'absolute https');
 });
 
+/* ---------- image batch 2 ---------- */
+t('image effects produce the expected pixels', async () => {
+  const FX = W().eval('FX'), d = new Uint8ClampedArray([0,0,0,255, 255,255,255,255, 100,150,200,255, 30,30,30,128]), run = k => [...FX[k].run(d, 2, 2, FX[k].p)];
+  eq(run('posterize').slice(8, 12).join(), '85,170,170,255'); eq(run('solarize').slice(8, 12).join(), '100,105,55,255'); eq(run('threshold').slice(8, 11).join(), '255,255,255');
+  eq(run('duotone').slice(0, 3).join(), '30,27,75'); eq(run('duotone').slice(4, 7).join(), '251,191,36'); eq(run('gamma')[4], 255); eq(run('gamma')[0], 0);
+  for (const k of Object.keys(FX)) eq(run(k)[15], 128);
+  const g = new Uint8ClampedArray(64 * 4); for (let i = 0; i < 64; i++){ g.fill(i < 32 ? 0 : 255, i * 4, i * 4 + 3); g[i * 4 + 3] = 255; } const e = FX.edges.run(g, 8, 8, { inv:false }); assert(e[3 * 8 * 4] > 200 && e[4 * 8 * 4] > 200 && e[0] === 0 && e[7 * 8 * 4] === 0, 'edge found at the boundary');
+  const gray = new Uint8ClampedArray(16 * 16 * 4).fill(128); for (let i = 3; i < gray.length; i += 4) gray[i] = 255; const dt = FX.threshold.run(gray, 16, 16, { t:128, dither:true }); let on = 0; for (let i = 0; i < dt.length; i += 4) on += dt[i] === 255; assert(on > 100 && on < 160, 'dither ~50%: ' + on);
+  await go('imgfx'); set('#fx-e', 'halftone'); assert($('#fx-cell'), 'effect options render');
+});
+t('background keying respects flood fill and ink alpha', async () => {
+  const w = 5, h = 5, d = new Uint8ClampedArray(w * h * 4).fill(255); for (let y = 1; y < 4; y++) for (let x = 1; x < 4; x++) if (!(x === 2 && y === 2)){ const i = (y * w + x) * 4; d[i] = 200; d[i + 1] = d[i + 2] = 0; }
+  const a = W().keyOut(d.slice(), w, h, { rgb:[255,255,255], tol:10, soft:0, flood:true }), b = W().keyOut(d.slice(), w, h, { rgb:[255,255,255], tol:10, soft:0, flood:false });
+  eq(a[3], 0); eq(a[(2 * w + 2) * 4 + 3], 255); eq(a[(w + 1) * 4 + 3], 255); eq(b[(2 * w + 2) * 4 + 3], 0);
+  eq([...W().inkExtract(new Uint8ClampedArray([0,0,0,255, 255,255,255,255, 140,140,140,255]), { t:170, soft:50, color:'#ff0000' })].join(), '255,0,0,255,255,0,0,0,255,0,0,153');
+  eq(JSON.stringify(W().alphaBounds(new Uint8ClampedArray([0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,255]), 2, 2)), '{"x":1,"y":1,"w":1,"h":1}');
+  await go('bgremove'); await wait(50); inc(txt('#bg-info'), '80% transparent'); $('#bg-m [data-m=ink]').click(); $('#bg-trim').click(); rx(txt('#bg-info'), /^\d+ × \d+ · 9\d% transparent/);
+});
+t('frame tool clips to a circle and adds borders', async () => {
+  await go('imgframe'); $('#frm-sh [data-s=circle]').click(); const c = $('#frm-cv'), x = c.getContext('2d');
+  eq(c.width, c.height); eq(x.getImageData(2, 2, 1, 1).data[3], 0); eq(x.getImageData(c.width / 2, c.height / 2, 1, 1).data[3], 255);
+  const w0 = c.width; set('#frm-b', '40'); assert(c.width > w0, 'border grows the canvas');
+});
+t('text on image: caption bar grows the canvas', async () => {
+  await go('textimg'); const h0 = $('#tx-cv').height; $('#tx-m [data-m=bottom]').click(); assert($('#tx-cv').height > h0, 'caption adds height'); eq($('#tx-cv').width, 960);
+});
+t('QR builders make standard payloads', async () => {
+  const q = W().eval('qrPayload');
+  eq(q('wifi', { ssid:'My;Net', pass:'a"b', sec:'wpa', hid:'yes' }), 'WIFI:T:WPA;S:My\\;Net;P:a\\"b;H:true;;'); eq(q('wifi', { ssid:'Open', pass:'x', sec:'nopass', hid:'' }), 'WIFI:T:nopass;S:Open;;');
+  eq(q('email', { to:'a@b.c', sub:'Hi there', body:'' }), 'mailto:a@b.c?subject=Hi%20there'); eq(q('geo', { lat:'1.5', lon:'-2' }), 'geo:1.5,-2'); eq(q('tel', { to:'+1 (555) 0100' }), 'tel:+15550100');
+  inc(q('vcard', { fn:'Ada', ln:'Lovelace', org:'A, B', title:'', tel:'', email:'', url:'' }), 'N:Lovelace;Ada;;;\nFN:Ada Lovelace\nORG:A\\, B'); inc(q('event', { sum:'Lunch', start:'2027-01-15 12:30', end:'2027-01-15 13:30', loc:'' }), 'DTSTART:20270115T123000');
+  await go('qr'); set('#qr-k', 'wifi'); eq(val('#qr-in'), 'WIFI:T:WPA;S:Office Guest;P:correct horse battery;;'); set('#qr-f-ssid', 'Lab'); inc(val('#qr-in'), 'S:Lab;'); inc(txt('#qr-meta'), 'version');
+  set('#qr-k', 'text'); eq(val('#qr-in'), 'https://example.com');
+});
+
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */

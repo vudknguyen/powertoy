@@ -6330,9 +6330,11 @@ tool({
 /* ── qr code ───────────────────────────────────────────────── */
 tool({
   id:'qr', name:'QR code', group:'Encode',
-  blurb:'Text or URL to a scannable QR code — a from-scratch encoder, byte mode, error-correction level M, versions 1–10 (up to ~210 characters).',
+  blurb:'Text, a URL, Wi-Fi login, contact card, email, SMS, location or calendar event to a scannable QR code — a from-scratch encoder, byte mode, error-correction level M, versions 1–10 (up to ~210 characters).',
   html: `
-    <label class="lbl">Content</label>
+    <div class="row"><label class="check">make a <select id="qr-k" style="width:auto"></select></label></div>
+    <div class="fields" id="qr-f"></div>
+    <label class="lbl" for="qr-in">Content</label>
     <textarea id="qr-in" spellcheck="false" style="min-height:64px">https://example.com</textarea>
     <div class="row" style="margin-top:.6rem">
       <label class="check">scale <input type="number" id="qr-px" value="6" min="2" max="16" style="width:4rem"></label>
@@ -6359,6 +6361,9 @@ tool({
     };
     inp.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 150); });
     $('#qr-px').addEventListener('change', run);
+    const kSel = $('#qr-k'); kSel.innerHTML = Object.entries(QR_KINDS).map(([k, o]) => `<option value="${k}">${o.l}</option>`).join('');
+    const build = () => { const k = kSel.value; if (k === 'text') return; const v = Object.fromEntries(QR_KINDS[k].f.map(([n]) => [n, $('#qr-f-' + n).value.trim()])); inp.value = qrPayload(k, v); run(); };
+    kSel.addEventListener('change', () => { const k = kSel.value; $('#qr-f').innerHTML = QR_KINDS[k].f.map(([n, l, d]) => fld('qr-f-' + n, l, d).replace(' inputmode="decimal"', '')).join(''); $$('#qr-f input').forEach(i => i.addEventListener('input', build)); inp.readOnly = k !== 'text'; if (k === 'text'){ inp.value = 'https://example.com'; run(); } else build(); });
     dl.addEventListener('click', () => {
       const a = document.createElement('a');
       a.href = cv.toDataURL('image/png'); a.download = 'qr.png'; a.click();
@@ -17098,7 +17103,7 @@ tool({
     <div class="row"><select id="smi-sz" style="width:auto" aria-label="Size">${Object.entries(SOCIAL_SIZES).map(([k, [w, h, l]]) => `<option value="${k}">${l} — ${w}×${h}</option>`).join('')}</select>
       <select id="smi-th" style="width:auto" aria-label="Theme">${Object.keys(SI_THEMES).map(k => `<option>${k}</option>`).join('')}</select>
       <select id="smi-ly" style="width:auto" aria-label="Layout"><option value="left">left aligned</option><option value="center">centred</option><option value="quote">quote card</option><option value="top">top aligned</option></select><label class="check"><input type="checkbox" id="smi-serif"> serif</label></div>
-    <div class="fields">${fld('smi-k','Kicker','NEW RELEASE')}${fld('smi-a','Author / handle','@powertoy')}</div>
+    <div class="fields">${fld('smi-k','Kicker','NEW RELEASE').replace(' inputmode="decimal"', '')}${fld('smi-a','Author / handle','@powertoy').replace(' inputmode="decimal"', '')}</div>
     <label class="lbl" for="smi-t">Title</label><textarea id="smi-t" style="min-height:60px">Hundreds of tools. One file. Nothing uploaded.</textarea>
     <label class="lbl" for="smi-s">Subtitle</label><input id="smi-s" type="text" value="PDFs, images, audio, calculators and more — all offline.">
     <div class="row"><button class="ghost" id="smi-bgb">Background photo</button><input type="file" id="smi-bg" accept="image/*" style="display:none">${rng('smi-dim','Darken photo',0,90,45,1,'%')}<button class="ghost" id="smi-lgb">Logo</button><input type="file" id="smi-lg" accept="image/*" style="display:none"></div>
@@ -17158,7 +17163,7 @@ tool({
   id:'ogmeta', name:'Meta & Open Graph tags', group:'Social',
   blurb:'Write the title, description and share image once and get the HTML meta, Open Graph and Twitter Card tags — with previews of how the link looks in Google, on X and on LinkedIn/Facebook/Slack.',
   html: `
-    <div class="fields">${fld('og-t','Title','Powertoy — offline developer tools')}${fld('og-u','Page URL','https://example.com/powertoy')}${fld('og-i','Image URL (1200×630)','https://example.com/og.png')}${fld('og-s','Site name','Powertoy')}${fld('og-x','X / Twitter handle','@powertoy')}${fsel('og-ty','Type',[['website','website'],['article','article'],['product','product'],['profile','profile']],'website')}</div>
+    <div class="fields txtf">${fld('og-t','Title','Powertoy — offline developer tools')}${fld('og-u','Page URL','https://example.com/powertoy')}${fld('og-i','Image URL (1200×630)','https://example.com/og.png')}${fld('og-s','Site name','Powertoy')}${fld('og-x','X / Twitter handle','@powertoy')}${fsel('og-ty','Type',[['website','website'],['article','article'],['product','product'],['profile','profile']],'website')}</div>
     <label class="lbl" for="og-d">Description</label><textarea id="og-d" style="min-height:60px">Hundreds of tools in one HTML file — PDFs, images, audio, calculators, encoders. Works offline; nothing is uploaded.</textarea>
     <div class="chips soc" id="og-warn"></div>
     <div class="ogprev">
@@ -17179,9 +17184,284 @@ tool({
       const w = []; if (t.length > 60) w.push(`title is ${t.length} chars — Google shows about 60`); if (d.length > 160) w.push(`description is ${d.length} chars — about 155 show`); if (d.length < 50) w.push('description is short'); if (img && !/^https:\/\//.test(img)) w.push('og:image should be an absolute https URL'); if (u && !/^https?:\/\//.test(u)) w.push('URL should be absolute');
       $('#og-warn').innerHTML = w.map(x => `<span class="chip warn">⚠ ${esc(x)}</span>`).join('') || '<span class="chip ok">✓ lengths look good</span>';
     };
+    $$('#tool-ogmeta .txtf input').forEach(i => i.removeAttribute('inputmode'));
     onAny(['og-t','og-u','og-i','og-s','og-x','og-ty','og-d'], run);
   }
 });
+
+/* ═══════════════════════ image batch 2: effects, keying, frames, text ═══════════════════════ */
+const lumaOf = (d, i) => .2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2];
+/* Every effect takes RGBA ImageData-like {data,width,height} and returns a
+   new Uint8ClampedArray, so they can be mixed with the original. */
+const FX = {
+  duotone: { p:{ a:'#1e1b4b', b:'#fbbf24' }, run(d, w, h, p){ const A = hexRgb(p.a), B = hexRgb(p.b), o = new Uint8ClampedArray(d); for (let i = 0; i < d.length; i += 4){ const t = lumaOf(d, i) / 255; for (let c = 0; c < 3; c++) o[i + c] = A[c] + (B[c] - A[c]) * t; } return o; } },
+  posterize: { p:{ n:4 }, run(d, w, h, p){ const n = Math.max(2, p.n), s = 255 / (n - 1), o = new Uint8ClampedArray(d); for (let i = 0; i < d.length; i++) if ((i & 3) !== 3) o[i] = Math.round(Math.round(d[i] / s) * s); return o; } },
+  threshold: { p:{ t:128, dither:false }, run(d, w, h, p){
+    const o = new Uint8ClampedArray(d), g = new Float32Array(w * h); for (let i = 0; i < g.length; i++) g[i] = lumaOf(d, i * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){ const k = y * w + x, v = g[k] < p.t ? 0 : 255;
+      if (p.dither){ const e = g[k] - v; if (x + 1 < w) g[k + 1] += e * 7 / 16; if (y + 1 < h){ if (x) g[k + w - 1] += e * 3 / 16; g[k + w] += e * 5 / 16; if (x + 1 < w) g[k + w + 1] += e / 16; } }
+      o[k * 4] = o[k * 4 + 1] = o[k * 4 + 2] = v; }
+    return o; } },
+  emboss: { p:{ s:1 }, run(d, w, h, p){ return convolve(d, w, h, [-2, -1, 0, -1, 1, 1, 0, 1, 2].map((v, i) => i === 4 ? 1 : v * p.s), 0, true); } },
+  edges: { p:{ inv:true }, run(d, w, h, p){
+    const g = new Float32Array(w * h), o = new Uint8ClampedArray(d.length); for (let i = 0; i < g.length; i++) g[i] = lumaOf(d, i * 4);
+    const at = (x, y) => g[Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){ const gx = at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1) - at(x - 1, y - 1) - 2 * at(x - 1, y) - at(x - 1, y + 1), gy = at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1) - at(x - 1, y - 1) - 2 * at(x, y - 1) - at(x + 1, y - 1);
+      let m = Math.min(255, Math.hypot(gx, gy)); if (p.inv) m = 255 - m; const k = (y * w + x) * 4; o[k] = o[k + 1] = o[k + 2] = m; o[k + 3] = d[k + 3]; }
+    return o; } },
+  sketch: { p:{ r:6 }, run(d, w, h, p){
+    const g = new Uint8ClampedArray(d.length); for (let i = 0; i < d.length; i += 4){ g[i] = g[i + 1] = g[i + 2] = 255 - lumaOf(d, i); g[i + 3] = 255; }
+    boxBlur(g, w, h, Math.max(1, p.r * Math.max(w, h) / 1000)); const o = new Uint8ClampedArray(d);
+    for (let i = 0; i < d.length; i += 4){ const base = lumaOf(d, i), bl = g[i], v = bl >= 255 ? 255 : Math.min(255, base * 255 / (255 - bl)); o[i] = o[i + 1] = o[i + 2] = v; }
+    return o; } },
+  halftone: { p:{ cell:8, angle:45, color:false }, run(d, w, h, p){
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
+    const cell = Math.max(3, p.cell), chans = p.color ? [[0, 'rgba(0,255,255,1)', 15], [1, 'rgba(255,0,255,1)', 75], [2, 'rgba(255,255,0,1)', 0], [3, '#000', 45]] : [[3, '#000', p.angle]];
+    x.globalCompositeOperation = 'multiply';
+    for (const [ch, col, ang] of chans){ const a = ang * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), R = Math.hypot(w, h); x.fillStyle = col;
+      for (let v = -R; v < R; v += cell) for (let u = -R; u < R; u += cell){ const px = u * ca - v * sa + w / 2, py = u * sa + v * ca + h / 2; if (px < -cell || py < -cell || px > w + cell || py > h + cell) continue;
+        const sx = Math.min(w - 1, Math.max(0, px | 0)), sy = Math.min(h - 1, Math.max(0, py | 0)), i = (sy * w + sx) * 4, r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255, k = 1 - Math.max(r, g, b);
+        const ink = ch === 3 ? (p.color ? k : 1 - lumaOf(d, i) / 255) : k >= 1 ? 0 : (1 - [r, g, b][ch] - k) / (1 - k) * (1 - k * .5);
+        if (ink > .02){ x.beginPath(); x.arc(px, py, cell * .5 * Math.SQRT2 * Math.sqrt(ink), 0, 7); x.fill(); } } }
+    const o = x.getImageData(0, 0, w, h).data; for (let i = 3; i < o.length; i += 4) o[i] = d[i]; return o; } },
+  grain: { p:{ amt:30, mono:true, seed:7 }, run(d, w, h, p){ const R = mulberry(p.seed), o = new Uint8ClampedArray(d); for (let i = 0; i < d.length; i += 4){ const n = (R() + R() + R() - 1.5) * p.amt * 1.4; for (let c = 0; c < 3; c++) o[i + c] = d[i + c] + (p.mono ? n : (R() + R() + R() - 1.5) * p.amt * 1.4); } return o; } },
+  solarize: { p:{ t:128 }, run(d, w, h, p){ const o = new Uint8ClampedArray(d); for (let i = 0; i < d.length; i++) if ((i & 3) !== 3 && d[i] > p.t) o[i] = 255 - d[i]; return o; } },
+  gamma: { p:{ g:1.6 }, run(d, w, h, p){ const lut = new Uint8ClampedArray(256); for (let v = 0; v < 256; v++) lut[v] = 255 * Math.pow(v / 255, 1 / p.g); const o = new Uint8ClampedArray(d); for (let i = 0; i < d.length; i++) if ((i & 3) !== 3) o[i] = lut[d[i]]; return o; } },
+  oil: { p:{ r:3, levels:20 }, run(d, w, h, p){
+    const o = new Uint8ClampedArray(d), r = Math.max(1, p.r), L = p.levels, cnt = new Int32Array(L), sr = new Int32Array(L), sg = new Int32Array(L), sb = new Int32Array(L);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){ cnt.fill(0); sr.fill(0); sg.fill(0); sb.fill(0);
+      for (let dy = -r; dy <= r; dy++){ const yy = y + dy; if (yy < 0 || yy >= h) continue; for (let dx = -r; dx <= r; dx++){ const xx = x + dx; if (xx < 0 || xx >= w) continue; const i = (yy * w + xx) * 4, b = Math.min(L - 1, lumaOf(d, i) * L / 256 | 0); cnt[b]++; sr[b] += d[i]; sg[b] += d[i + 1]; sb[b] += d[i + 2]; } }
+      let m = 0; for (let b = 1; b < L; b++) if (cnt[b] > cnt[m]) m = b; const k = (y * w + x) * 4; o[k] = sr[m] / cnt[m]; o[k + 1] = sg[m] / cnt[m]; o[k + 2] = sb[m] / cnt[m]; }
+    return o; } },
+};
+function mulberry(a){ return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function convolve(d, w, h, k, bias = 0, keepAlpha = true){
+  const o = new Uint8ClampedArray(d.length);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){ const q = (y * w + x) * 4; for (let c = 0; c < 3; c++){ let s = bias, n = 0;
+    for (let ky = -1; ky <= 1; ky++) for (let kx = -1; kx <= 1; kx++){ const yy = Math.min(h - 1, Math.max(0, y + ky)), xx = Math.min(w - 1, Math.max(0, x + kx)); s += d[(yy * w + xx) * 4 + c] * k[n++]; }
+    o[q + c] = s; } o[q + 3] = keepAlpha ? d[q + 3] : 255; }
+  return o;
+}
+const FX_UI = { duotone:['Duotone', `<label class="check">shadows <input type="color" id="fx-a" value="#1e1b4b"></label><label class="check">highlights <input type="color" id="fx-b" value="#fbbf24"></label>`], posterize:['Posterize', rng('fx-n','Levels',2,16,4)], threshold:['Black & white (threshold)', rng('fx-t','Threshold',1,254,128) + `<label class="check"><input type="checkbox" id="fx-dither"> dither</label>`],
+  emboss:['Emboss', rng('fx-s','Strength',1,4,1)], edges:['Edge detect', `<label class="check"><input type="checkbox" id="fx-inv" checked> dark lines on white</label>`], sketch:['Pencil sketch', rng('fx-r','Softness',1,20,6)], halftone:['Halftone', rng('fx-cell','Dot size',3,40,8,1,'px') + rng('fx-angle','Angle',0,90,45,1,'°') + `<label class="check"><input type="checkbox" id="fx-color"> CMYK colour</label>`],
+  grain:['Film grain', rng('fx-amt','Amount',0,100,30) + `<label class="check"><input type="checkbox" id="fx-mono" checked> monochrome</label>`], solarize:['Solarize', rng('fx-t2','Threshold',0,255,128)], gamma:['Gamma', rng('fx-g','Gamma ×10',2,40,16)], oil:['Oil paint', rng('fx-or','Brush',1,6,3)] };
+tool({
+  id:'imgfx', name:'Image effects', group:'Image',
+  blurb:'Duotone, posterize, black & white with dithering, emboss, edge detect, pencil sketch, halftone dots (mono or CMYK), film grain, solarize, gamma and oil paint — with a strength slider to blend back the original.',
+  html: `
+    ${imgDrop('fx')}
+    <div class="row"><select id="fx-e" style="width:auto" aria-label="Effect">${Object.entries(FX_UI).map(([k, [l]]) => `<option value="${k}">${l}</option>`).join('')}</select>${rng('fx-mix','Strength',0,100,100,1,'%')}</div>
+    <div class="row" id="fx-opts"></div>
+    <div class="pv checker imgpv"><canvas id="fx-cv"></canvas></div>
+    <div class="row">${fmtSel('fx')}<button class="act" id="fx-save">Download</button><span class="hint" id="fx-info">hold the preview to see the original</span></div>`,
+  wire(){
+    let src = sampleImage(), name = 'sample'; const cv = $('#fx-cv'); pvFit(cv);
+    const params = e => ({ duotone:() => ({ a:$('#fx-a').value, b:$('#fx-b').value }), posterize:() => ({ n:rv('fx-n') }), threshold:() => ({ t:rv('fx-t'), dither:$('#fx-dither').checked }), emboss:() => ({ s:rv('fx-s') }), edges:() => ({ inv:$('#fx-inv').checked }), sketch:() => ({ r:rv('fx-r') }),
+      halftone:() => ({ cell:rv('fx-cell') * Math.max(1, (src.naturalWidth || src.width) / 800), angle:rv('fx-angle'), color:$('#fx-color').checked }), grain:() => ({ amt:rv('fx-amt'), mono:$('#fx-mono').checked, seed:7 }), solarize:() => ({ t:rv('fx-t2') }), gamma:() => ({ g:rv('fx-g') / 10 }), oil:() => ({ r:rv('fx-or'), levels:20 }) })[e]();
+    const render = (orig = false) => {
+      const w = src.naturalWidth || src.width, h = src.naturalHeight || src.height; cv.width = w; cv.height = h; const x = cv.getContext('2d'); x.clearRect(0, 0, w, h); x.drawImage(src, 0, 0); if (orig) return;
+      const id = x.getImageData(0, 0, w, h), e = $('#fx-e').value, out = FX[e].run(id.data, w, h, params(e)), m = rv('fx-mix') / 100;
+      if (m < 1) for (let i = 0; i < out.length; i++) out[i] = id.data[i] + (out[i] - id.data[i]) * m;
+      id.data.set(out); x.putImageData(id, 0, 0);
+    };
+    let t = 0; const later = () => { clearTimeout(t); t = setTimeout(render, 40); };
+    const opts = () => { $('#fx-opts').innerHTML = FX_UI[$('#fx-e').value][1]; $$('#fx-opts input').forEach(i => { i.addEventListener('input', () => { const o = $('#' + i.id + '-o'); if (o) o.textContent = i.value + o.textContent.replace(/^-?[\d.]+/, ''); later(); }); i.addEventListener('change', later); }); render(); };
+    $('#fx-e').addEventListener('change', opts); wireRng(['fx-mix'], later);
+    ['pointerdown','pointerup','pointerleave'].forEach(ev => cv.addEventListener(ev, e => render(e.type === 'pointerdown')));
+    wireImgIn('fx', 'imgfx', ({ img, name: n }) => { src = img; name = n; render(); });
+    $('#fx-save').addEventListener('click', () => saveCanvas(cv, $('#fx-fmt').value, `${name}-${$('#fx-e').value}`));
+    opts();
+  }
+});
+
+/* ── Background / ink removal ───────────────────────────────── */
+/* Alpha from colour distance: fully clear below tol, fully kept above
+   tol+soft. With `flood`, only pixels connected to the border are keyed,
+   so a white shirt in the middle of a white-background photo survives. */
+function keyOut(d, w, h, { rgb, tol = 40, soft = 20, flood = true, despill = false }){
+  const n = w * h, dist = new Float32Array(n), [R, G, B] = rgb;
+  for (let i = 0; i < n; i++){ const k = i * 4, dr = d[k] - R, dg = d[k + 1] - G, db = d[k + 2] - B; dist[i] = Math.sqrt(.3 * dr * dr + .59 * dg * dg + .11 * db * db); }
+  let reach = null;
+  if (flood){ reach = new Uint8Array(n); const st = []; const lim = tol + soft;
+    for (let x = 0; x < w; x++){ st.push(x, (h - 1) * w + x); } for (let y = 0; y < h; y++){ st.push(y * w, y * w + w - 1); }
+    while (st.length){ const i = st.pop(); if (reach[i] || dist[i] > lim) continue; reach[i] = 1; const x = i % w; if (x > 0) st.push(i - 1); if (x < w - 1) st.push(i + 1); if (i >= w) st.push(i - w); if (i < n - w) st.push(i + w); } }
+  for (let i = 0; i < n; i++){ if (reach && !reach[i]) continue; const k = i * 4, a = dist[i] <= tol ? 0 : dist[i] >= tol + soft ? 1 : (dist[i] - tol) / Math.max(1, soft); d[k + 3] = d[k + 3] * a;
+    if (despill && a < 1 && G > R && G > B){ const lim = (d[k] + d[k + 2]) / 2; if (d[k + 1] > lim) d[k + 1] = lim; } }
+  return d;
+}
+/* Ink extraction for signatures and stamps: darkness becomes alpha, so
+   anti-aliased pen strokes stay smooth; ink can be recoloured. */
+function inkExtract(d, { t = 170, soft = 50, color = null }){
+  const c = color && hexRgb(color);
+  for (let i = 0; i < d.length; i += 4){ const L = lumaOf(d, i), a = L >= t ? 0 : L <= t - soft ? 1 : (t - L) / soft; d[i + 3] *= a; if (c){ d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; } }
+  return d;
+}
+function bgSample(mode){
+  if (mode === 'ink') return sampleSignature();
+  const c = document.createElement('canvas'); c.width = 640; c.height = 420; const x = c.getContext('2d');
+  x.fillStyle = mode === 'green' ? '#00b140' : '#ffffff'; x.fillRect(0, 0, 640, 420);
+  const g = x.createLinearGradient(220, 80, 420, 360); g.addColorStop(0, '#f97316'); g.addColorStop(1, '#be123c');
+  x.fillStyle = 'rgba(0,0,0,.12)'; x.beginPath(); x.ellipse(320, 372, 130, 16, 0, 0, 7); x.fill();
+  x.fillStyle = g; x.beginPath(); x.roundRect(220, 90, 200, 270, 36); x.fill();
+  x.fillStyle = '#ffffff'; x.beginPath(); x.roundRect(255, 150, 130, 80, 14); x.fill();
+  x.fillStyle = '#be123c'; x.font = '700 30px system-ui, sans-serif'; x.textAlign = 'center'; x.fillText('JUICE', 320, 202);
+  x.fillStyle = '#1f2937'; x.fillRect(285, 60, 70, 34); return c;
+}
+function sampleSignature(){
+  const c = document.createElement('canvas'); c.width = 600; c.height = 260; const x = c.getContext('2d'); x.fillStyle = '#f4f1ea'; x.fillRect(0, 0, 600, 260);
+  for (let i = 0; i < 2400; i++){ x.fillStyle = `rgba(120,110,90,${Math.random() * .08})`; x.fillRect(Math.random() * 600, Math.random() * 260, 2, 2); }
+  x.strokeStyle = '#1d2a6b'; x.lineWidth = 4; x.lineCap = x.lineJoin = 'round'; x.beginPath(); x.moveTo(60, 170);
+  x.bezierCurveTo(90, 40, 130, 40, 120, 160); x.bezierCurveTo(115, 210, 170, 90, 200, 130); x.bezierCurveTo(230, 170, 250, 60, 290, 120); x.bezierCurveTo(320, 170, 350, 110, 380, 130); x.bezierCurveTo(420, 150, 470, 120, 540, 100); x.stroke();
+  x.beginPath(); x.moveTo(90, 200); x.lineTo(520, 190); x.lineWidth = 2; x.stroke(); return c;
+}
+tool({
+  id:'bgremove', name:'Remove background colour', group:'Image',
+  blurb:'Make a solid background transparent — white product shots, green screen (with spill removal), or any colour you click — or lift a signature or stamp off scanned paper as a clean transparent PNG. Colour-based, no AI, nothing uploaded.',
+  html: `
+    ${imgDrop('bg')}
+    <div class="row"><div class="seg" id="bg-m"><button data-m="color" class="on">Background colour</button><button data-m="green">Green screen</button><button data-m="ink">Signature / ink</button></div></div>
+    <div class="row" id="bg-cr"><label class="check">colour <input type="color" id="bg-c" value="#ffffff"></label><span class="hint">or click the preview to pick</span><label class="check"><input type="checkbox" id="bg-fl" checked> only connected to the edges</label></div>
+    <div class="row" id="bg-ir" style="display:none"><label class="check"><input type="checkbox" id="bg-rc"> recolour ink</label><input type="color" id="bg-ic" value="#111827" aria-label="Ink colour"></div>
+    <div class="rngs">${rng('bg-t','Tolerance',0,200,40)}${rng('bg-s','Softness',0,120,20)}</div>
+    <div class="row"><label class="check">preview on <select id="bg-pv" style="width:auto"><option value="checker">checkerboard</option><option value="#000">black</option><option value="#fff">white</option><option value="#e11d48">red</option></select></label><button class="ghost" id="bg-trim">Trim to content</button></div>
+    <div class="pv checker imgpv" id="bg-wrap"><canvas id="bg-cv" style="cursor:crosshair"></canvas></div>
+    <div class="row"><button class="act" id="bg-save">Download PNG</button><span class="hint" id="bg-info"></span></div>`,
+  wire(){
+    let src = bgSample('color'), name = 'image', trim = false, own = false; const cv = $('#bg-cv'); pvFit(cv);
+    const mode = () => segVal('#bg-m', 'm');
+    const render = () => {
+      const w = src.naturalWidth || src.width, h = src.naturalHeight || src.height, x = cv.getContext('2d', { willReadFrequently:true }); cv.width = w; cv.height = h; x.drawImage(src, 0, 0);
+      const id = x.getImageData(0, 0, w, h), m = mode();
+      if (m === 'ink') inkExtract(id.data, { t: 255 - rv('bg-t') * .6, soft: Math.max(1, rv('bg-s')), color: $('#bg-rc').checked ? $('#bg-ic').value : null });
+      else keyOut(id.data, w, h, { rgb: m === 'green' ? [0, 177, 64] : hexRgb($('#bg-c').value), tol: rv('bg-t') * (m === 'green' ? 2 : 1), soft: rv('bg-s'), flood: m === 'color' && $('#bg-fl').checked, despill: m === 'green' });
+      let cleared = 0; for (let i = 3; i < id.data.length; i += 4) if (id.data[i] < 8) cleared++;
+      if (trim){ const b = alphaBounds(id.data, w, h); if (b){ cv.width = b.w; cv.height = b.h; x.putImageData(id, -b.x, -b.y); } else x.putImageData(id, 0, 0); } else x.putImageData(id, 0, 0);
+      $('#bg-info').textContent = `${cv.width} × ${cv.height} · ${Math.round(cleared / (w * h) * 100)}% transparent`;
+    };
+    let t = 0; const later = () => { clearTimeout(t); t = setTimeout(render, 40); };
+    wireSeg('#bg-m', 'm', () => { const m = mode(); $('#bg-cr').style.display = m === 'color' ? '' : 'none'; $('#bg-ir').style.display = m === 'ink' ? '' : 'none';
+      if (m === 'ink'){ $('#bg-t').value = 100; $('#bg-s').value = 50; } else if (m === 'green'){ $('#bg-t').value = 45; $('#bg-s').value = 30; } else { $('#bg-t').value = 40; $('#bg-s').value = 20; }
+      ['bg-t','bg-s'].forEach(k => $('#' + k + '-o').textContent = $('#' + k).value); if (!own) src = bgSample(m); render(); });
+    wireRng(['bg-t','bg-s'], later); onAny(['bg-c','bg-fl','bg-rc','bg-ic'], later);
+    $('#bg-pv').addEventListener('change', () => { const v = $('#bg-pv').value, wr = $('#bg-wrap'); wr.classList.toggle('checker', v === 'checker'); wr.style.background = v === 'checker' ? '' : v; });
+    $('#bg-trim').addEventListener('click', () => { trim = !trim; $('#bg-trim').textContent = trim ? 'Full size' : 'Trim to content'; render(); });
+    cv.addEventListener('click', e => { if (mode() !== 'color') return; const r = cv.getBoundingClientRect(), px = Math.floor((e.clientX - r.left) * cv.width / r.width), py = Math.floor((e.clientY - r.top) * cv.height / r.height);
+      const c = document.createElement('canvas'); c.width = c.height = 1; const x = c.getContext('2d'); x.drawImage(src, -px, -py); const [R, G, B] = x.getImageData(0, 0, 1, 1).data; $('#bg-c').value = '#' + [R, G, B].map(v => v.toString(16).padStart(2, '0')).join(''); render(); });
+    wireImgIn('bg', 'bgremove', ({ img, name: n }) => { src = img; name = n; own = true; render(); });
+    $('#bg-save').addEventListener('click', () => saveCanvas(cv, 'png', name + '-transparent'));
+    render();
+  }
+});
+function alphaBounds(d, w, h, min = 8){
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] >= min){ if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return x1 < 0 ? null : { x:x0, y:y0, w:x1 - x0 + 1, h:y1 - y0 + 1 };
+}
+
+/* ── Frame: border, rounded corners, circle ─────────────────── */
+function shapePath(x, X, Y, W, H, shape, r){
+  x.beginPath();
+  if (shape === 'circle') x.ellipse(X + W / 2, Y + H / 2, W / 2, H / 2, 0, 0, Math.PI * 2);
+  else if (shape === 'squircle'){ const n = 4, cx = X + W / 2, cy = Y + H / 2; for (let i = 0; i <= 360; i++){ const t = i * Math.PI / 180, c = Math.cos(t), s = Math.sin(t); const px = cx + W / 2 * Math.sign(c) * Math.pow(Math.abs(c), 2 / n), py = cy + H / 2 * Math.sign(s) * Math.pow(Math.abs(s), 2 / n); i ? x.lineTo(px, py) : x.moveTo(px, py); } x.closePath(); }
+  else x.roundRect(X, Y, W, H, shape === 'rect' ? 0 : Math.min(r, W / 2, H / 2));
+}
+function drawFrame(c, src, o){
+  const iw = src.naturalWidth || src.width, ih = src.naturalHeight || src.height;
+  let sw = iw, sh = ih, sx = 0, sy = 0; if (o.shape === 'circle' && o.square){ const s = Math.min(iw, ih); sw = sh = s; sx = (iw - s) / 2; sy = (ih - s) / 2; }
+  const k = Math.max(iw, ih) / 1000, bw = o.border * k, pad = o.pad * k, sh2 = o.shadow * k, m = pad + (sh2 ? sh2 * 1.6 : 0), W = Math.round(sw + 2 * (bw + m)), H = Math.round(sh + 2 * (bw + m));
+  c.width = W; c.height = H; const x = c.getContext('2d'); x.clearRect(0, 0, W, H);
+  if (o.bg) { x.fillStyle = o.bg; x.fillRect(0, 0, W, H); }
+  const r = o.radius * k, X = m, Y = m, OW = sw + 2 * bw, OH = sh + 2 * bw;
+  if (sh2){ x.save(); x.shadowColor = 'rgba(0,0,0,.35)'; x.shadowBlur = sh2; x.shadowOffsetY = sh2 * .35; x.fillStyle = o.border ? o.bcol : '#000'; shapePath(x, X, Y, OW, OH, o.shape, r + bw); x.fill(); x.restore(); }
+  if (bw){ x.fillStyle = o.bcol; shapePath(x, X, Y, OW, OH, o.shape, r + bw); x.fill(); }
+  x.save(); shapePath(x, X + bw, Y + bw, sw, sh, o.shape, r); x.clip(); x.clearRect(X + bw, Y + bw, sw, sh); if (o.bg) { x.fillStyle = o.bg; x.fill(); } x.drawImage(src, sx, sy, sw, sh, X + bw, Y + bw, sw, sh); x.restore();
+}
+tool({
+  id:'imgframe', name:'Border, corners & circle crop', group:'Image',
+  blurb:'Round the corners, crop to a circle or squircle (profile pictures), add a coloured border, padding and a soft drop shadow — exported as a transparent PNG.',
+  html: `
+    ${imgDrop('frm')}
+    <div class="row"><div class="seg" id="frm-sh"><button data-s="rect">Square</button><button data-s="round" class="on">Rounded</button><button data-s="squircle">Squircle</button><button data-s="circle">Circle</button></div><label class="check"><input type="checkbox" id="frm-sq" checked> circle is a centred square</label></div>
+    <div class="rngs">${rng('frm-r','Corner radius',0,500,60)}${rng('frm-b','Border',0,80,0)}${rng('frm-p','Padding',0,200,0)}${rng('frm-d','Shadow',0,120,0)}</div>
+    <div class="row"><label class="check">border <input type="color" id="frm-bc" value="#ffffff"></label><label class="check"><input type="checkbox" id="frm-bgon"> background</label><input type="color" id="frm-bg" value="#e0e7ff" aria-label="Background"></div>
+    <div class="pv checker imgpv"><canvas id="frm-cv"></canvas></div>
+    <div class="row">${fmtSel('frm')}<button class="act" id="frm-save">Download</button><span class="hint" id="frm-info"></span></div>`,
+  wire(){
+    let src = sampleImage(800, 600, 2), name = 'image'; const cv = $('#frm-cv'); pvFit(cv);
+    const render = () => { drawFrame(cv, src, { shape: segVal('#frm-sh', 's'), square: $('#frm-sq').checked, radius: rv('frm-r'), border: rv('frm-b'), pad: rv('frm-p'), shadow: rv('frm-d'), bcol: $('#frm-bc').value, bg: $('#frm-bgon').checked ? $('#frm-bg').value : null }); $('#frm-info').textContent = `${cv.width} × ${cv.height}`; };
+    wireSeg('#frm-sh', 's', render); wireRng(['frm-r','frm-b','frm-p','frm-d'], render); onAny(['frm-sq','frm-bc','frm-bgon','frm-bg'], render);
+    wireImgIn('frm', 'imgframe', ({ img, name: n }) => { src = img; name = n; render(); });
+    $('#frm-save').addEventListener('click', () => saveCanvas(cv, $('#frm-fmt').value, name + '-framed'));
+  }
+});
+
+/* ── Text on image / caption ────────────────────────────────── */
+function drawTextImage(c, src, o){
+  const iw = src.naturalWidth || src.width, ih = src.naturalHeight || src.height, u = Math.max(iw, ih) / 100, fs = o.size * u, x0 = c.getContext('2d');
+  x0.font = `${o.weight} ${fs}px ${o.font}`; const lines = o.text.split('\n'), lh = fs * 1.2, bar = o.mode === 'top' || o.mode === 'bottom';
+  const maxW = iw - u * 6, wrapped = bar ? lines.flatMap(l => wrapLines(x0, l, maxW)) : lines, barH = bar ? wrapped.length * lh + u * 5 : 0;
+  c.width = iw; c.height = ih + barH; const x = c.getContext('2d'); x.font = `${o.weight} ${fs}px ${o.font}`; x.textBaseline = 'top';
+  if (bar){ x.fillStyle = o.bar; x.fillRect(0, 0, iw, c.height); x.drawImage(src, 0, o.mode === 'top' ? barH : 0); }
+  else x.drawImage(src, 0, 0);
+  const tw = Math.max(...wrapped.map(l => x.measureText(l).width)), th = wrapped.length * lh;
+  let ax, ay; if (bar){ ax = o.align === 'left' ? u * 3 : o.align === 'right' ? iw - u * 3 : iw / 2; ay = (o.mode === 'top' ? 0 : ih) + u * 2.5; }
+  else { ax = o.px * iw; ay = o.py * ih - th / 2; }
+  x.textAlign = o.align; const left = o.align === 'left' ? ax : o.align === 'right' ? ax - tw : ax - tw / 2;
+  if (!bar && o.box){ const p = fs * .35; x.fillStyle = o.boxc; x.beginPath(); x.roundRect(left - p, ay - p * .6, tw + p * 2, th + p * 1.2, p * .6); x.fill(); }
+  wrapped.forEach((l, i) => { const y = ay + i * lh;
+    if (o.stroke){ x.lineJoin = 'round'; x.lineWidth = fs * o.stroke / 100; x.strokeStyle = o.strokec; x.strokeText(l, ax, y); }
+    if (o.shadow){ x.shadowColor = 'rgba(0,0,0,.55)'; x.shadowBlur = fs * .25; x.shadowOffsetY = fs * .06; }
+    x.fillStyle = o.color; x.fillText(l, ax, y); x.shadowColor = 'transparent'; });
+  return { left, top: ay, w: tw, h: th };
+}
+tool({
+  id:'textimg', name:'Add text to image', group:'Image',
+  blurb:'Put text anywhere on a photo — drag it into place — with outline, shadow or a highlight box, or add a caption bar above or below the image. Any system font, multi-line, alignment.',
+  html: `
+    ${imgDrop('tx')}
+    <label class="lbl" for="tx-t">Text</label><textarea id="tx-t" style="min-height:56px">Golden hour
+at the lake</textarea>
+    <div class="row"><div class="seg" id="tx-m"><button data-m="over" class="on">On the image</button><button data-m="top">Caption above</button><button data-m="bottom">Caption below</button></div>
+      <select id="tx-f" style="width:auto" aria-label="Font"><option value="system-ui, -apple-system, 'Segoe UI', sans-serif">Sans</option><option value="Georgia, 'Times New Roman', serif">Serif</option><option value="Impact, 'Arial Black', sans-serif">Impact</option><option value="'Brush Script MT', 'Segoe Script', cursive">Script</option><option value="ui-monospace, Menlo, Consolas, monospace">Mono</option></select>
+      <select id="tx-w" style="width:auto" aria-label="Weight"><option value="400">regular</option><option value="700" selected>bold</option><option value="900">black</option></select>
+      <select id="tx-a" style="width:auto" aria-label="Align"><option value="left">left</option><option value="center" selected>centre</option><option value="right">right</option></select></div>
+    <div class="rngs">${rng('tx-s','Size',1,30,6,.5,'%')}${rng('tx-o','Outline',0,20,0,1,'%')}</div>
+    <div class="row"><label class="check">text <input type="color" id="tx-c" value="#ffffff"></label><label class="check">outline <input type="color" id="tx-oc" value="#000000"></label><label class="check"><input type="checkbox" id="tx-sh" checked> shadow</label>
+      <label class="check"><input type="checkbox" id="tx-bx"> box</label><input type="color" id="tx-bc" value="#111827" aria-label="Box colour"><label class="check">caption bar <input type="color" id="tx-bar" value="#ffffff"></label></div>
+    <div class="pv checker imgpv"><canvas id="tx-cv" style="cursor:move;touch-action:none"></canvas></div>
+    <div class="row">${fmtSel('tx', 'jpeg')}<button class="act" id="tx-save">Download</button><span class="hint">drag the text to move it</span></div>`,
+  wire(){
+    let src = sampleImage(960, 640, 4), name = 'image', px = .5, py = .78, drag = null; const cv = $('#tx-cv'); pvFit(cv);
+    const opts = () => ({ text: $('#tx-t').value || ' ', mode: segVal('#tx-m', 'm'), font: $('#tx-f').value, weight: $('#tx-w').value, align: $('#tx-a').value, size: rv('tx-s'), stroke: rv('tx-o'), color: $('#tx-c').value, strokec: $('#tx-oc').value, shadow: $('#tx-sh').checked, box: $('#tx-bx').checked, boxc: $('#tx-bc').value, bar: $('#tx-bar').value, px, py });
+    const render = () => drawTextImage(cv, src, opts());
+    const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height * cv.height / (src.naturalHeight || src.height)]; };
+    cv.addEventListener('pointerdown', e => { if (segVal('#tx-m', 'm') !== 'over') return; const [a, b] = at(e); drag = [a - px, b - py]; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointermove', e => { if (!drag) return; const [a, b] = at(e); px = Math.min(1, Math.max(0, a - drag[0])); py = Math.min(1, Math.max(0, b - drag[1])); render(); });
+    cv.addEventListener('pointerup', () => drag = null);
+    wireSeg('#tx-m', 'm', () => { if ($('#tx-c').value === '#ffffff' && segVal('#tx-m', 'm') !== 'over') $('#tx-c').value = '#111827'; else if ($('#tx-c').value === '#111827' && segVal('#tx-m', 'm') === 'over') $('#tx-c').value = '#ffffff'; render(); });
+    wireRng(['tx-s','tx-o'], render); onAny(['tx-t','tx-f','tx-w','tx-a','tx-c','tx-oc','tx-sh','tx-bx','tx-bc','tx-bar'], render);
+    wireImgIn('tx', 'textimg', ({ img, name: n }) => { src = img; name = n; render(); });
+    $('#tx-save').addEventListener('click', () => saveCanvas(cv, $('#tx-fmt').value, name + '-text'));
+  }
+});
+
+/* ── QR payload builders (used by the QR tool) ──────────────── */
+const qrEsc = s => String(s).replace(/([\;,:"])/g, '\\$1');
+const vEsc = s => String(s).replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
+const QR_KINDS = {
+  text:{ l:'Text / URL', f:[] },
+  wifi:{ l:'Wi-Fi network', f:[['ssid','Network name','Office Guest'],['pass','Password','correct horse battery'],['sec','Security (WPA, WEP, nopass)','WPA'],['hid','Hidden (yes/no)','no']],
+    b:v => `WIFI:T:${/^nopass$/i.test(v.sec) ? 'nopass' : v.sec.toUpperCase() || 'WPA'};S:${qrEsc(v.ssid)};${/^nopass$/i.test(v.sec) ? '' : `P:${qrEsc(v.pass)};`}${/^y/i.test(v.hid) ? 'H:true;' : ''};` },
+  vcard:{ l:'Contact (vCard)', f:[['fn','First name','Ada'],['ln','Last name','Lovelace'],['org','Company','Analytical Engines'],['title','Job title','Engineer'],['tel','Phone','+44 20 7946 0000'],['email','Email','ada@example.com'],['url','Website','https://example.com']],
+    b:v => ['BEGIN:VCARD','VERSION:3.0',`N:${vEsc(v.ln)};${vEsc(v.fn)};;;`,`FN:${vEsc([v.fn, v.ln].filter(Boolean).join(' '))}`, v.org && `ORG:${vEsc(v.org)}`, v.title && `TITLE:${vEsc(v.title)}`, v.tel && `TEL;TYPE=CELL:${v.tel}`, v.email && `EMAIL:${v.email}`, v.url && `URL:${v.url}`,'END:VCARD'].filter(Boolean).join('\n') },
+  email:{ l:'Email', f:[['to','To','hello@example.com'],['sub','Subject','Hi'],['body','Message','']], b:v => `mailto:${v.to}${[v.sub && 'subject=' + encodeURIComponent(v.sub), v.body && 'body=' + encodeURIComponent(v.body)].filter(Boolean).reduce((a, x, i) => a + (i ? '&' : '?') + x, '')}` },
+  sms:{ l:'SMS', f:[['to','Phone','+15550100'],['body','Message','Running late!']], b:v => `SMSTO:${v.to}:${v.body}` },
+  tel:{ l:'Phone call', f:[['to','Phone','+15550100']], b:v => `tel:${v.to.replace(/[^\d+*#]/g, '')}` },
+  geo:{ l:'Location', f:[['lat','Latitude','51.5007'],['lon','Longitude','-0.1246']], b:v => `geo:${+v.lat || 0},${+v.lon || 0}` },
+  event:{ l:'Calendar event', f:[['sum','Title','Team lunch'],['start','Start (YYYY-MM-DD HH:MM)','2027-01-15 12:30'],['end','End','2027-01-15 13:30'],['loc','Location','Cafe']],
+    b:v => { const t = s => (s || '').replace(/[-:]/g, '').replace(' ', 'T').padEnd(13, '0').slice(0, 13) + '00'; return ['BEGIN:VEVENT',`SUMMARY:${vEsc(v.sum)}`,`DTSTART:${t(v.start)}`,`DTEND:${t(v.end)}`, v.loc && `LOCATION:${vEsc(v.loc)}`,'END:VEVENT'].filter(Boolean).join('\n'); } },
+};
+const qrPayload = (kind, v) => QR_KINDS[kind].b(v);
 
 /* ═══════════════════════ shell: nav, routing, search ═══════════════════════ */
 const GROUPS = ['Encode','Code','Convert','Design','Image','Time','Units','Math','Money','Ops','Crypto','Files','PDF','Media','Social','Text','Reference','Toys'];
