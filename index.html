@@ -376,6 +376,8 @@ button.rec{background:var(--bad) !important;border-color:var(--bad) !important}
 .spg .wave canvas{height:70px;cursor:default}
 .dtmfpad{display:grid;grid-template-columns:repeat(4,4rem);gap:.4rem;margin:.4rem 0 .8rem}
 .dtmfpad button{height:3rem;font-size:1.15rem;font-weight:600}
+.thumbs figure.off{opacity:.35;outline:2px dashed var(--bad)}
+.thumbs figure[data-i]{cursor:pointer}
 .navhome{font-weight:600 !important}
 .brand{cursor:pointer}
 .navtoggle{display:none;background:none;border:1px solid var(--border-2);border-radius:var(--ctl-r);
@@ -15829,8 +15831,9 @@ function gifEncode(frames, w, h, { delay = 50, loop = 0, dither = false, colors 
   str('GIF89a'); u16(w); u16(h); bytes.push(0x80 | ((bits - 1) << 4) | (bits - 1), 0, 0);
   for (let i = 0; i < (1 << bits); i++){ const p = pal[i] || [0, 0, 0]; bytes.push(p[0], p[1], p[2]); }
   bytes.push(0x21, 0xff, 11); str('NETSCAPE2.0'); bytes.push(3, 1); u16(loop); bytes.push(0);
-  for (const f of frames){
-    bytes.push(0x21, 0xf9, 4, 0x04, (Math.round(delay / 10)) & 255, (Math.round(delay / 10)) >> 8, 0, 0);
+  for (const [fi, f] of frames.entries()){
+    const cs = Math.round((Array.isArray(delay) ? delay[fi] ?? 100 : delay) / 10);
+    bytes.push(0x21, 0xf9, 4, 0x04, cs & 255, cs >> 8, 0, 0);
     bytes.push(0x2c); u16(0); u16(0); u16(w); u16(h); bytes.push(0);
     const minCode = Math.max(2, bits); bytes.push(minCode);
     const data = lzwEncode(quantize(f, w, h, pal, dither), minCode);
@@ -18196,6 +18199,314 @@ tool({
     $('#bb-save').addEventListener('click', () => { const m = Math.min(60, Math.max(.1, numIn('#bb-m') || 10)); saveBlob(encodeWav(binauralChs({ carrier: rv('bb-c'), beat: rv('bb-b'), dur: m * 60, vol: rv('bb-v') / 100, noise: rv('bb-n') / 100 }), 22050), `binaural-${rv('bb-b')}hz-${m}min.wav`); });
     wireRng(['bb-b','bb-c','bb-v','bb-n'], info); onAny(['bb-m'], info);
     document.addEventListener('visibilitychange', () => { if (document.hidden && currentTool !== 'binaural') stop(); });
+  }
+});
+
+/* ═══════════════════════ media batch 3: video edit, GIF frames, media info ═══════════════════════ */
+/* Output geometry for a crop aspect + rotation + target width. */
+function videoGeom(vw, vh, { aspect = 'orig', rot = 0, width = 0 }){
+  let cw = vw, ch = vh; if (aspect !== 'orig'){ const [a, b] = aspect.split(':').map(Number), r = rot % 180 ? b / a : a / b; if (vw / vh > r){ cw = Math.round(vh * r); } else { ch = Math.round(vw / r); } }
+  const cx = Math.round((vw - cw) / 2), cy = Math.round((vh - ch) / 2), [ow0, oh0] = rot % 180 ? [ch, cw] : [cw, ch], k = width ? Math.min(1, width / ow0) : 1;
+  const even = v => Math.max(2, Math.round(v / 2) * 2); return { cx, cy, cw, ch, ow: even(ow0 * k), oh: even(oh0 * k) };
+}
+function drawVideoFrame(x, v, g, rot, flip){
+  x.save(); x.fillStyle = '#000'; x.fillRect(0, 0, g.ow, g.oh); x.translate(g.ow / 2, g.oh / 2); x.rotate(rot * Math.PI / 180); if (flip) x.scale(-1, 1);
+  const [dw, dh] = rot % 180 ? [g.oh, g.ow] : [g.ow, g.oh]; x.drawImage(v, g.cx, g.cy, g.cw, g.ch, -dw / 2, -dh / 2, dw, dh); x.restore();
+}
+async function demoVideoBlob(){
+  const c = document.createElement('canvas'); c.width = 640; c.height = 360; const x = c.getContext('2d'), st = c.captureStream(30), mime = recMime('video') || 'video/webm', rec = new MediaRecorder(st, { mimeType: mime }), parts = [];
+  rec.ondataavailable = e => e.data.size && parts.push(e.data); const done = new Promise(r => rec.onstop = r); rec.start();
+  const t0 = performance.now(); await new Promise(res => { const f = () => { const t = (performance.now() - t0) / 1000; x.fillStyle = `hsl(${t * 90},60%,45%)`; x.fillRect(0, 0, 640, 360); x.fillStyle = '#fff'; x.beginPath(); x.arc(320 + Math.cos(t * 3) * 200, 180 + Math.sin(t * 3) * 100, 40, 0, 7); x.fill(); x.font = '700 48px system-ui'; x.fillText(t.toFixed(1) + ' s', 30, 70); if (t < 3) requestAnimationFrame(f); else res(); }; f(); });
+  rec.stop(); await done; return new Blob(parts, { type: mime });
+}
+tool({
+  id:'videoedit', name:'Trim, crop & resize video', group:'Media',
+  blurb:'Cut a clip, crop to square, vertical 9:16 or widescreen, rotate or mirror it, shrink it, speed it up or slow it down, or drop the sound — re-encoded in your browser (WebM or MP4, as your browser supports). Encoding runs in real time.',
+  html: `
+    <div class="drop slim" id="ved-drop">Drop a video, or click to choose</div><input type="file" id="ved-file" accept="video/*" style="display:none">
+    <div class="split2"><div><video id="ved-v" controls playsinline muted style="width:100%;max-height:320px;background:#000;border-radius:var(--radius)"></video></div><div class="pv checker" style="display:flex;align-items:center;justify-content:center;min-height:200px"><canvas id="ved-cv" style="max-width:100%;max-height:320px"></canvas></div></div>
+    <div class="fields">${fld('ved-s','Start',0,'s')}${fld('ved-e','End',0,'s')}${fsel('ved-a','Crop',[['orig','original'],['1:1','square 1:1'],['4:5','portrait 4:5'],['9:16','vertical 9:16'],['16:9','wide 16:9'],['4:3','4:3']],'orig')}${fsel('ved-r','Rotate',[['0','0°'],['90','90° right'],['180','180°'],['270','90° left']],'0')}${fld('ved-w','Max width',1280,'px')}${fsel('ved-sp','Speed',[['0.25','0.25×'],['0.5','0.5×'],['0.75','0.75×'],['1','1×'],['1.5','1.5×'],['2','2×'],['4','4×']],'1')}</div>
+    <div class="row"><label class="check"><input type="checkbox" id="ved-f"> mirror</label><label class="check"><input type="checkbox" id="ved-m"> remove sound</label><button class="ghost" id="ved-here-s">Start = now</button><button class="ghost" id="ved-here-e">End = now</button></div>
+    <p id="ved-err" class="err"></p>
+    <div class="row"><button class="act" id="ved-go">Export video</button><button class="ghost" id="ved-stop" disabled>Cancel</button><span class="hint" id="ved-info"></span></div>
+    <p class="hint">Keep this tab visible while exporting — browsers pause drawing in background tabs.</p>
+    <div id="ved-out"></div>`,
+  wire(){
+    const v = $('#ved-v'), cv = $('#ved-cv'); let url = '', name = 'video', busy = null, outUrl = '';
+    const opts = () => ({ aspect: $('#ved-a').value, rot: +$('#ved-r').value, width: Math.max(32, numIn('#ved-w') || 1280), flip: $('#ved-f').checked, speed: +$('#ved-sp').value, mute: $('#ved-m').checked, s: Math.max(0, numIn('#ved-s') || 0), e: Math.min(v.duration || 0, numIn('#ved-e') || v.duration || 0) });
+    const preview = () => { if (!v.videoWidth) return; const o = opts(), g = videoGeom(v.videoWidth, v.videoHeight, o); cv.width = g.ow; cv.height = g.oh; drawVideoFrame(cv.getContext('2d'), v, g, o.rot, o.flip);
+      $('#ved-info').textContent = `${v.videoWidth}×${v.videoHeight} → ${g.ow}×${g.oh} · clip ${fmtSec(Math.max(0, o.e - o.s))} → ${fmtSec(Math.max(0, o.e - o.s) / o.speed)} · ${recMime('video') ? extOf(recMime('video')).toUpperCase() : 'no recorder'}`; };
+    const load = (src, n) => { if (url) URL.revokeObjectURL(url); url = src; name = n; v.src = src; };
+    v.addEventListener('loadedmetadata', async () => { if (!isFinite(v.duration)){ v.currentTime = 1e9; await new Promise(r => v.addEventListener('durationchange', r, { once: true })); } await seekTo(v, 0); $('#ved-e').value = +v.duration.toFixed(2); preview(); });
+    v.addEventListener('seeked', preview); v.addEventListener('timeupdate', () => v.paused || preview());
+    v.addEventListener('error', () => $('#ved-err').textContent = 'Your browser can’t play this video format.');
+    onAny(['ved-s','ved-e','ved-a','ved-r','ved-w','ved-sp','ved-f','ved-m'], preview);
+    $('#ved-here-s').addEventListener('click', () => { $('#ved-s').value = +v.currentTime.toFixed(2); preview(); }); $('#ved-here-e').addEventListener('click', () => { $('#ved-e').value = +v.currentTime.toFixed(2); preview(); });
+    wireDrop('#ved-drop', '#ved-file', ([f]) => { $('#ved-err').textContent = ''; load(URL.createObjectURL(f), baseName(f)); });
+    $('#ved-stop').addEventListener('click', () => busy?.cancel());
+    $('#ved-go').addEventListener('click', async () => {
+      const mime = recMime('video'); if (!mime){ $('#ved-err').textContent = 'This browser can’t record video (MediaRecorder unsupported).'; return; }
+      const o = opts(); if (!(o.e > o.s)){ $('#ved-err').textContent = 'End must be after start.'; return; }
+      $('#ved-err').textContent = ''; $('#ved-go').disabled = true; $('#ved-stop').disabled = false;
+      const pv = document.createElement('video'); pv.src = url; pv.playsInline = true; pv.preload = 'auto'; await new Promise(r => pv.addEventListener('loadedmetadata', r, { once: true }));
+      const g = videoGeom(pv.videoWidth, pv.videoHeight, o), c = document.createElement('canvas'); c.width = g.ow; c.height = g.oh; const x = c.getContext('2d'), stream = c.captureStream(30);
+      const reset = () => { $('#ved-go').disabled = false; $('#ved-stop').disabled = true; };
+      // An audio track that never produces samples (suspended context, blocked playback) makes the
+      // recorder truncate the file, so sound is only attached once we know it will flow.
+      let actx = null, note = ''; const dropAudio = why => { stream.getAudioTracks().forEach(t => { stream.removeTrack(t); t.stop(); }); actx?.close(); actx = null; pv.muted = true; if (why) note = why; };
+      if (!o.mute){ try { actx = new AudioContext(); await Promise.race([actx.resume().catch(() => {}), new Promise(r => setTimeout(r, 400))]); if (actx.state !== 'running') throw new Error('suspended'); const srcN = actx.createMediaElementSource(pv), dst = actx.createMediaStreamDestination(); srcN.connect(dst); dst.stream.getAudioTracks().forEach(t => stream.addTrack(t)); }
+        catch { dropAudio('Sound could not be captured here, so this export is silent. Click Export again to retry.'); } } else pv.muted = true;
+      await seekTo(pv, o.s); pv.playbackRate = o.speed; pv.preservesPitch = true; drawVideoFrame(x, pv, g, o.rot, o.flip);
+      try { await pv.play(); } catch {
+        if (pv.muted){ $('#ved-err').textContent = 'The browser refused to play the video.'; return reset(); }
+        dropAudio('The browser blocked sound playback, so this export is silent. Click Export again to retry with sound.');
+        try { await pv.play(); } catch (e2){ $('#ved-err').textContent = 'Playback was blocked: ' + e2.message; return reset(); } }
+      $('#ved-err').textContent = note;
+      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: Math.min(8e6, g.ow * g.oh * 30 * .12) }), parts = []; rec.ondataavailable = e => e.data.size && parts.push(e.data);
+      let cancelled = false, raf = 0; busy = { cancel(){ cancelled = true; pv.pause(); try { rec.stop(); } catch {} } };
+      const stopped = new Promise(r => rec.onstop = r); rec.start(250);
+      let finished = false; const finish = () => { if (finished) return; finished = true; clearInterval(watch); pv.pause(); drawVideoFrame(x, pv, g, o.rot, o.flip); setTimeout(() => { try { rec.stop(); } catch {} }, 150); };
+      const watch = setInterval(() => { if (cancelled){ clearInterval(watch); return; } if (pv.currentTime >= o.e - .02 || pv.ended) finish(); }, 100); pv.addEventListener('ended', finish, { once: true });
+      const tick = () => { if (cancelled || finished) return; drawVideoFrame(x, pv, g, o.rot, o.flip); $('#ved-info').textContent = `encoding… ${Math.min(100, Math.round((pv.currentTime - o.s) / (o.e - o.s) * 100))}%`; if (pv.currentTime >= o.e || pv.ended) return finish(); raf = requestAnimationFrame(tick); };
+      tick(); await stopped; actx?.close(); busy = null; $('#ved-go').disabled = false; $('#ved-stop').disabled = true;
+      if (cancelled){ $('#ved-info').textContent = 'cancelled'; return; }
+      const blob = new Blob(parts, { type: mime.split(';')[0] }); if (outUrl) URL.revokeObjectURL(outUrl); outUrl = URL.createObjectURL(blob);
+      $('#ved-out').innerHTML = `<video controls playsinline src="${outUrl}" style="max-width:100%;max-height:320px;border-radius:var(--radius);background:#000"></video><div class="row"><button class="act" id="ved-dl">Download ${extOf(mime).toUpperCase()}</button><span class="hint">${g.ow}×${g.oh} · ${humanBytes(blob.size)}</span></div>`;
+      $('#ved-dl').addEventListener('click', () => saveBlob(blob, `${name}-edited.${extOf(mime)}`)); $('#ved-info').textContent = 'done';
+    });
+    if (window.MediaRecorder) demoVideoBlob().then(b => { if (!url) load(URL.createObjectURL(b), 'demo'); }).catch(() => {});
+  }
+});
+
+/* ── GIF decoder & frame tool ───────────────────────────────── */
+function gifDecode(bytes){
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes); let p = 0; const u8 = () => b[p++], u16 = () => { const v = b[p] | b[p + 1] << 8; p += 2; return v; };
+  const sig = String.fromCharCode(...b.subarray(0, 6)); if (!/^GIF8[79]a$/.test(sig)) throw new Error('Not a GIF file'); p = 6;
+  const W = u16(), H = u16(), pk = u8(), bgI = u8(); u8(); let gct = null; if (pk & 0x80){ const n = 2 << (pk & 7); gct = b.subarray(p, p + n * 3); p += n * 3; }
+  const canvas = new Uint8ClampedArray(W * H * 4), frames = []; let gce = { delay: 100, disp: 0, ti: -1 }, loop = 1, prevSnap = null;
+  while (p < b.length){
+    const t = u8();
+    if (t === 0x3b) break;
+    if (t === 0x21){ const label = u8();
+      if (label === 0xf9){ u8(); const f = u8(); const d = u16(); const ti = u8(); u8(); gce = { delay: d * 10 || 100, disp: (f >> 2) & 7, ti: f & 1 ? ti : -1 }; }
+      else { if (label === 0xff){ const n = u8(), id = String.fromCharCode(...b.subarray(p, p + n)); p += n; if (/^NETSCAPE2\.0|ANIMEXTS1\.0/.test(id)){ let s; while ((s = u8())){ if (b[p] === 1 && s >= 3) loop = b[p + 1] | b[p + 2] << 8; p += s; } continue; } }
+        let s; while ((s = u8())) p += s; }
+      continue; }
+    if (t !== 0x2c) throw new Error(`Corrupt GIF (unexpected byte 0x${t.toString(16)} at ${p - 1})`);
+    const x0 = u16(), y0 = u16(), w = u16(), h = u16(), ipk = u8(); let ct = gct; if (ipk & 0x80){ const n = 2 << (ipk & 7); ct = b.subarray(p, p + n * 3); p += n * 3; }
+    const inter = ipk & 0x40, minCode = u8(), chunks = []; let s, tot = 0; while ((s = u8())){ chunks.push(b.subarray(p, p + s)); tot += s; p += s; }
+    const data = new Uint8Array(tot); let o = 0; for (const c of chunks){ data.set(c, o); o += c.length; }
+    const idx = lzwDecode(data, minCode, w * h);
+    if (gce.disp === 3) prevSnap = canvas.slice();
+    const rows = inter ? [...Array.from({ length: Math.ceil(h / 8) }, (_, i) => i * 8), ...Array.from({ length: Math.ceil((h - 4) / 8) }, (_, i) => i * 8 + 4), ...Array.from({ length: Math.ceil((h - 2) / 4) }, (_, i) => i * 4 + 2), ...Array.from({ length: Math.floor(h / 2) }, (_, i) => i * 2 + 1)].filter(r => r < h) : null;
+    for (let r = 0; r < h; r++){ const yy = y0 + (rows ? rows[r] : r); if (yy >= H) continue; for (let c = 0; c < w; c++){ const xx = x0 + c; if (xx >= W) continue; const k = idx[r * w + c]; if (k === gce.ti || k === undefined || !ct || k * 3 >= ct.length) continue; const q = (yy * W + xx) * 4; canvas[q] = ct[k * 3]; canvas[q + 1] = ct[k * 3 + 1]; canvas[q + 2] = ct[k * 3 + 2]; canvas[q + 3] = 255; } }
+    frames.push({ rgba: canvas.slice(), delay: gce.delay });
+    if (gce.disp === 2) for (let r = y0; r < Math.min(H, y0 + h); r++) canvas.fill(0, (r * W + x0) * 4, (r * W + Math.min(W, x0 + w)) * 4);
+    else if (gce.disp === 3 && prevSnap) canvas.set(prevSnap);
+    gce = { delay: 100, disp: 0, ti: -1 };
+  }
+  return { w: W, h: H, frames, loop };
+}
+function lzwDecode(data, minCode, max){
+  const out = new Uint8Array(max), clear = 1 << minCode, eoi = clear + 1, prefix = new Int16Array(4096), suffix = new Uint8Array(4096), firstc = new Uint8Array(4096), len = new Uint16Array(4096);
+  for (let k = 0; k < clear; k++){ prefix[k] = -1; suffix[k] = k; firstc[k] = k; len[k] = 1; }
+  let size = minCode + 1, next = eoi + 1, old = -1, o = 0, bits = 0, acc = 0, i = 0;
+  const write = code => { const L = len[code]; let q = o + L - 1; for (let c = code; c >= 0 && q >= o; c = prefix[c]){ if (q < max) out[q] = suffix[c]; q--; } o += L; };
+  const add = (pre, ch) => { if (next < 4096){ prefix[next] = pre; suffix[next] = ch; firstc[next] = firstc[pre]; len[next] = len[pre] + 1; next++; } };
+  while (o < max){
+    while (bits < size){ if (i >= data.length) return out; acc |= data[i++] << bits; bits += 8; }
+    const code = acc & ((1 << size) - 1); acc >>>= size; bits -= size;
+    if (code === clear){ size = minCode + 1; next = eoi + 1; old = -1; continue; }
+    if (code === eoi) break;
+    if (old < 0){ if (code >= clear) break; write(code); old = code; continue; }
+    if (code < next){ write(code); add(old, firstc[code]); }
+    else if (code === next){ add(old, firstc[old]); write(code); }
+    else break;
+    if (next === 1 << size && size < 12) size++;
+    old = code;
+  }
+  return out;
+}
+async function sampleGif(){ const w = 120, h = 80, frames = [], delays = []; for (let i = 0; i < 12; i++){ const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.fillStyle = '#eef2ff'; x.fillRect(0, 0, w, h); x.fillStyle = `hsl(${i * 30},70%,50%)`; x.beginPath(); x.arc(20 + i * 7, 40 + Math.sin(i / 2) * 20, 14, 0, 7); x.fill(); x.fillStyle = '#111'; x.font = '700 14px system-ui'; x.fillText(String(i + 1), 6, 16); frames.push(x.getImageData(0, 0, w, h).data); delays.push(i === 11 ? 600 : 90); } return gifEncode(frames, w, h, { delay: delays }); }
+tool({
+  id:'gifframes', name:'GIF frames, speed & reverse', group:'Image',
+  blurb:'Open an animated GIF to see every frame and its timing — save frames as PNGs or a sprite sheet, or make a new GIF that is faster, slower, reversed, a boomerang, or with frames removed.',
+  html: `
+    <div class="drop slim" id="gfx-drop">Drop an animated GIF, or click to choose</div><input type="file" id="gfx-file" accept="image/gif" style="display:none">
+    <div class="row">${rng('gfx-sp','Speed',25,400,100,5,'%')}<label class="check"><input type="checkbox" id="gfx-rev"> reverse</label><label class="check"><input type="checkbox" id="gfx-boo"> boomerang</label><label class="check">keep every <input id="gfx-nth" type="number" min="1" max="10" value="1" style="width:4rem"> frame</label></div>
+    <div class="row"><button class="act" id="gfx-gif">Make GIF</button><button class="ghost" id="gfx-zip">Frames as PNG (ZIP)</button><button class="ghost" id="gfx-sheet">Sprite sheet</button><span class="hint" id="gfx-info"></span></div>
+    <div class="pv checker" style="display:flex;justify-content:center;padding:.6rem"><img id="gfx-img" alt="" style="max-width:100%;image-rendering:auto"></div>
+    <p id="gfx-err" class="err"></p>
+    <div class="thumbs" id="gfx-list"></div>`,
+  wire(){
+    let G = null, name = 'animation', out = '', off = new Set();
+    const toCv = f => { const c = document.createElement('canvas'); c.width = G.w; c.height = G.h; c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(f.rgba), G.w, G.h), 0, 0); return c; };
+    const seq = () => { let fs = G.frames.filter((_, i) => !off.has(i)); const n = Math.max(1, Math.round(numIn('#gfx-nth')) || 1); if (n > 1){ const k = []; for (let i = 0; i < fs.length; i += n){ k.push({ ...fs[i], delay: fs.slice(i, i + n).reduce((a, f) => a + f.delay, 0) }); } fs = k; }
+      if ($('#gfx-rev').checked) fs = fs.slice().reverse(); if ($('#gfx-boo').checked) fs = fs.concat(fs.slice(1, -1).reverse()); const sp = rv('gfx-sp') / 100; return fs.map(f => ({ ...f, delay: Math.max(20, f.delay / sp) })); };
+    const show = () => { $('#gfx-list').innerHTML = G.frames.map((f, i) => { const c = toCv(f), k = Math.min(1, 120 / Math.max(G.w, G.h)), t = document.createElement('canvas'); t.width = Math.max(1, G.w * k); t.height = Math.max(1, G.h * k); t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
+        return `<figure class="${off.has(i) ? 'off' : ''}" data-i="${i}" title="click to drop or keep"><img src="${t.toDataURL()}" alt=""><figcaption>#${i + 1} · ${f.delay} ms</figcaption></figure>`; }).join('');
+      const tot = G.frames.reduce((a, f) => a + f.delay, 0); $('#gfx-info').textContent = `${G.w}×${G.h} · ${G.frames.length} frames · ${(tot / 1000).toFixed(2)} s · ${G.loop === 0 ? 'loops forever' : G.loop === 1 && 'plays once' || `loops ${G.loop}×`}`; };
+    const load = async (bytes, n) => { try { G = gifDecode(bytes); name = n; off = new Set(); if (out) URL.revokeObjectURL(out); out = URL.createObjectURL(new Blob([bytes], { type: 'image/gif' })); $('#gfx-img').src = out; $('#gfx-err').textContent = ''; show(); } catch (e){ $('#gfx-err').textContent = e.message; } };
+    $('#gfx-list').addEventListener('click', e => { const f = e.target.closest('figure'); if (!f) return; const i = +f.dataset.i; off.has(i) ? off.delete(i) : off.add(i); f.classList.toggle('off', off.has(i)); });
+    let lastBytes = null;
+    $('#gfx-gif').addEventListener('click', () => { const fs = seq(); if (!fs.length) return; lastBytes = gifEncode(fs.map(f => f.rgba), G.w, G.h, { delay: fs.map(f => f.delay), loop: G.loop === 1 ? 0 : G.loop }); if (out) URL.revokeObjectURL(out); out = URL.createObjectURL(new Blob([lastBytes], { type: 'image/gif' })); $('#gfx-img').src = out;
+      $('#gfx-info').textContent = `new GIF: ${fs.length} frames · ${(fs.reduce((a, f) => a + f.delay, 0) / 1000).toFixed(2)} s · ${humanBytes(lastBytes.length)}`; saveBlob(new Blob([lastBytes], { type: 'image/gif' }), `${name}-edited.gif`); });
+    $('#gfx-zip').addEventListener('click', async () => { const files = []; for (const [i, f] of G.frames.entries()){ if (off.has(i)) continue; const b = await new Promise(r => toCv(f).toBlob(r, 'image/png')); files.push({ name: `${name}-${String(i + 1).padStart(3, '0')}.png`, data: new Uint8Array(await b.arrayBuffer()) }); } saveBlob(await zipBuild(files, false), `${name}-frames.zip`); });
+    $('#gfx-sheet').addEventListener('click', () => { const fs = G.frames.filter((_, i) => !off.has(i)), cols = Math.ceil(Math.sqrt(fs.length)), rows = Math.ceil(fs.length / cols), c = document.createElement('canvas'); c.width = cols * G.w; c.height = rows * G.h; const x = c.getContext('2d'); fs.forEach((f, i) => x.drawImage(toCv(f), (i % cols) * G.w, Math.floor(i / cols) * G.h)); saveCanvas(c, 'png', `${name}-sheet-${cols}x${rows}`); });
+    wireRng(['gfx-sp'], () => {});
+    wireDrop('#gfx-drop', '#gfx-file', async ([f]) => load(new Uint8Array(await f.arrayBuffer()), baseName(f)));
+    sampleGif().then(b => { if (!G) load(b, 'sample'); });
+  }
+});
+
+/* ── Media file inspector: container parsers ────────────────── */
+const be32 = (b, p) => (b[p] << 24 | b[p + 1] << 16 | b[p + 2] << 8 | b[p + 3]) >>> 0, be16 = (b, p) => b[p] << 8 | b[p + 1], le32 = (b, p) => (b[p] | b[p + 1] << 8 | b[p + 2] << 16 | b[p + 3] << 24) >>> 0, le16 = (b, p) => b[p] | b[p + 1] << 8;
+const fourcc = (b, p) => String.fromCharCode(b[p], b[p + 1], b[p + 2], b[p + 3]);
+const MP4_CODECS = { avc1:'H.264 / AVC', avc3:'H.264 / AVC', hvc1:'H.265 / HEVC', hev1:'H.265 / HEVC', av01:'AV1', vp09:'VP9', mp4v:'MPEG-4 Part 2', mp4a:'AAC', 'ac-3':'Dolby AC-3', 'ec-3':'Dolby E-AC-3', Opus:'Opus', fLaC:'FLAC', alac:'Apple Lossless', 'twos':'PCM', 'sowt':'PCM', lpcm:'PCM', apcn:'ProRes 422', apch:'ProRes 422 HQ', apcs:'ProRes 422 LT', ap4h:'ProRes 4444', jpeg:'Motion JPEG', 'tx3g':'Timed text', c608:'CEA-608 captions' };
+function parseMp4(b){
+  const R = { format: 'MP4 / QuickTime', tracks: [], tags: {} };
+  const walk = (s, e, path) => { for (let p = s; p + 8 <= e;){ let size = be32(b, p); const type = fourcc(b, p + 4); let h = 8; if (size === 1){ size = be32(b, p + 8) * 4294967296 + be32(b, p + 12); h = 16; } else if (size === 0) size = e - p; if (size < 8 || p + size > e + 8) break;
+    const body = p + h, end = Math.min(e, p + size), P = path + '/' + type;
+    if (type === 'ftyp') R.brand = fourcc(b, body).trim();
+    else if (type === 'mvhd'){ const v = b[body]; const ts = v ? be32(b, body + 20) : be32(b, body + 12), du = v ? be32(b, body + 24) * 4294967296 + be32(b, body + 28) : be32(b, body + 16), ct = v ? be32(b, body + 4) * 4294967296 + be32(b, body + 8) : be32(b, body + 4); R.duration = du / ts; if (ct) R.created = new Date((ct - 2082844800) * 1000).toISOString().replace('T', ' ').slice(0, 19); }
+    else if (type === 'trak'){ R.tracks.push({}); walk(body, end, P); }
+    else if (type === 'tkhd'){ const v = b[body], o = body + (v ? 88 : 76); const T = R.tracks[R.tracks.length - 1]; if (T){ T.w = be32(b, o) / 65536; T.h = be32(b, o + 4) / 65536; } }
+    else if (type === 'mdhd'){ const v = b[body], ts = v ? be32(b, body + 20) : be32(b, body + 12), du = v ? be32(b, body + 24) * 4294967296 + be32(b, body + 28) : be32(b, body + 16), lg = be16(b, body + (v ? 32 : 20)), T = R.tracks[R.tracks.length - 1]; if (T){ T.dur = du / ts; const l = String.fromCharCode(((lg >> 10) & 31) + 96, ((lg >> 5) & 31) + 96, (lg & 31) + 96); if (/^[a-z]{3}$/.test(l) && l !== 'und') T.lang = l; } }
+    else if (type === 'hdlr'){ const T = R.tracks[R.tracks.length - 1], ht = fourcc(b, body + 8); if (T && path.endsWith('mdia')) T.kind = { vide:'video', soun:'audio', text:'text', sbtl:'subtitles', subt:'subtitles', meta:'metadata', tmcd:'timecode' }[ht] || ht; }
+    else if (type === 'stsd'){ const T = R.tracks[R.tracks.length - 1], e0 = body + 8, ct = fourcc(b, e0 + 4); if (T){ T.codec = MP4_CODECS[ct] || ct; T.fourcc = ct; if (T.kind === 'video'){ T.w = T.w || be16(b, e0 + 32); T.h = T.h || be16(b, e0 + 34); } if (T.kind === 'audio'){ T.channels = be16(b, e0 + 24); T.rate = be32(b, e0 + 32) / 65536; } } }
+    else if (type === 'stts'){ const T = R.tracks[R.tracks.length - 1], n = be32(b, body + 4); let samples = 0; for (let i = 0; i < n && i < 1e5; i++) samples += be32(b, body + 8 + i * 8); if (T) T.samples = samples; }
+    else if (/^(moov|mdia|minf|stbl|udta|edts|dinf)$/.test(type)) walk(body, end, P);
+    else if (type === 'meta'){ walk(body + (fourcc(b, body + 4) === 'hdlr' ? 0 : 4), end, P); }
+    else if (type === 'keys'){ R.keys = []; const n = be32(b, body + 4); let q = body + 8; for (let i = 0; i < n && q + 8 <= end; i++){ const ks = be32(b, q); if (ks < 8) break; R.keys.push(new TextDecoder().decode(b.subarray(q + 8, q + ks))); q += ks; } }
+    else if (type === 'ilst') walk(body, end, P);
+    else if (path.endsWith('ilst') && R.keys && be32(b, p + 4) >= 1 && be32(b, p + 4) <= R.keys.length){ const k = R.keys[be32(b, p + 4) - 1], last = k.split('.').pop().toLowerCase();
+      const key = /location|iso6709/i.test(k) ? 'Location (GPS)' : { make:'Make', model:'Model', creationdate:'Recorded', software:'Software', title:'Title', encoder:'Encoder', artist:'Artist', comment:'Comment', description:'Description' }[last.replace(/-[a-z]{3}$/, '')] || last;
+      if (fourcc(b, body + 4) === 'data' && be32(b, body + 8) === 1){ const txt = new TextDecoder().decode(b.subarray(body + 16, end)).replace(/\0/g, '').trim(); if (txt && !(key in R.tags)) R.tags[key] = txt; } }
+    else if (path.endsWith('ilst') || (path.endsWith('udta') && type.charCodeAt(0) === 0xa9)){ const key = { '\xa9nam':'Title', '\xa9ART':'Artist', '\xa9alb':'Album', '\xa9day':'Date', '\xa9too':'Encoder', '\xa9cmt':'Comment', '\xa9gen':'Genre', '\xa9xyz':'Location (GPS)', '\xa9mak':'Make', '\xa9mod':'Model', aART:'Album artist' }[type];
+      if (key){ let txt = ''; if (fourcc(b, body + 4) === 'data') txt = new TextDecoder().decode(b.subarray(body + 16, end)); else txt = new TextDecoder().decode(b.subarray(body + 4, end)); txt = txt.replace(/\0/g, '').trim(); if (txt) R.tags[key] = txt; } }
+    p += size; } };
+  walk(0, b.length, ''); R.tracks.forEach(T => { if (T.kind === 'video' && T.samples && T.dur) T.fps = T.samples / T.dur; }); return R;
+}
+function parseEbml(b){
+  const R = { format: 'WebM / Matroska', tracks: [], tags: {} }; let scale = 1e6, durRaw = null;
+  const vint = (p, keep) => { const f = b[p]; let l = 1; while (l <= 8 && !(f & (0x80 >> (l - 1)))) l++; if (l > 8) return null; let v = keep ? f : f & (0xff >> l); for (let i = 1; i < l; i++) v = v * 256 + b[p + i]; return { v, l, unknown: !keep && v === Math.pow(2, 7 * l) - 1 }; };
+  const uint = (p, n) => { let v = 0; for (let i = 0; i < n; i++) v = v * 256 + b[p + i]; return v; };
+  const flt = (p, n) => n === 4 ? new DataView(b.buffer, b.byteOffset + p, 4).getFloat32(0) : new DataView(b.buffer, b.byteOffset + p, 8).getFloat64(0);
+  const str = (p, n) => new TextDecoder().decode(b.subarray(p, p + n)).replace(/\0+$/, '');
+  const MASTER = new Set([0x18538067, 0x1549a966, 0x1654ae6b, 0xae, 0xe0, 0xe1, 0x1254c367, 0x7373, 0x67c8]);
+  let T = null, tagName = '';
+  const walk = (s, e, depth) => { for (let p = s; p < e && depth < 8;){ const id = vint(p, true); if (!id) return; const sz = vint(p + id.l); if (!sz) return; const body = p + id.l + sz.l, len = sz.unknown ? e - body : sz.v, end = Math.min(e, body + len), I = id.v;
+    if (I === 0x1f43b67) { p = end; continue; }
+    if (I === 0x1a45dfa3){ walk(body, end, depth + 1); }
+    else if (I === 0x4282) R.doctype = str(body, len);
+    else if (I === 0x2ad7b1) scale = uint(body, len); else if (I === 0x4489) durRaw = flt(body, len); else if (I === 0x4d80) R.tags.Muxer = str(body, len); else if (I === 0x5741) R.tags['Writing app'] = str(body, len); else if (I === 0x7ba9) R.tags.Title = str(body, len);
+    else if (I === 0x4461){ const ns = uint(body, len); R.created = new Date(Date.UTC(2001, 0, 1) + ns / 1e6).toISOString().replace('T', ' ').slice(0, 19); }
+    else if (I === 0xae){ T = {}; R.tracks.push(T); walk(body, end, depth + 1); }
+    else if (I === 0x83 && T) T.kind = { 1:'video', 2:'audio', 17:'subtitles', 18:'buttons', 33:'complex', 16:'logo', 32:'metadata' }[uint(body, len)] || 'other';
+    else if (I === 0x86 && T){ const c = str(body, len); T.fourcc = c; T.codec = { V_VP8:'VP8', V_VP9:'VP9', V_AV1:'AV1', 'V_MPEG4/ISO/AVC':'H.264 / AVC', 'V_MPEGH/ISO/HEVC':'H.265 / HEVC', A_OPUS:'Opus', A_VORBIS:'Vorbis', A_AAC:'AAC', A_FLAC:'FLAC', A_MPEG_L3:'MP3', A_AC3:'AC-3', 'S_TEXT/UTF8':'SRT text', 'S_TEXT/WEBVTT':'WebVTT', 'S_TEXT/ASS':'ASS' }[c] || c; }
+    else if (I === 0x22b59c && T) T.lang = str(body, len); else if (I === 0x536e && T) T.name = str(body, len);
+    else if (I === 0x23e383 && T) T.fps = 1e9 / uint(body, len);
+    else if (I === 0xb0 && T) T.w = uint(body, len); else if (I === 0xba && T) T.h = uint(body, len);
+    else if (I === 0xb5 && T) T.rate = flt(body, len); else if (I === 0x9f && T) T.channels = uint(body, len);
+    else if (I === 0x45a3) tagName = str(body, len); else if (I === 0x4487 && tagName && !/^(DURATION|NUMBER_OF_FRAMES|NUMBER_OF_BYTES|_STATISTICS.*|BPS)$/i.test(tagName)) R.tags[tagName[0] + tagName.slice(1).toLowerCase()] = str(body, len);
+    else if (MASTER.has(I)) walk(body, end, depth + 1);
+    if (sz.unknown && I === 0x18538067) return; p = end; } };
+  walk(0, b.length, 0); if (durRaw != null) R.duration = durRaw * scale / 1e9; if (R.doctype) R.format = R.doctype === 'webm' ? 'WebM' : 'Matroska (MKV)'; return R;
+}
+function parseId3(b){
+  const tags = {}; if (fourcc(b, 0).slice(0, 3) !== 'ID3') return { tags, size: 0 }; const ver = b[3], size = (b[6] & 127) << 21 | (b[7] & 127) << 14 | (b[8] & 127) << 7 | (b[9] & 127);
+  const NAMES = { TIT2:'Title', TPE1:'Artist', TALB:'Album', TYER:'Year', TDRC:'Year', TCON:'Genre', TRCK:'Track', TPE2:'Album artist', TCOM:'Composer', TENC:'Encoded by', TSSE:'Encoder', COMM:'Comment', TT2:'Title', TP1:'Artist', TAL:'Album', TYE:'Year', TCO:'Genre' };
+  const dec = (e, u) => e === 1 || e === 2 ? new TextDecoder(e === 1 ? 'utf-16' : 'utf-16be').decode(u) : new TextDecoder(e === 3 ? 'utf-8' : 'latin1').decode(u);
+  for (let p = 10; p < 10 + size;){ const v2 = ver === 2, id = v2 ? String.fromCharCode(b[p], b[p + 1], b[p + 2]) : fourcc(b, p); if (!/^[A-Z0-9]{3,4}$/.test(id)) break;
+    const fs = v2 ? (b[p + 3] << 16 | b[p + 4] << 8 | b[p + 5]) : ver === 4 ? ((b[p + 4] & 127) << 21 | (b[p + 5] & 127) << 14 | (b[p + 6] & 127) << 7 | (b[p + 7] & 127)) : be32(b, p + 4), body = p + (v2 ? 6 : 10);
+    if (fs <= 0 || body + fs > b.length) break;
+    if (id === 'APIC' || id === 'PIC') tags['Cover art'] = `yes (${humanBytes(fs)})`;
+    else if (NAMES[id]){ const e = b[body]; let u = b.subarray(body + 1, body + fs); if (id === 'COMM') u = u.subarray(3); const t = dec(e, u).replace(/\0/g, ' ').trim(); if (t) tags[NAMES[id]] = t; }
+    p = body + fs; }
+  return { tags, size: size + 10, ver };
+}
+function parseMp3(b){
+  const id3 = parseId3(b), R = { format: 'MP3', tracks: [], tags: id3.tags }; let p = id3.size;
+  for (; p < Math.min(b.length - 4, id3.size + 65536); p++) if (b[p] === 0xff && (b[p + 1] & 0xe0) === 0xe0 && (b[p + 1] & 0x06) && ((b[p + 2] >> 4) & 15) !== 15 && ((b[p + 2] >> 4) & 15) && ((b[p + 2] >> 2) & 3) !== 3) break;
+  if (p >= b.length - 4) return R;
+  const v = (b[p + 1] >> 3) & 3, layer = 4 - ((b[p + 1] >> 1) & 3), bi = (b[p + 2] >> 4) & 15, si = (b[p + 2] >> 2) & 3, mode = (b[p + 3] >> 6) & 3, mpeg1 = v === 3;
+  const BR = mpeg1 ? [[0,32,64,96,128,160,192,224,256,288,320,352,384,416,448], [0,32,48,56,64,80,96,112,128,160,192,224,256,320,384], [0,32,40,48,56,64,80,96,112,128,160,192,224,256,320]][layer - 1] : (layer === 1 ? [0,32,48,56,64,80,96,112,128,144,160,176,192,224,256] : [0,8,16,24,32,40,48,56,64,80,96,112,128,144,160]);
+  const rate = [[11025,12000,8000],null,[22050,24000,16000],[44100,48000,32000]][v][si], kbps = BR[bi], spf = layer === 1 ? 384 : layer === 3 && !mpeg1 ? 576 : 1152;
+  const side = mpeg1 ? (mode === 3 ? 17 : 32) : (mode === 3 ? 9 : 17), x = p + 4 + side, tag = fourcc(b, x); let dur = (b.length - p) * 8 / (kbps * 1000), vbr = false;
+  if (tag === 'Xing' || tag === 'Info'){ const fl = be32(b, x + 4); if (fl & 1){ let total = be32(b, x + 8) * spf; vbr = tag === 'Xing';
+      // LAME tag: encoder delay and padding (12 bits each), which players trim.
+      const lame = x + 8 + (fl & 1 ? 4 : 0) + (fl & 2 ? 4 : 0) + (fl & 4 ? 100 : 0) + (fl & 8 ? 4 : 0);
+      if (/^(LAME|Lavc|Lavf|L3.9)/.test(String.fromCharCode(...b.subarray(lame, lame + 4)))){ const d = b[lame + 21] << 4 | b[lame + 22] >> 4, pd = (b[lame + 22] & 15) << 8 | b[lame + 23]; if (d + pd < total) total -= d + pd; }
+      dur = total / rate; } }
+  else if (fourcc(b, p + 36) === 'VBRI'){ dur = be32(b, p + 36 + 14) * spf / rate; vbr = true; }
+  R.format = `MPEG-${mpeg1 ? 1 : v === 2 ? 2 : 2.5} Layer ${['I','II','III'][layer - 1]}`; R.duration = dur;
+  R.tracks.push({ kind: 'audio', codec: layer === 3 ? 'MP3' : 'MP' + layer, rate, channels: mode === 3 ? 1 : 2, mode: ['stereo','joint stereo','dual channel','mono'][mode], bitrate: vbr ? `VBR (~${Math.round((b.length - p) * 8 / dur / 1000)} kbps)` : `${kbps} kbps` });
+  return R;
+}
+function parseWav(b){
+  const R = { format: 'WAV', tracks: [], tags: {} }; let fmt = null, data = 0;
+  for (let p = 12; p + 8 <= b.length;){ const id = fourcc(b, p), sz = le32(b, p + 4), body = p + 8;
+    if (id === 'fmt '){ const tag = le16(b, body); fmt = { tag: tag === 0xfffe ? le16(b, body + 24) : tag, ch: le16(b, body + 2), rate: le32(b, body + 4), bps: le32(b, body + 8), bits: le16(b, body + 14) }; }
+    else if (id === 'data') data = sz;
+    else if (id === 'LIST' && fourcc(b, body) === 'INFO'){ for (let q = body + 4; q + 8 <= body + sz;){ const k = fourcc(b, q), n = le32(b, q + 4), v = new TextDecoder().decode(b.subarray(q + 8, q + 8 + n)).replace(/\0/g, '').trim(); const key = { INAM:'Title', IART:'Artist', ICMT:'Comment', ICRD:'Date', ISFT:'Software', IPRD:'Album', IGNR:'Genre' }[k]; if (key && v) R.tags[key] = v; q += 8 + n + (n & 1); } }
+    p = body + sz + (sz & 1); if (sz === 0 && id !== 'data') break; }
+  if (fmt){ R.tracks.push({ kind: 'audio', codec: { 1:'PCM', 3:'PCM float', 6:'A-law', 7:'µ-law', 2:'MS ADPCM', 17:'IMA ADPCM', 85:'MP3' }[fmt.tag] || 'format 0x' + fmt.tag.toString(16), rate: fmt.rate, channels: fmt.ch, bits: fmt.bits, bitrate: `${Math.round(fmt.bps * 8 / 1000)} kbps` }); if (fmt.bps) R.duration = (data || b.length - 44) / fmt.bps; }
+  return R;
+}
+function vorbisComments(b, p, tags){ const vl = le32(b, p); p += 4 + vl; const n = le32(b, p); p += 4; for (let i = 0; i < n && p < b.length; i++){ const l = le32(b, p); p += 4; const s = new TextDecoder().decode(b.subarray(p, p + l)); p += l; const k = s.indexOf('='); if (k > 0){ const key = s.slice(0, k).toUpperCase(); if (key !== 'METADATA_BLOCK_PICTURE') tags[key[0] + key.slice(1).toLowerCase()] = s.slice(k + 1); else tags['Cover art'] = 'yes'; } } }
+function parseFlac(b){
+  const R = { format: 'FLAC', tracks: [], tags: {} }; let p = 4;
+  for (let last = 0; !last && p + 4 <= b.length;){ const h = b[p]; last = h & 0x80; const type = h & 127, len = b[p + 1] << 16 | b[p + 2] << 8 | b[p + 3], q = p + 4;
+    if (type === 0){ const rate = (b[q + 10] << 12 | b[q + 11] << 4 | b[q + 12] >> 4), ch = ((b[q + 12] >> 1) & 7) + 1, bits = ((b[q + 12] & 1) << 4 | b[q + 13] >> 4) + 1, total = (b[q + 13] & 15) * 4294967296 + be32(b, q + 14); R.tracks.push({ kind: 'audio', codec: 'FLAC', rate, channels: ch, bits }); if (total && rate) R.duration = total / rate; }
+    else if (type === 4) vorbisComments(b, q, R.tags); else if (type === 6) R.tags['Cover art'] = `yes (${humanBytes(len)})`;
+    p = q + len; }
+  return R;
+}
+function parseOgg(b){
+  const R = { format: 'Ogg', tracks: [], tags: {} }; let p = 0, rate = 0, pre = 0, packets = 0;
+  while (p + 27 <= b.length && fourcc(b, p) === 'OggS' && packets < 3){ const segs = b[p + 26], lace = b.subarray(p + 27, p + 27 + segs); let q = p + 27 + segs; const sz = lace.reduce((a, x) => a + x, 0);
+    const pk = b.subarray(q, q + sz);
+    if (fourcc(pk, 0) === 'Opus' && fourcc(pk, 4) === 'Head'){ rate = 48000; pre = le16(pk, 10); R.format = 'Ogg Opus'; R.tracks.push({ kind: 'audio', codec: 'Opus', channels: pk[9], rate: le32(pk, 12) || 48000 }); }
+    else if (fourcc(pk, 0) === 'Opus' && fourcc(pk, 4) === 'Tags') vorbisComments(pk, 8, R.tags);
+    else if (pk[0] === 1 && fourcc(pk, 1) === 'vorb'){ rate = le32(pk, 12); R.format = 'Ogg Vorbis'; R.tracks.push({ kind: 'audio', codec: 'Vorbis', channels: pk[11], rate, bitrate: le32(pk, 20) ? Math.round(le32(pk, 20) / 1000) + ' kbps' : '' }); }
+    else if (pk[0] === 3 && fourcc(pk, 1) === 'vorb') vorbisComments(pk, 7, R.tags);
+    else if (pk[0] === 0x7f && fourcc(pk, 1) === 'FLAC'){ R.format = 'Ogg FLAC'; }
+    packets++; p = q + sz; }
+  for (let q = b.length - 14; q > Math.max(0, b.length - 70000); q--) if (b[q] === 0x4f && fourcc(b, q) === 'OggS'){ const g = le32(b, q + 6) + le32(b, q + 10) * 4294967296; if (rate) R.duration = (g - pre) / rate; break; }
+  return R;
+}
+function parseMediaFile(b){
+  const t = fourcc(b, 4), s4 = fourcc(b, 0);
+  if (/^(ftyp|moov|mdat|wide|free|skip|pnot)$/.test(t)) return parseMp4(b);
+  if (be32(b, 0) === 0x1a45dfa3) return parseEbml(b);
+  if (s4 === 'RIFF' && fourcc(b, 8) === 'WAVE') return parseWav(b);
+  if (s4 === 'RIFF' && fourcc(b, 8) === 'AVI ') return { format: 'AVI', tracks: [], tags: {} };
+  if (s4 === 'fLaC') return parseFlac(b);
+  if (s4 === 'OggS') return parseOgg(b);
+  if (s4.startsWith('ID3') || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0)) return parseMp3(b);
+  return null;
+}
+async function sampleMp4ish(){ const b = await demoVideoBlob(); return { bytes: new Uint8Array(await b.arrayBuffer()), name: 'demo.' + extOf(b.type) }; }
+tool({
+  id:'mediainfo', name:'Media file inspector', group:'Media',
+  blurb:'What is really in a video or audio file: container, codecs, resolution, frame rate, sample rate, channels, bitrate, duration and embedded tags — including GPS location and cover art. MP4/MOV, WebM/MKV, MP3, WAV, FLAC and Ogg are read directly.',
+  html: `
+    <div class="drop slim" id="mif-drop">Drop a video or audio file, or click to choose</div><input type="file" id="mif-file" accept="video/*,audio/*,.mkv,.flac,.opus,.ogg" style="display:none">
+    <p id="mif-err" class="err"></p>
+    <div id="mif-out"></div>`,
+  wire(){
+    const kv = (k, v) => `<div class="out"><span class="k">${esc(k)}</span><span class="v">${esc(String(v))}</span></div>`;
+    const show = (b, name, size, probe) => { const R = parseMediaFile(b.length > 64e6 ? b.subarray(0, 64e6) : b);
+      if (!R && !probe){ $('#mif-out').innerHTML = ''; $('#mif-err').textContent = 'Unrecognised format.'; return; }
+      const r = R || { format: 'unknown container', tracks: [], tags: {} }, dur = r.duration || probe?.duration;
+      const rows = [kv('File', `${name} · ${humanBytes(size)}`), kv('Container', r.format + (r.brand ? ` (${r.brand})` : '')), dur && isFinite(dur) ? kv('Duration', `${fmtSec(dur)} (${dur.toFixed(3)} s)`) : '', dur && isFinite(dur) ? kv('Overall bitrate', `${Math.round(size * 8 / dur / 1000)} kbps`) : '', r.created ? kv('Created', r.created + ' UTC') : ''];
+      const tracks = r.tracks.filter(t => t.kind || t.codec).map((t, i) => `<div class="out"><span class="k">Track ${i + 1} · ${esc(t.kind || '?')}</span><span class="v">${esc([t.codec, t.w && t.h ? `${Math.round(t.w)}×${Math.round(t.h)}` : '', t.fps && t.kind === 'video' ? `${t.fps.toFixed(t.fps % 1 ? 3 : 0)} fps` : '', t.rate ? `${t.rate} Hz` : '', t.channels ? (t.channels === 1 ? 'mono' : t.channels === 2 ? 'stereo' : t.channels + ' ch') : '', t.mode && t.mode !== 'stereo' ? t.mode : '', t.bits ? `${t.bits}-bit` : '', t.bitrate || '', t.lang && t.lang !== 'und' ? `lang ${t.lang}` : '', t.name || ''].filter(Boolean).join(' · '))}</span></div>`).join('');
+      const probeRow = probe && probe.w && !r.tracks.some(t => t.kind === 'video') ? kv('Video (browser)', `${probe.w}×${probe.h}`) : '';
+      const tags = Object.entries(r.tags).map(([k, v]) => kv(k, v)).join(''); const gps = r.tags['Location (GPS)'];
+      $('#mif-out').innerHTML = `<div class="outs">${rows.join('')}${tracks}${probeRow}</div>${tags ? `<label class="lbl">Tags</label><div class="outs">${tags}</div>` : ''}${gps ? `<p class="chip warn" style="display:inline-block;margin-top:.6rem">⚠ This file records where it was made (${esc(gps)}). Remove it before sharing if that matters.</p>` : ''}`; };
+    const probe = f => new Promise(r => { const el = document.createElement(/^audio/.test(f.type) ? 'audio' : 'video'), u = URL.createObjectURL(f); el.preload = 'metadata'; el.onloadedmetadata = () => { r({ duration: el.duration, w: el.videoWidth, h: el.videoHeight }); URL.revokeObjectURL(u); }; el.onerror = () => { r(null); URL.revokeObjectURL(u); }; setTimeout(() => r(null), 4000); el.src = u; });
+    wireDrop('#mif-drop', '#mif-file', async ([f]) => { $('#mif-err').textContent = ''; try { const b = new Uint8Array(await f.arrayBuffer()); show(b, f.name, f.size, await probe(f)); } catch (e){ $('#mif-err').textContent = e.message; } });
+    if (window.MediaRecorder) sampleMp4ish().then(s => { if (!$('#mif-out').innerHTML) show(s.bytes, s.name, s.bytes.length, null); }).catch(() => {});
   }
 });
 
