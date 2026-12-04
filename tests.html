@@ -864,6 +864,76 @@ t('code to image draws a canvas', async () => {
   eq(toks, 'kpsc');
 });
 
+/* ---------- batch 2: files & security ---------- */
+const putFiles = (sel, files) => { const dt = new (W().DataTransfer)(); files.forEach(f => dt.items.add(f)); const el = $(sel); el.files = dt.files; el.dispatchEvent(new (W().Event)('change', { bubbles:true })); };
+const mkFile = (parts, name, opts = {}) => new (W().File)(parts, name, opts);
+t('zip: build → list → read round-trip, unicode names, crc', async () => {
+  const r = await W().eval(`(async () => { const a = te.encode('abc'.repeat(200)), z = new Uint8Array(await (await zipBuild([{ name:'x/ü.txt', data:a }, { name:'e', data:new Uint8Array(0) }])).arrayBuffer());
+    const L = zipList(z), d = await zipRead(z, L[0]); return [L.map(e => e.name + ':' + e.method).join(), td.decode(d) === td.decode(a), crc32b(d) === L[0].crc]; })()`);
+  eq(r.join('|'), 'x/ü.txt:8,e:0|true|true');
+  eq(W().eval('crc32b(te.encode("123456789"))'), 0xCBF43926);
+});
+t('zip tool lists an archive dropped into it', async () => {
+  await go('zip'); $$('#zp-mode button')[1].click();
+  const blob = await W().eval(`zipBuild([{ name:'docs/readme.md', data:te.encode('# hi') }])`);
+  putFiles('#zo-file', [mkFile([blob], 'a.zip')]); await wait(150);
+  inc($('#zp-body').textContent, 'docs/readme.md'); inc(txt('#zp-sum'), '1 files'); $$('#zp-mode button')[0].click();
+});
+t('file encryption round-trips and rejects a wrong password', async () => {
+  const r = await W().eval(`(async () => { const e = new Uint8Array(await (await encryptFile(te.encode('top secret'), 'n.txt', 'pw')).arrayBuffer());
+    const d = await decryptFile(e, 'pw'); let w = ''; try { await decryptFile(e, 'x'); } catch (x){ w = x.message; } return [td.decode(e.subarray(0, 6)), d.name, td.decode(d.data), w]; })()`);
+  eq(r[0], 'PTENC1'); eq(r[1], 'n.txt'); eq(r[2], 'top secret'); inc(r[3], 'Wrong password');
+});
+t('ssh keygen emits OpenSSH formats with a SHA256 fingerprint', async () => {
+  const k = await W().eval(`sshKeygen('ecdsa', 'me@box')`);
+  assert(/^ecdsa-sha2-nistp256 AAAAE2VjZHNh\S+ me@box$/.test(k.pub), 'bad public key: ' + k.pub);
+  assert(k.priv.startsWith('-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEA'), 'bad private key header');
+  assert(/^SHA256:[A-Za-z0-9+/]{43}$/.test(k.fp), 'bad fingerprint ' + k.fp);
+});
+t('file type sniffing uses magic bytes, not names', async () => {
+  const s = a => W().eval(`sniffType(new Uint8Array(${JSON.stringify(a)}))`);
+  eq(s([0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A])[1], 'png'); eq(s([0x25,0x50,0x44,0x46,0x2D])[1], 'pdf'); eq(s([0x47,0x49,0x46,0x38,0x39,0x61])[1], 'gif');
+  eq(s([...'RIFF....WEBP'].map(c => c.charCodeAt(0)))[1], 'webp'); eq(s([0,0,0,0x18,...'ftypavif'].map(c => typeof c === 'string' ? c.charCodeAt(0) : c))[1], 'avif');
+  eq(s([...'{"a":1}'].map(c => c.charCodeAt(0)))[1], 'json');
+  const ti = W().eval(`textInfo(te.encode('a\\r\\nb\\r\\n'))`); inc(ti.ends, 'CRLF'); eq(ti.lines, 2);
+  assert(W().eval(`entropy(crypto.getRandomValues(new Uint8Array(65536)))`) > 7.9, 'random data should look random');
+});
+t('file inspector flags a renamed file', async () => {
+  await go('fileinfo'); putFiles('#fi-file', [mkFile([new Uint8Array([0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,0,0,0,0])], 'photo.jpg')]); await wait(200);
+  inc(txt('#fi-t'), 'PNG image'); inc(txt('#fi-x'), 'named .jpg but the content is PNG image');
+});
+t('file compare finds the first differing byte', async () => {
+  await go('filecmp'); putFiles('#fp-fa', [mkFile(['hello world'], 'a')]); putFiles('#fp-fb', [mkFile(['hello wOrld!'], 'b')]); await wait(200);
+  inc(txt('#fp-v'), 'different'); inc(txt('#fp-o'), 'offset 7'); inc(txt('#fp-n'), '1 within');
+});
+t('duplicate finder groups identical content', async () => {
+  await go('dupes'); putFiles('#dup-file', [mkFile(['same'], 'a.txt'), mkFile(['same'], 'b.txt'), mkFile(['diff'], 'c.txt'), mkFile(['other!'], 'd.txt')]); await wait(250);
+  inc(val('#dup-out'), '2 copies'); inc(val('#dup-out'), 'a.txt'); assert(!val('#dup-out').includes('c.txt'), 'c.txt is not a duplicate');
+});
+t('batch rename applies pattern, replace and collision suffixes', async () => {
+  await go('rename'); set('#rn-pat', '{name}-{n:2}.{ext}'); set('#rn-st', '1'); $('#rn-case').value = 'slug'; set('#rn-f', ' '); set('#rn-r', '_'); chk('#rn-re', false); $('#rn-sort').value = 'name';
+  putFiles('#rn-file', [mkFile(['x'], 'Photo B.JPG'), mkFile(['y'], 'Photo A.JPG')]); await wait(60);
+  eq([...$$('#rn-body tr td:last-child')].map(td => td.textContent).join(' '), 'photo-a-01.jpg photo-b-02.jpg');
+});
+t('folder analyzer totals sizes by type', async () => {
+  await go('folder'); putFiles('#fo-dir', [mkFile(['aaaa'], 'a.js'), mkFile(['bb'], 'b.js'), mkFile(['c'], 'c.css')]); await wait(60);
+  eq(txt('#fo-n'), '3'); eq(txt('#fo-s'), '7 B'); inc($('#fo-types').textContent, '.js'); inc($('#fo-types').textContent, '6 B · 2');
+});
+t('exif: parse GPS + camera, strip keeps only orientation', async () => {
+  const r = await W().eval(`(async () => {
+    const cv = document.createElement('canvas'); cv.width = 8; cv.height = 8;
+    const jpg = new Uint8Array(await (await new Promise(r => cv.toBlob(r, 'image/jpeg'))).arrayBuffer());
+    /* hand-built APP1: IFD0 { Make "Cam", Orientation 6, GPS → lat 10/1 0/1 0/1 N } */
+    const t = [0x49,0x49,0x2a,0,8,0,0,0, 3,0, 0x0f,1,2,0,4,0,0,0,0x43,0x61,0x6d,0, 0x12,1,3,0,1,0,0,0,6,0,0,0, 0x25,0x88,4,0,1,0,0,0,50,0,0,0, 0,0,0,0,
+      2,0, 1,0,2,0,2,0,0,0,0x4e,0,0,0, 2,0,5,0,3,0,0,0,80,0,0,0, 0,0,0,0, 10,0,0,0,1,0,0,0, 0,0,0,0,1,0,0,0, 0,0,0,0,1,0,0,0];
+    const body = [0x45,0x78,0x69,0x66,0,0,...t], seg = [0xff,0xe1,(body.length + 2) >> 8,(body.length + 2) & 255,...body];
+    const withExif = new Uint8Array([...jpg.subarray(0, 2), ...seg, ...jpg.subarray(2)]);
+    const s = metaScan(withExif), clean = metaStrip(withExif, true), s2 = metaScan(clean);
+    return [s.exif.Make, s.exif.Orientation, s.exif.gps.GPSLatitude[0], s2.blocks.length, s2.exif.Orientation, Object.keys(s2.exif).join()];
+  })()`);
+  eq(JSON.stringify(r), JSON.stringify(['Cam', 6, 10, 1, 6, 'Orientation']));
+});
+
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */

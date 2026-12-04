@@ -169,6 +169,13 @@ header.top{
 .console{font-family:var(--mono);font-size:.78rem;background:var(--code-bg);border:1px solid var(--border);border-radius:var(--radius);padding:.5rem .7rem;min-height:3rem;max-height:12rem;overflow:auto;margin:.2rem 0 0;white-space:pre-wrap}
 .console .c-warn{color:#c08a00} .console .c-error{color:var(--bad)}
 .cv-wrap{overflow:auto;margin-top:.6rem;max-width:100%}
+.warnbox{background:color-mix(in srgb, #d6a740 14%, transparent);border:1px solid color-mix(in srgb, #d6a740 40%, transparent);border-radius:var(--radius);padding:.55rem .75rem;font-size:.84rem;margin:.5rem 0}
+.bars{display:flex;flex-direction:column;gap:.3rem;margin-top:.3rem}
+.bar{display:grid;grid-template-columns:minmax(4rem,7rem) minmax(0,1fr) auto;gap:.6rem;align-items:center;font-size:.8rem}
+.bar .bk{font-family:var(--mono);color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar .bt{height:.55rem;background:var(--inset);border-radius:99px;overflow:hidden}
+.bar .bt i{display:block;height:100%;background:var(--accent);border-radius:99px}
+.bar .bv{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .navhome{font-weight:600 !important}
 .brand{cursor:pointer}
 .navtoggle{display:none;background:none;border:1px solid var(--border-2);border-radius:var(--ctl-r);
@@ -12163,8 +12170,683 @@ https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=AbCdEf123&t=42</textarea>
   }
 });
 
+/* ═══════════════════════ files & security ═══════════════════════ */
+const CRC32_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++){ let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32b(u, c = 0){ c = ~c >>> 0; for (let i = 0; i < u.length; i++) c = CRC32_T[(c ^ u[i]) & 255] ^ (c >>> 8); return (~c) >>> 0; }
+async function streamBytes(bytes, stream){
+  const out = new Blob([bytes]).stream().pipeThrough(stream);
+  return new Uint8Array(await new Response(out).arrayBuffer());
+}
+const deflateRaw = b => streamBytes(b, new CompressionStream('deflate-raw'));
+const inflateRaw = b => streamBytes(b, new DecompressionStream('deflate-raw'));
+const sha256hex = async b => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map(hex2).join('');
+/* Minimal ZIP writer (no ZIP64: 4 GB / 65,535 entries). entries: [{ name, data:Uint8Array, date? }] */
+async function zipBuild(entries, compress = true){
+  const parts = [], central = []; let off = 0;
+  const dos = d => { d = d || new Date(); return [((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xffff, (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xffff]; };
+  for (const e of entries){
+    const name = te.encode(e.name), crc = crc32b(e.data);
+    let data = e.data, method = 0;
+    if (compress && e.data.length > 64){ const z = await deflateRaw(e.data); if (z.length < e.data.length){ data = z; method = 8; } }
+    if (off > 0xffffffff || data.length > 0xffffffff) throw new Error('Archive too large for ZIP without ZIP64 (4 GB)');
+    const [tm, dt] = dos(e.date);
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, method, true);
+    lh.setUint16(10, tm, true); lh.setUint16(12, dt, true); lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true);
+    lh.setUint32(22, e.data.length, true); lh.setUint16(26, name.length, true);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 0x0314, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(10, method, true);
+    ch.setUint16(12, tm, true); ch.setUint16(14, dt, true); ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true); ch.setUint32(24, e.data.length, true);
+    ch.setUint16(28, name.length, true); ch.setUint32(38, (0o100644 << 16) >>> 0, true); ch.setUint32(42, off, true);
+    parts.push(new Uint8Array(lh.buffer), name, data); central.push(new Uint8Array(ch.buffer), name);
+    off += 30 + name.length + data.length;
+  }
+  if (entries.length > 65535) throw new Error('More than 65,535 files needs ZIP64');
+  const cdSize = central.reduce((a, b) => a + b.length, 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, entries.length, true); end.setUint16(10, entries.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, off, true);
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type:'application/zip' });
+}
+/* ZIP reader: central directory, ZIP64 sizes, stored and deflated entries. */
+function zipList(u){
+  const dv = new DataView(u.buffer, u.byteOffset, u.byteLength);
+  let eo = -1; for (let i = u.length - 22; i >= Math.max(0, u.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50){ eo = i; break; }
+  if (eo < 0) throw new Error('Not a ZIP archive (no end-of-central-directory record)');
+  let n = dv.getUint16(eo + 10, true), cd = dv.getUint32(eo + 16, true);
+  if (cd === 0xffffffff || n === 0xffff){ const loc = eo - 20; if (loc >= 0 && dv.getUint32(loc, true) === 0x07064b50){ const z = Number(dv.getBigUint64(loc + 8, true)); n = Number(dv.getBigUint64(z + 32, true)); cd = Number(dv.getBigUint64(z + 48, true)); } }
+  const out = []; let p = cd;
+  for (let i = 0; i < n; i++){
+    if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('Corrupt central directory');
+    const flags = dv.getUint16(p + 8, true), method = dv.getUint16(p + 10, true), tm = dv.getUint16(p + 12, true), dt = dv.getUint16(p + 14, true);
+    let crc = dv.getUint32(p + 16, true), csize = dv.getUint32(p + 20, true), usize = dv.getUint32(p + 24, true);
+    const nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true); let lo = dv.getUint32(p + 42, true);
+    const nb = u.subarray(p + 46, p + 46 + nl), name = flags & 0x800 ? td.decode(nb) : [...nb].map(c => String.fromCharCode(c)).join('');
+    for (let x = p + 46 + nl; x < p + 46 + nl + xl;){ const id = dv.getUint16(x, true), sz = dv.getUint16(x + 2, true);
+      if (id === 1){ let q = x + 4; if (usize === 0xffffffff){ usize = Number(dv.getBigUint64(q, true)); q += 8; } if (csize === 0xffffffff){ csize = Number(dv.getBigUint64(q, true)); q += 8; } if (lo === 0xffffffff) lo = Number(dv.getBigUint64(q, true)); }
+      x += 4 + sz; }
+    out.push({ name, method, csize, usize, crc, lo, encrypted: !!(flags & 1), dir: name.endsWith('/'), date: new Date(1980 + (dt >> 9), ((dt >> 5) & 15) - 1, dt & 31, tm >> 11, (tm >> 5) & 63, (tm & 31) * 2) });
+    p += 46 + nl + xl + cl;
+  }
+  return out;
+}
+async function zipRead(u, e){
+  if (e.encrypted) throw new Error(`${e.name} is password-protected`);
+  const dv = new DataView(u.buffer, u.byteOffset, u.byteLength), s = e.lo + 30 + dv.getUint16(e.lo + 26, true) + dv.getUint16(e.lo + 28, true);
+  const raw = u.subarray(s, s + e.csize);
+  if (e.method === 0) return raw.slice();
+  if (e.method === 8) return inflateRaw(raw);
+  throw new Error(`${e.name}: compression method ${e.method} is not supported (only stored and deflate)`);
+}
+/* Walk dropped folders (webkitGetAsEntry) into [{ file, path }]. */
+async function droppedFiles(dt){
+  const items = [...(dt.items || [])].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+  if (!items.length) return [...dt.files].map(f => ({ file:f, path:f.name }));
+  const out = [];
+  const walk = async (ent, pre) => {
+    if (ent.isFile) out.push({ file: await new Promise((r, j) => ent.file(r, j)), path: pre + ent.name });
+    else { const rd = ent.createReader(); let batch; do { batch = await new Promise((r, j) => rd.readEntries(r, j)); for (const c of batch) await walk(c, pre + ent.name + '/'); } while (batch.length); }
+  };
+  for (const it of items) await walk(it, '');
+  return out;
+}
+/* A drop zone that also accepts whole folders. handler gets [{ file, path }]. */
+function wireDropTree(dropSel, inputSel, dirSel, handler){
+  const drop = $(dropSel), inp = $(inputSel), dir = dirSel && $(dirSel);
+  drop.tabIndex = 0; drop.setAttribute('role', 'button');
+  drop.addEventListener('click', () => inp.click());
+  drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); inp.click(); } });
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', async e => { e.preventDefault(); drop.classList.remove('over'); const f = await droppedFiles(e.dataTransfer); if (f.length) handler(f); });
+  const pick = el => el.addEventListener('change', () => { const f = [...el.files].map(x => ({ file:x, path:x.webkitRelativePath || x.name })); if (f.length) handler(f); el.value = ''; });
+  pick(inp); if (dir) pick(dir);
+}
+
+/* ── ZIP ───────────────────────────────────────────────────── */
+tool({
+  id:'zip', name:'ZIP create & extract', group:'Files',
+  blurb:'Bundle files and whole folders into a ZIP, or open a ZIP to browse its contents and pull out individual files — no upload, using the browser’s own deflate.',
+  html: `
+    <div class="row"><div class="seg" id="zp-mode"><button class="on" data-m="make">Create</button><button data-m="open">Open a ZIP</button></div></div>
+    <div id="zp-make">
+      <div class="drop" id="zp-drop">Drop files or folders here, or click to choose files</div>
+      <input type="file" id="zp-file" multiple style="display:none"><input type="file" id="zp-dir" webkitdirectory style="display:none">
+      <div class="row"><button class="ghost" id="zp-dirbtn">Choose a folder…</button>
+        <label class="check"><input type="checkbox" id="zp-z" checked> compress</label>
+        <label class="check">name <input id="zp-name" value="archive.zip" style="width:10rem"></label>
+        <button class="act" id="zp-go" disabled>Download ZIP</button><button class="ghost" id="zp-clear">Clear</button></div>
+    </div>
+    <div id="zp-open" style="display:none">
+      <div class="drop" id="zo-drop">Drop a .zip here or click to choose</div>
+      <input type="file" id="zo-file" accept=".zip,application/zip" style="display:none">
+    </div>
+    <div class="err" id="zp-err"></div>
+    <p class="hint" id="zp-sum"></p>
+    <div class="reftable" id="zp-tbl" style="display:none"><table><thead><tr><th>Path</th><th>Size</th><th id="zp-c3">Packed</th><th></th></tr></thead><tbody id="zp-body"></tbody></table></div>`,
+  wire(){
+    let files = [], zipBytes = null, entries = [];
+    const err = m => $('#zp-err').textContent = m || '';
+    const showMake = () => {
+      $('#zp-tbl').style.display = files.length ? '' : 'none'; $('#zp-go').disabled = !files.length; $('#zp-c3').textContent = 'Modified';
+      $('#zp-body').innerHTML = files.map((f, i) => `<tr><td><code>${esc(f.path)}</code></td><td>${humanBytes(f.file.size)}</td><td>${f.file.lastModified ? new Date(f.file.lastModified).toLocaleDateString() : ''}</td><td><button class="cpy" data-rm="${i}">Remove</button></td></tr>`).join('');
+      $('#zp-sum').textContent = files.length ? `${files.length} file${files.length > 1 ? 's' : ''}, ${humanBytes(files.reduce((a, f) => a + f.file.size, 0))}` : '';
+    };
+    const add = list => { const seen = new Set(files.map(f => f.path)); list.forEach(f => { if (!seen.has(f.path)){ files.push(f); seen.add(f.path); } }); err(); showMake(); };
+    wireDropTree('#zp-drop', '#zp-file', '#zp-dir', add);
+    $('#zp-dirbtn').addEventListener('click', () => $('#zp-dir').click());
+    $('#zp-clear').addEventListener('click', () => { files = []; showMake(); });
+    $('#zp-body').addEventListener('click', async e => {
+      const rm = e.target.closest('[data-rm]'); if (rm){ files.splice(+rm.dataset.rm, 1); showMake(); return; }
+      const g = e.target.closest('[data-get]'); if (!g) return;
+      const en = entries[+g.dataset.get];
+      try { const d = await zipRead(zipBytes, en); if (crc32b(d) !== en.crc) throw new Error(`${en.name}: CRC mismatch — the archive is damaged`); saveBlob(new Blob([d]), en.name.split('/').pop()); }
+      catch (x){ err(x.message); }
+    });
+    $('#zp-go').addEventListener('click', async () => {
+      $('#zp-go').disabled = true; err(); $('#zp-sum').textContent = 'Packing…';
+      try {
+        const data = await Promise.all(files.map(async f => ({ name:f.path, data: await readBytes(f.file), date: new Date(f.file.lastModified || Date.now()) })));
+        const blob = await zipBuild(data, $('#zp-z').checked);
+        saveBlob(blob, $('#zp-name').value.trim() || 'archive.zip');
+        $('#zp-sum').textContent = `${files.length} files → ${humanBytes(blob.size)} (${Math.round(blob.size / Math.max(1, data.reduce((a, d) => a + d.data.length, 0)) * 100)}% of original)`;
+      } catch (x){ err(x.message); showMake(); }
+      $('#zp-go').disabled = !files.length;
+    });
+    wireDrop('#zo-drop', '#zo-file', async ([f]) => {
+      err(); $('#zp-tbl').style.display = 'none';
+      try {
+        zipBytes = await readBytes(f); entries = zipList(zipBytes);
+        $('#zp-c3').textContent = 'Packed'; $('#zp-tbl').style.display = '';
+        $('#zp-body').innerHTML = entries.map((e, i) => `<tr><td><code>${esc(e.name)}</code>${e.encrypted ? ' 🔒' : ''}</td><td>${e.dir ? '' : humanBytes(e.usize)}</td><td>${e.dir ? '' : humanBytes(e.csize) + (e.usize ? ` (${Math.round(e.csize / e.usize * 100)}%)` : '')}</td><td>${e.dir ? '' : `<button class="cpy" data-get="${i}">Save</button>`}</td></tr>`).join('');
+        const fl = entries.filter(e => !e.dir);
+        $('#zp-sum').textContent = `${f.name}: ${fl.length} files, ${humanBytes(fl.reduce((a, e) => a + e.usize, 0))} uncompressed`;
+      } catch (x){ err(x.message); }
+    });
+    wireSeg('#zp-mode', 'm', m => { $('#zp-make').style.display = m === 'make' ? '' : 'none'; $('#zp-open').style.display = m === 'open' ? '' : 'none'; $('#zp-tbl').style.display = 'none'; $('#zp-sum').textContent = ''; err(); if (m === 'make') showMake(); });
+  }
+});
+
+/* ── file encryption ───────────────────────────────────────── */
+/* Format: "PTENC1" ‖ salt(16) ‖ iv(12) ‖ AES-256-GCM( u16 nameLen ‖ name ‖ data ).
+   PBKDF2-SHA256 at 600,000 iterations (OWASP 2023). The file name rides inside
+   the ciphertext so decryption restores it without leaking it on disk. */
+const ENC_MAGIC = te.encode('PTENC1');
+async function fileKey(pass, salt){
+  const km = await crypto.subtle.importKey('raw', te.encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name:'PBKDF2', salt, iterations:600000, hash:'SHA-256' }, km, { name:'AES-GCM', length:256 }, false, ['encrypt', 'decrypt']);
+}
+async function encryptFile(data, name, pass){
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), nb = te.encode(name).slice(0, 65535);
+  const plain = new Uint8Array(2 + nb.length + data.length); new DataView(plain.buffer).setUint16(0, nb.length); plain.set(nb, 2); plain.set(data, 2 + nb.length);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name:'AES-GCM', iv }, await fileKey(pass, salt), plain));
+  return new Blob([ENC_MAGIC, salt, iv, ct], { type:'application/octet-stream' });
+}
+async function decryptFile(u, pass){
+  if (u.length < 6 + 28 + 16 || td.decode(u.subarray(0, 6)) !== 'PTENC1') throw new Error('Not a file encrypted by this tool');
+  let plain;
+  try { plain = new Uint8Array(await crypto.subtle.decrypt({ name:'AES-GCM', iv:u.subarray(22, 34) }, await fileKey(pass, u.subarray(6, 22)), u.subarray(34))); }
+  catch { throw new Error('Wrong password, or the file has been altered'); }
+  const n = new DataView(plain.buffer).getUint16(0);
+  return { name: td.decode(plain.subarray(2, 2 + n)), data: plain.subarray(2 + n) };
+}
+tool({
+  id:'filecrypt', name:'Encrypt a file', group:'Crypto',
+  blurb:'Password-lock any file with AES-256-GCM (PBKDF2, 600k iterations) and open it again later — the original name is restored on decrypt. Nothing leaves your machine; a lost password cannot be recovered.',
+  html: `
+    <div class="row"><div class="seg" id="fc-mode"><button class="on" data-m="enc">Encrypt</button><button data-m="dec">Decrypt</button></div></div>
+    <div class="drop" id="fc-drop">Drop a file here or click to choose</div>
+    <input type="file" id="fc-file" style="display:none">
+    <label class="lbl" for="fc-pw">Password</label>
+    <input id="fc-pw" type="password" autocomplete="new-password" data-nosave>
+    <div id="fc-pw2b"><label class="lbl" for="fc-pw2">Confirm password</label><input id="fc-pw2" type="password" autocomplete="new-password" data-nosave></div>
+    <div class="row"><button class="act" id="fc-go" disabled>Encrypt &amp; download</button><span class="hint" id="fc-msg"></span></div>
+    <div class="err" id="fc-err"></div>`,
+  wire(){
+    let file = null, mode = 'enc';
+    const sync = () => {
+      $('#fc-pw2b').style.display = mode === 'enc' ? '' : 'none';
+      $('#fc-go').textContent = mode === 'enc' ? 'Encrypt & download' : 'Decrypt & download';
+      $('#fc-go').disabled = !file || !$('#fc-pw').value || (mode === 'enc' && $('#fc-pw').value !== $('#fc-pw2').value);
+      $('#fc-msg').textContent = mode === 'enc' && $('#fc-pw2').value && $('#fc-pw').value !== $('#fc-pw2').value ? 'Passwords don’t match' : '';
+    };
+    wireDrop('#fc-drop', '#fc-file', ([f]) => { file = f; $('#fc-drop').textContent = `${f.name} — ${humanBytes(f.size)}`; $('#fc-err').textContent = '';
+      if (/\.enc$/i.test(f.name) && mode === 'enc') $$('#fc-mode button')[1].click(); sync(); });
+    wireSeg('#fc-mode', 'm', m => { mode = m; sync(); });
+    ['fc-pw','fc-pw2'].forEach(id => $('#' + id).addEventListener('input', sync));
+    $('#fc-go').addEventListener('click', async () => {
+      $('#fc-err').textContent = ''; $('#fc-go').disabled = true; $('#fc-msg').textContent = mode === 'enc' ? 'Encrypting…' : 'Decrypting…';
+      try {
+        const u = await readBytes(file);
+        if (mode === 'enc'){ saveBlob(await encryptFile(u, file.name, $('#fc-pw').value), file.name + '.enc'); $('#fc-msg').textContent = 'Done — keep the password somewhere safe.'; }
+        else { const r = await decryptFile(u, $('#fc-pw').value); saveBlob(new Blob([r.data]), r.name || file.name.replace(/\.enc$/i, '')); $('#fc-msg').textContent = `Restored ${r.name}`; }
+      } catch (x){ $('#fc-err').textContent = x.message; $('#fc-msg').textContent = ''; }
+      sync();
+    });
+    sync();
+  }
+});
+
+/* ── SSH keys ──────────────────────────────────────────────── */
+const sshStr = b => { b = typeof b === 'string' ? te.encode(b) : b; const o = new Uint8Array(4 + b.length); new DataView(o.buffer).setUint32(0, b.length); o.set(b, 4); return o; };
+const sshMpint = b => { let i = 0; while (i < b.length - 1 && b[i] === 0) i++; b = b.subarray(i); return sshStr(b[0] & 0x80 ? new Uint8Array([0, ...b]) : b); };
+const cat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let p = 0; for (const x of a){ o.set(x, p); p += x.length; } return o; };
+const b64uBytes = s => b64ToBytes(b64uToB64(s));
+async function sshKeygen(kind, comment){
+  let pubBlob, privBody;
+  if (kind === 'ed25519'){
+    const k = await crypto.subtle.generateKey({ name:'Ed25519' }, true, ['sign', 'verify']);
+    const pub = new Uint8Array(await crypto.subtle.exportKey('raw', k.publicKey));
+    const seed = new Uint8Array(await crypto.subtle.exportKey('pkcs8', k.privateKey)).slice(-32);
+    pubBlob = cat(sshStr('ssh-ed25519'), sshStr(pub));
+    privBody = cat(sshStr('ssh-ed25519'), sshStr(pub), sshStr(cat(seed, pub)));
+  } else if (kind.startsWith('rsa')){
+    const k = await crypto.subtle.generateKey({ name:'RSASSA-PKCS1-v1_5', modulusLength:+kind.slice(3), publicExponent:new Uint8Array([1, 0, 1]), hash:'SHA-256' }, true, ['sign', 'verify']);
+    const j = await crypto.subtle.exportKey('jwk', k.privateKey), B = x => b64uBytes(j[x]);
+    pubBlob = cat(sshStr('ssh-rsa'), sshMpint(B('e')), sshMpint(B('n')));
+    privBody = cat(sshStr('ssh-rsa'), sshMpint(B('n')), sshMpint(B('e')), sshMpint(B('d')), sshMpint(B('qi')), sshMpint(B('p')), sshMpint(B('q')));
+  } else {
+    const k = await crypto.subtle.generateKey({ name:'ECDSA', namedCurve:'P-256' }, true, ['sign', 'verify']);
+    const j = await crypto.subtle.exportKey('jwk', k.privateKey), Q = cat(new Uint8Array([4]), b64uBytes(j.x), b64uBytes(j.y));
+    pubBlob = cat(sshStr('ecdsa-sha2-nistp256'), sshStr('nistp256'), sshStr(Q));
+    privBody = cat(sshStr('ecdsa-sha2-nistp256'), sshStr('nistp256'), sshStr(Q), sshMpint(b64uBytes(j.d)));
+  }
+  const check = crypto.getRandomValues(new Uint8Array(4));
+  let list = cat(check, check, privBody, sshStr(comment));
+  const padN = (8 - list.length % 8) % 8; list = cat(list, Uint8Array.from({ length:padN }, (_, i) => i + 1));
+  const blob = cat(te.encode('openssh-key-v1\0'), sshStr('none'), sshStr('none'), sshStr(new Uint8Array(0)), new Uint8Array([0, 0, 0, 1]), sshStr(pubBlob), sshStr(list));
+  const type = td.decode(pubBlob.subarray(4, 4 + new DataView(pubBlob.buffer).getUint32(0)));
+  const fp = 'SHA256:' + bytesToB64(new Uint8Array(await crypto.subtle.digest('SHA-256', pubBlob))).replace(/=+$/, '');
+  return {
+    pub: `${type} ${bytesToB64(pubBlob)}${comment ? ' ' + comment : ''}`,
+    priv: `-----BEGIN OPENSSH PRIVATE KEY-----\n${bytesToB64(blob).match(/.{1,70}/g).join('\n')}\n-----END OPENSSH PRIVATE KEY-----\n`,
+    fp, type,
+  };
+}
+tool({
+  id:'sshkey', name:'SSH key generator', group:'Crypto',
+  blurb:'Generate an Ed25519, ECDSA or RSA key pair in OpenSSH format — paste-ready for authorized_keys and GitHub — with its SHA256 fingerprint. Made by WebCrypto in this tab; the private key never leaves it.',
+  html: `
+    <div class="row">
+      <label class="check">type <select id="sk-t"><option value="ed25519">Ed25519 (recommended)</option><option value="ecdsa">ECDSA P-256</option><option value="rsa3072">RSA 3072</option><option value="rsa4096">RSA 4096</option></select></label>
+      <label class="check">comment <input id="sk-c" value="me@laptop" style="width:11rem"></label>
+      <button class="act" id="sk-go">Generate</button>
+    </div>
+    <div class="err" id="sk-err"></div>
+    <label class="lbl" for="sk-pub">Public key (id_*.pub) ${cpyBtn('#sk-pub')}</label>
+    <textarea id="sk-pub" readonly style="min-height:70px"></textarea>
+    <div class="outs">${outRow('Fingerprint','sk-fp')}</div>
+    <label class="lbl" for="sk-priv">Private key ${cpyBtn('#sk-priv')}</label>
+    <textarea id="sk-priv" readonly data-nosave style="min-height:150px;font-size:.76rem"></textarea>
+    <div class="row"><button class="ghost" id="sk-dl" disabled>Download both</button></div>
+    <p class="note">The private key is unencrypted. Add a passphrase with <code>ssh-keygen -p -f ~/.ssh/id_ed25519</code>, and keep the file at <code>chmod 600</code>.</p>`,
+  wire(){
+    let last = null;
+    $('#sk-go').addEventListener('click', async () => {
+      $('#sk-err').textContent = ''; $('#sk-go').disabled = true;
+      try {
+        last = await sshKeygen($('#sk-t').value, $('#sk-c').value.trim());
+        $('#sk-pub').value = last.pub; $('#sk-priv').value = last.priv; $('#sk-fp').textContent = last.fp; $('#sk-dl').disabled = false;
+      } catch (x){ $('#sk-err').textContent = $('#sk-t').value === 'ed25519' && /Ed25519|algorithm|support/i.test(x.message + x.name) ? 'This browser has no Ed25519 in WebCrypto yet — pick ECDSA or RSA.' : x.message; }
+      $('#sk-go').disabled = false;
+    });
+    $('#sk-dl').addEventListener('click', () => {
+      const base = { 'ssh-ed25519':'id_ed25519', 'ssh-rsa':'id_rsa', 'ecdsa-sha2-nistp256':'id_ecdsa' }[last.type];
+      saveBlob(new Blob([last.priv], { type:'text/plain' }), base); setTimeout(() => saveBlob(new Blob([last.pub + '\n'], { type:'text/plain' }), base + '.pub'), 300);
+    });
+  }
+});
+
+/* ── EXIF viewer & remover ─────────────────────────────────── */
+const EXIF_TAGS = { 0x010F:'Make', 0x0110:'Model', 0x0112:'Orientation', 0x011A:'XResolution', 0x011B:'YResolution', 0x0128:'ResolutionUnit', 0x0131:'Software', 0x0132:'DateTime', 0x013B:'Artist', 0x8298:'Copyright',
+  0x829A:'ExposureTime', 0x829D:'FNumber', 0x8822:'ExposureProgram', 0x8827:'ISO', 0x9000:'ExifVersion', 0x9003:'DateTimeOriginal', 0x9004:'DateTimeDigitized', 0x9010:'OffsetTime', 0x9011:'OffsetTimeOriginal',
+  0x9201:'ShutterSpeedValue', 0x9202:'ApertureValue', 0x9204:'ExposureBias', 0x9205:'MaxApertureValue', 0x9207:'MeteringMode', 0x9209:'Flash', 0x920A:'FocalLength', 0x9286:'UserComment', 0xA001:'ColorSpace',
+  0xA002:'PixelXDimension', 0xA003:'PixelYDimension', 0xA402:'ExposureMode', 0xA403:'WhiteBalance', 0xA405:'FocalLengthIn35mm', 0xA406:'SceneCaptureType', 0xA420:'ImageUniqueID', 0xA430:'CameraOwnerName',
+  0xA431:'BodySerialNumber', 0xA432:'LensSpecification', 0xA433:'LensMake', 0xA434:'LensModel', 0xA435:'LensSerialNumber', 0x010E:'ImageDescription', 0x9c9b:'XPTitle', 0x9c9c:'XPComment', 0x9c9d:'XPAuthor', 0x9c9f:'XPSubject' };
+const GPS_TAGS = { 0:'GPSVersionID', 1:'GPSLatitudeRef', 2:'GPSLatitude', 3:'GPSLongitudeRef', 4:'GPSLongitude', 5:'GPSAltitudeRef', 6:'GPSAltitude', 7:'GPSTimeStamp', 12:'GPSSpeedRef', 13:'GPSSpeed', 16:'GPSImgDirectionRef', 17:'GPSImgDirection', 29:'GPSDateStamp' };
+function parseTiff(u){
+  const dv = new DataView(u.buffer, u.byteOffset, u.byteLength), le = dv.getUint16(0) === 0x4949;
+  const g16 = o => dv.getUint16(o, le), g32 = o => dv.getUint32(o, le), out = {}, SZ = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
+  const readIfd = (off, names, into, depth = 0) => {
+    if (off <= 0 || off + 2 > u.length || depth > 3) return;
+    const n = g16(off);
+    for (let i = 0; i < n; i++){
+      const e = off + 2 + i * 12; if (e + 12 > u.length) break;
+      const tag = g16(e), type = g16(e + 2), cnt = g32(e + 4), size = (SZ[type] || 1) * cnt, vo = size > 4 ? g32(e + 8) : e + 8;
+      if (vo + size > u.length) continue;
+      if (tag === 0x8769 || tag === 0xA005){ if (tag === 0x8769) readIfd(g32(e + 8), EXIF_TAGS, into, depth + 1); continue; }
+      if (tag === 0x8825){ readIfd(g32(e + 8), GPS_TAGS, into.gps = {}, depth + 1); continue; }
+      const name = names[tag]; if (!name) continue;
+      let v;
+      if (type === 2) v = td.decode(u.subarray(vo, vo + cnt)).replace(/\0+$/, '').trim();
+      else if (type === 5 || type === 10){ v = []; for (let k = 0; k < cnt; k++){ const a = type === 5 ? g32(vo + k * 8) : dv.getInt32(vo + k * 8, le), b = type === 5 ? g32(vo + k * 8 + 4) : dv.getInt32(vo + k * 8 + 4, le); v.push(b ? a / b : 0); } if (v.length === 1) v = v[0]; }
+      else if (type === 3){ v = []; for (let k = 0; k < cnt; k++) v.push(g16(vo + k * 2)); if (v.length === 1) v = v[0]; }
+      else if (type === 4 || type === 9){ v = []; for (let k = 0; k < cnt; k++) v.push(type === 4 ? g32(vo + k * 4) : dv.getInt32(vo + k * 4, le)); if (v.length === 1) v = v[0]; }
+      else if (type === 1 && /^XP/.test(name)) v = new TextDecoder('utf-16le').decode(u.subarray(vo, vo + cnt)).replace(/\0+$/, '');
+      else if (type === 7 && name === 'UserComment') v = td.decode(u.subarray(vo + 8, vo + cnt)).replace(/\0+$/, '').trim();
+      else if (type === 7 || type === 1) v = cnt <= 8 ? [...u.subarray(vo, vo + cnt)].join('.') : `${cnt} bytes`;
+      else continue;
+      into[name] = v;
+    }
+  };
+  if (g16(2) !== 42) return out;
+  readIfd(g32(4), EXIF_TAGS, out);
+  return out;
+}
+/* Locate metadata in JPEG / PNG / WebP. Returns { kind, exif, blocks:[{ what, start, end }] }. */
+function metaScan(u){
+  const dv = new DataView(u.buffer, u.byteOffset, u.byteLength), blocks = []; let exif = null, kind = 'unknown';
+  if (u[0] === 0xff && u[1] === 0xd8){
+    kind = 'JPEG'; let p = 2;
+    while (p + 4 <= u.length && u[p] === 0xff){
+      const m = u[p + 1]; if (m === 0xd9 || m === 0xda) break; if (m >= 0xd0 && m <= 0xd7 || m === 0x01){ p += 2; continue; }
+      const len = dv.getUint16(p + 2), seg = u.subarray(p + 4, p + 2 + len), head = td.decode(seg.subarray(0, 30));
+      if (m === 0xe1 && head.startsWith('Exif\0')){ exif = parseTiff(seg.subarray(6)); blocks.push({ what:'EXIF (APP1)', start:p, end:p + 2 + len }); }
+      else if (m === 0xe1 && head.startsWith('http://ns.adobe.com/xap')) blocks.push({ what:'XMP (APP1)', start:p, end:p + 2 + len });
+      else if (m === 0xed) blocks.push({ what:'IPTC / Photoshop (APP13)', start:p, end:p + 2 + len });
+      else if (m === 0xfe) blocks.push({ what:'Comment (COM)', start:p, end:p + 2 + len });
+      else if (m >= 0xe3 && m <= 0xef && m !== 0xee) blocks.push({ what:`APP${m - 0xe0} vendor data`, start:p, end:p + 2 + len });
+      p += 2 + len;
+    }
+  } else if (u[0] === 0x89 && u[1] === 0x50 && u[2] === 0x4e && u[3] === 0x47){
+    kind = 'PNG'; let p = 8;
+    while (p + 12 <= u.length){
+      const len = dv.getUint32(p), type = td.decode(u.subarray(p + 4, p + 8));
+      if (type === 'eXIf'){ exif = parseTiff(u.subarray(p + 8, p + 8 + len)); blocks.push({ what:'EXIF (eXIf)', start:p, end:p + 12 + len }); }
+      else if (/^(tEXt|zTXt|iTXt|tIME)$/.test(type)){ const k = td.decode(u.subarray(p + 8, p + 8 + Math.min(len, 80))).split('\0')[0]; blocks.push({ what:`${type}${type !== 'tIME' ? ' “' + k + '”' : ''}`, start:p, end:p + 12 + len }); }
+      p += 12 + len; if (type === 'IEND') break;
+    }
+  } else if (td.decode(u.subarray(0, 4)) === 'RIFF' && td.decode(u.subarray(8, 12)) === 'WEBP'){
+    kind = 'WebP'; let p = 12;
+    while (p + 8 <= u.length){
+      const type = td.decode(u.subarray(p, p + 4)), len = dv.getUint32(p + 4, true), end = p + 8 + len + (len & 1);
+      if (type === 'EXIF'){ const s = u.subarray(p + 8, p + 8 + len), o = td.decode(s.subarray(0, 6)) === 'Exif\0\0' ? 6 : 0; exif = parseTiff(s.subarray(o)); blocks.push({ what:'EXIF', start:p, end }); }
+      else if (type === 'XMP ') blocks.push({ what:'XMP', start:p, end });
+      p = end;
+    }
+  }
+  return { kind, exif, blocks };
+}
+function metaStrip(u, keepOrientation){
+  const { kind, exif, blocks } = metaScan(u);
+  if (!blocks.length) return null;
+  const parts = []; let p = 0;
+  for (const b of blocks){ parts.push(u.subarray(p, b.start)); p = b.end; }
+  parts.push(u.subarray(p));
+  let out = cat(...parts);
+  const ori = exif && exif.Orientation;
+  if (kind === 'JPEG' && keepOrientation && ori && ori !== 1){
+    /* A 34-byte APP1 carrying only Orientation, so the photo doesn't flip on its side. */
+    const seg = new Uint8Array([0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x49, 0x49, 0x2a, 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, ori, 0, 0, 0, 0, 0, 0, 0]);
+    out = cat(out.subarray(0, 2), seg, out.subarray(2));
+  }
+  if (kind === 'WebP'){
+    const dv = new DataView(out.buffer); dv.setUint32(4, out.length - 8, true);
+    if (td.decode(out.subarray(12, 16)) === 'VP8X') out[20] &= ~0x0C;
+  }
+  return out;
+}
+const exifFmt = (k, v) => {
+  /* Some writers store rationals as a [numerator, denominator] pair of integers. */
+  if (Array.isArray(v) && v.length === 2 && /^(ExposureTime|FNumber|FocalLength)$/.test(k) && v[1]) v = v[0] / v[1];
+  if (k === 'ExposureTime') return v >= 1 ? v + ' s' : '1/' + Math.round(1 / v) + ' s';
+  if (k === 'FNumber') return 'ƒ/' + (+v).toFixed(1);
+  if (k === 'FocalLength') return (+v).toFixed(1) + ' mm';
+  if (k === 'Orientation') return ({ 1:'normal', 3:'rotated 180°', 6:'rotated 90° CW', 8:'rotated 90° CCW', 2:'mirrored', 4:'mirrored vertical', 5:'mirrored + 90°', 7:'mirrored + 270°' })[v] || v;
+  if (k === 'Flash') return v & 1 ? 'fired' : 'did not fire';
+  if (Array.isArray(v)) return v.map(x => typeof x === 'number' ? +x.toFixed(4) : x).join(', ');
+  return typeof v === 'number' ? String(+v.toFixed(4)) : String(v);
+};
+function gpsDecimal(g){
+  if (!g || !Array.isArray(g.GPSLatitude) || !Array.isArray(g.GPSLongitude)) return null;
+  const d = a => a[0] + a[1] / 60 + (a[2] || 0) / 3600;
+  return [d(g.GPSLatitude) * (g.GPSLatitudeRef === 'S' ? -1 : 1), d(g.GPSLongitude) * (g.GPSLongitudeRef === 'W' ? -1 : 1)];
+}
+tool({
+  id:'exif', name:'EXIF viewer & remover', group:'Image',
+  blurb:'See what a photo gives away — camera, lens, timestamps, serial numbers and GPS location — then strip EXIF, XMP, IPTC and comments without re-encoding a single pixel. JPEG, PNG and WebP.',
+  html: `
+    <div class="drop" id="ex2-drop">Drop a JPEG, PNG or WebP here or click to choose</div>
+    <input type="file" id="ex2-file" accept="image/jpeg,image/png,image/webp" style="display:none">
+    <div class="err" id="ex2-err"></div>
+    <div id="ex2-res" style="display:none">
+      <p class="hint" id="ex2-sum"></p>
+      <div id="ex2-gps"></div>
+      <div class="reftable"><table><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody id="ex2-body"></tbody></table></div>
+      <div class="row"><label class="check"><input type="checkbox" id="ex2-ori" checked> keep orientation</label><button class="act" id="ex2-strip">Remove metadata &amp; download</button></div>
+    </div>`,
+  wire(){
+    let file = null, bytes = null;
+    wireDrop('#ex2-drop', '#ex2-file', async ([f]) => {
+      $('#ex2-err').textContent = ''; $('#ex2-res').style.display = 'none'; file = f; bytes = await readBytes(f);
+      const r = metaScan(bytes);
+      if (r.kind === 'unknown'){ $('#ex2-err').textContent = 'Only JPEG, PNG and WebP are supported'; return; }
+      $('#ex2-res').style.display = '';
+      const rows = Object.entries(r.exif || {}).filter(([k]) => k !== 'gps');
+      Object.entries((r.exif || {}).gps || {}).forEach(([k, v]) => rows.push([k, v]));
+      $('#ex2-body').innerHTML = rows.length ? rows.map(([k, v]) => `<tr><td><code>${esc(k)}</code></td><td>${esc(exifFmt(k, v))}</td></tr>`).join('') : '<tr><td colspan="2">No EXIF fields.</td></tr>';
+      const g = gpsDecimal((r.exif || {}).gps);
+      $('#ex2-gps').innerHTML = g ? `<p class="warnbox">📍 This photo contains a location: <b>${g[0].toFixed(6)}, ${g[1].toFixed(6)}</b> — <a href="https://www.openstreetmap.org/?mlat=${g[0]}&mlon=${g[1]}#map=16/${g[0]}/${g[1]}" target="_blank" rel="noopener noreferrer">open map</a></p>` : '';
+      $('#ex2-sum').textContent = `${f.name} · ${r.kind} · ${humanBytes(f.size)} · ` + (r.blocks.length ? `metadata blocks: ${r.blocks.map(b => b.what).join(', ')} (${humanBytes(r.blocks.reduce((a, b) => a + b.end - b.start, 0))})` : 'no metadata found');
+      $('#ex2-strip').disabled = !r.blocks.length;
+    });
+    $('#ex2-strip').addEventListener('click', () => {
+      const out = metaStrip(bytes, $('#ex2-ori').checked); if (!out) return;
+      saveBlob(new Blob([out], { type:file.type }), baseName(file) + '-clean.' + file.name.split('.').pop());
+      $('#ex2-sum').textContent += ` → saved ${humanBytes(out.length)}`;
+    });
+  }
+});
+
+/* ── file type detection by content ────────────────────────── */
+const MAGIC = [
+  ['89504E470D0A1A0A', 0, 'PNG image', 'png'], ['FFD8FF', 0, 'JPEG image', 'jpg'], ['47494638', 0, 'GIF image', 'gif'],
+  ['424D', 0, 'BMP image', 'bmp'], ['49492A00', 0, 'TIFF image (little-endian)', 'tif'], ['4D4D002A', 0, 'TIFF image (big-endian)', 'tif'],
+  ['00000100', 0, 'Windows icon', 'ico'], ['8BPS', 0, 'Photoshop document', 'psd'], ['25504446', 0, 'PDF document', 'pdf'],
+  ['526172211A07', 0, 'RAR archive', 'rar'], ['377ABCAF271C', 0, '7-Zip archive', '7z'], ['1F8B', 0, 'gzip compressed', 'gz'],
+  ['425A68', 0, 'bzip2 compressed', 'bz2'], ['FD377A585A00', 0, 'xz compressed', 'xz'], ['28B52FFD', 0, 'Zstandard compressed', 'zst'],
+  ['ustar', 257, 'tar archive', 'tar'], ['ID3', 0, 'MP3 audio (ID3 tag)', 'mp3'], ['FFFB', 0, 'MP3 audio', 'mp3'], ['FFF3', 0, 'MP3 audio', 'mp3'], ['FFF1', 0, 'AAC audio (ADTS)', 'aac'],
+  ['OggS', 0, 'Ogg container (Vorbis/Opus/Theora)', 'ogg'], ['fLaC', 0, 'FLAC audio', 'flac'], ['1A45DFA3', 0, 'Matroska / WebM video', 'mkv'],
+  ['MThd', 0, 'MIDI', 'mid'], ['7F454C46', 0, 'ELF executable (Linux)', ''], ['FEEDFACF', 0, 'Mach-O 64-bit executable (macOS)', ''], ['CFFAEDFE', 0, 'Mach-O 64-bit executable (macOS)', ''],
+  ['FEEDFACE', 0, 'Mach-O executable (macOS)', ''], ['CEFAEDFE', 0, 'Mach-O executable (macOS)', ''], ['CAFEBABE', 0, 'Java class or Mach-O universal binary', 'class'],
+  ['4D5A', 0, 'Windows executable / DLL (PE)', 'exe'], ['0061736D', 0, 'WebAssembly module', 'wasm'], ['SQLite format 3', 0, 'SQLite database', 'sqlite'],
+  ['wOFF', 0, 'WOFF font', 'woff'], ['wOF2', 0, 'WOFF2 font', 'woff2'], ['00010000', 0, 'TrueType font', 'ttf'], ['OTTO', 0, 'OpenType font', 'otf'],
+  ['dex\n', 0, 'Android DEX', 'dex'], ['PAR1', 0, 'Apache Parquet', 'parquet'], ['{\\rtf', 0, 'Rich Text Format', 'rtf'],
+  ['D0CF11E0A1B11AE1', 0, 'Legacy Office document (doc/xls/ppt/msi)', 'doc'], ['%!PS', 0, 'PostScript', 'ps'], ['ARROW1', 0, 'Apache Arrow', 'arrow'],
+  ['BEGIN:VCARD', 0, 'vCard contact', 'vcf'], ['BEGIN:VCALENDAR', 0, 'iCalendar', 'ics'], ['-----BEGIN', 0, 'PEM (key / certificate)', 'pem'], ['3082', 0, 'DER (likely a certificate or key)', 'der'],
+];
+function sniffType(u, zipNames){
+  const has = (sig, off) => { const b = /^[0-9A-F]+$/.test(sig) && sig.length % 2 === 0 && !/^(ID3|OggS|fLaC|MThd|wOFF|wOF2|OTTO|PAR1|dex|ARROW)/.test(sig) ? sig.match(/../g).map(h => parseInt(h, 16)) : [...te.encode(sig)];
+    return b.every((x, i) => u[off + i] === x); };
+  const s4 = (o, n = 4) => td.decode(u.subarray(o, o + n));
+  if (s4(0) === 'RIFF'){ const f = s4(8); return f === 'WEBP' ? ['WebP image', 'webp'] : f === 'WAVE' ? ['WAV audio', 'wav'] : f === 'AVI ' ? ['AVI video', 'avi'] : ['RIFF container', '']; }
+  if (s4(4) === 'ftyp'){ const b = s4(8).trim();
+    return /^(avif|avis)$/.test(b) ? ['AVIF image', 'avif'] : /^(heic|heix|mif1|msf1|hevc)$/.test(b) ? ['HEIF/HEIC image', 'heic'] : b === 'qt' ? ['QuickTime video', 'mov'] : /^M4A/.test(b) ? ['MPEG-4 audio', 'm4a'] : b === '3gp4' || b === '3gp5' ? ['3GPP video', '3gp'] : [`MPEG-4 video (brand ${b})`, 'mp4']; }
+  if (has('504B0304', 0) || has('504B0506', 0)){
+    const n = zipNames || [];
+    if (n.some(x => x.startsWith('word/'))) return ['Word document (OOXML zip)', 'docx'];
+    if (n.some(x => x.startsWith('xl/'))) return ['Excel workbook (OOXML zip)', 'xlsx'];
+    if (n.some(x => x.startsWith('ppt/'))) return ['PowerPoint deck (OOXML zip)', 'pptx'];
+    if (n.includes('AndroidManifest.xml')) return ['Android package', 'apk'];
+    if (n.includes('META-INF/MANIFEST.MF')) return ['Java archive', 'jar'];
+    if (n.includes('mimetype') && n.some(x => x.endsWith('.opf'))) return ['EPUB e-book', 'epub'];
+    if (n.includes('mimetype') && n.includes('content.xml')) return ['OpenDocument file', 'odt'];
+    return ['ZIP archive', 'zip'];
+  }
+  for (const [sig, off, name, ext] of MAGIC) if (has(sig, off)) return [name, ext];
+  const head = td.decode(u.subarray(0, 512)).replace(/^﻿/, '').trimStart();
+  if (/^<\?xml/i.test(head)) return /<svg[\s>]/i.test(td.decode(u.subarray(0, 4096))) ? ['SVG image', 'svg'] : ['XML document', 'xml'];
+  if (/^<svg[\s>]/i.test(head)) return ['SVG image', 'svg'];
+  if (/^<!doctype html|^<html/i.test(head)) return ['HTML document', 'html'];
+  if (/^#!/.test(head)) return [`Script (${head.split('\n')[0].slice(2).trim()})`, 'sh'];
+  if (/^[{[]/.test(head)){ try { JSON.parse(td.decode(u.subarray(0, Math.min(u.length, 2e6)))); return ['JSON', 'json']; } catch {} }
+  return null;
+}
+function textInfo(u){
+  const n = Math.min(u.length, 1 << 20); let nul = 0, cr = 0, lf = 0, crlf = 0;
+  for (let i = 0; i < n; i++){ const c = u[i]; if (c === 0) nul++; else if (c === 10){ lf++; if (u[i - 1] === 13) crlf++; } else if (c === 13) cr++; }
+  if (nul) return null;
+  let utf8 = true; try { new TextDecoder('utf-8', { fatal:true }).decode(u.subarray(0, n)); } catch { utf8 = false; }
+  const bom = u[0] === 0xEF && u[1] === 0xBB && u[2] === 0xBF ? 'UTF-8 BOM' : u[0] === 0xFF && u[1] === 0xFE ? 'UTF-16 LE BOM' : u[0] === 0xFE && u[1] === 0xFF ? 'UTF-16 BE BOM' : '';
+  const ends = crlf && crlf === lf ? 'CRLF (Windows)' : crlf ? `mixed (${crlf} CRLF, ${lf - crlf} LF)` : lf ? 'LF (Unix)' : cr ? 'CR (classic Mac)' : 'single line';
+  return { enc: (utf8 ? (/[\x80-\xff]/.test(String.fromCharCode(...u.subarray(0, Math.min(n, 4096)))) ? 'UTF-8' : 'ASCII') : 'not UTF-8 (Latin-1/Windows-1252?)') + (bom ? ', ' + bom : ''), ends, lines: lf + (u[n - 1] === 10 ? 0 : 1) };
+}
+function entropy(u){
+  const n = Math.min(u.length, 8 << 20), f = new Float64Array(256); for (let i = 0; i < n; i++) f[u[i]]++;
+  let h = 0; for (const c of f) if (c){ const p = c / n; h -= p * Math.log2(p); } return h;
+}
+const hexView = (u, start = 0, len = 256, mark = -1) => {
+  const out = [];
+  for (let o = start; o < Math.min(u.length, start + len); o += 16){
+    const row = [...u.subarray(o, o + 16)];
+    out.push(o.toString(16).padStart(8, '0') + '  ' + row.map((b, i) => (o + i === mark ? '[' : '') + hex2(b) + (o + i === mark ? ']' : '')).join(' ').padEnd(16 * 3 + 1) + ' ' + row.map(b => b >= 32 && b < 127 ? String.fromCharCode(b) : '.').join(''));
+  }
+  return out.join('\n');
+};
+tool({
+  id:'fileinfo', name:'File inspector', group:'Files',
+  blurb:'What is this file really? Identifies 70+ formats by their magic bytes (not the extension), flags mismatches, and shows size, hashes, entropy, encoding, line endings, image size and a hex peek.',
+  html: `
+    <div class="drop" id="fi-drop">Drop any file here or click to choose</div>
+    <input type="file" id="fi-file" style="display:none">
+    <div class="outs" id="fi-out" style="display:none">
+      ${outRow('Name','fi-n')}${outRow('Size','fi-s')}${outRow('Detected type','fi-t')}${outRow('Browser MIME','fi-m')}${outRow('Extension check','fi-x')}
+      ${outRow('Text','fi-tx')}${outRow('Entropy','fi-e')}${outRow('Dimensions','fi-d')}${outRow('Modified','fi-mod')}${outRow('SHA-256','fi-h')}
+    </div>
+    <label class="lbl" for="fi-hex">First 256 bytes ${cpyBtn('#fi-hex')}</label>
+    <textarea id="fi-hex" readonly style="min-height:170px;font-size:.74rem;white-space:pre"></textarea>`,
+  wire(){
+    wireDrop('#fi-drop', '#fi-file', async ([f]) => {
+      const u = await readBytes(f), set = (id, v) => $('#' + id).textContent = v;
+      let names = null; if (u[0] === 0x50 && u[1] === 0x4B){ try { names = zipList(u).map(e => e.name); } catch {} }
+      const t = sniffType(u, names), ext = (f.name.match(/\.([^.]+)$/) || [])[1]?.toLowerCase() || '';
+      const ti = textInfo(u), H = entropy(u);
+      $('#fi-out').style.display = '';
+      set('fi-n', f.name); set('fi-s', `${humanBytes(f.size)} (${f.size.toLocaleString('en-US')} bytes)`);
+      set('fi-t', t ? `${t[0]}${t[1] ? ' (.' + t[1] + ')' : ''}` : ti ? 'Plain text' : 'Unknown binary');
+      set('fi-m', f.type || '(none)');
+      const same = !t || !t[1] || t[1] === ext || ({ jpg:['jpeg','jpe','jfif'], tif:['tiff'], mp4:['m4v'], mkv:['webm','mka'], doc:['xls','ppt','msi'], html:['htm'], der:['cer','crt','p12','pfx'], pem:['crt','cer','key'], gz:['tgz'], ogg:['oga','ogv','opus'], sh:['py','js','rb','pl'], odt:['ods','odp'] }[t[1]] || []).includes(ext);
+      set('fi-x', !ext ? 'no extension' : same ? `✓ .${ext} matches the content` : `⚠ named .${ext} but the content is ${t[0]}`);
+      set('fi-tx', ti ? `${ti.enc} · line endings ${ti.ends} · ${ti.lines.toLocaleString('en-US')} lines` : 'binary');
+      set('fi-e', `${H.toFixed(3)} bits/byte — ${H > 7.9 ? 'random-looking: compressed or encrypted' : H > 7 ? 'high: compressed media or packed data' : H > 4.5 ? 'medium: binary or rich text' : 'low: plain text or sparse data'}`);
+      set('fi-mod', f.lastModified ? new Date(f.lastModified).toLocaleString() : '—');
+      set('fi-d', '—');
+      if (/^image\//.test(f.type) || (t && /image/.test(t[0]))){ try { const im = await fileImage(f); set('fi-d', `${im.naturalWidth} × ${im.naturalHeight} px`); } catch {} }
+      $('#fi-hex').value = hexView(u);
+      set('fi-h', 'hashing…'); set('fi-h', await sha256hex(u));
+    });
+  }
+});
+
+/* ── file compare ──────────────────────────────────────────── */
+tool({
+  id:'filecmp', name:'File compare', group:'Files',
+  blurb:'Byte-for-byte comparison of two files: identical or not, both SHA-256 hashes, how many bytes differ and a hex view of the first difference — for checking downloads, builds and backups.',
+  html: `
+    <div class="split2">
+      <div><div class="drop" id="fp-da">First file</div><input type="file" id="fp-fa" style="display:none"></div>
+      <div><div class="drop" id="fp-db">Second file</div><input type="file" id="fp-fb" style="display:none"></div>
+    </div>
+    <div class="outs" id="fp-out" style="display:none">${outRow('Verdict','fp-v')}${outRow('Sizes','fp-s')}${outRow('Differing bytes','fp-n')}${outRow('First difference','fp-o')}${outRow('SHA-256 (first)','fp-ha')}${outRow('SHA-256 (second)','fp-hb')}</div>
+    <label class="lbl" for="fp-hex">Around the first difference ${cpyBtn('#fp-hex')}</label>
+    <textarea id="fp-hex" readonly style="min-height:150px;font-size:.74rem;white-space:pre"></textarea>`,
+  wire(){
+    const F = [null, null];
+    const run = async () => {
+      if (!F[0] || !F[1]) return;
+      const [a, b] = await Promise.all(F.map(readBytes)), set = (id, v) => $('#' + id).textContent = v, n = Math.min(a.length, b.length);
+      let first = -1, diff = 0; for (let i = 0; i < n; i++) if (a[i] !== b[i]){ if (first < 0) first = i; diff++; }
+      if (first < 0 && a.length !== b.length) first = n;
+      $('#fp-out').style.display = '';
+      set('fp-v', first < 0 ? '✓ identical' : '✗ different');
+      set('fp-s', `${a.length.toLocaleString('en-US')} vs ${b.length.toLocaleString('en-US')} bytes${a.length !== b.length ? ` (Δ ${(b.length - a.length).toLocaleString('en-US')})` : ''}`);
+      set('fp-n', first < 0 ? '0' : `${diff.toLocaleString('en-US')} within the shared length${a.length !== b.length ? ' + the size difference' : ''}`);
+      set('fp-o', first < 0 ? '—' : `offset ${first.toLocaleString('en-US')} (0x${first.toString(16)})`);
+      const st = Math.max(0, (first & ~15) - 32);
+      $('#fp-hex').value = first < 0 ? '' : `── first ──\n${hexView(a, st, 96, first)}\n\n── second ──\n${hexView(b, st, 96, first)}`;
+      set('fp-ha', await sha256hex(a)); set('fp-hb', await sha256hex(b));
+    };
+    [['#fp-da','#fp-fa',0],['#fp-db','#fp-fb',1]].forEach(([d, i, k]) => wireDrop(d, i, ([f]) => { F[k] = f; $(d).textContent = `${f.name} — ${humanBytes(f.size)}`; run(); }));
+  }
+});
+
+/* ── duplicate file finder ─────────────────────────────────── */
+tool({
+  id:'dupes', name:'Duplicate finder', group:'Files',
+  blurb:'Drop a folder (or many files) and find exact duplicates by content — grouped, with the space they waste. Files are only hashed when another file has the same size, so big folders stay fast.',
+  html: `
+    <div class="drop" id="dup-drop">Drop a folder or files here, or click to choose files</div>
+    <input type="file" id="dup-file" multiple style="display:none"><input type="file" id="dup-dir" webkitdirectory style="display:none">
+    <div class="row"><button class="ghost" id="dup-dirbtn">Choose a folder…</button><span class="hint" id="dup-msg"></span></div>
+    <label class="lbl" for="dup-out">Duplicate groups ${cpyBtn('#dup-out')}</label>
+    <textarea id="dup-out" readonly style="min-height:200px"></textarea>`,
+  wire(){
+    $('#dup-dirbtn').addEventListener('click', () => $('#dup-dir').click());
+    wireDropTree('#dup-drop', '#dup-file', '#dup-dir', async list => {
+      const msg = m => $('#dup-msg').textContent = m; $('#dup-out').value = '';
+      const bySize = new Map(); list.forEach(x => { if (x.file.size) { const k = x.file.size; bySize.set(k, [...(bySize.get(k) || []), x]); } });
+      const cands = [...bySize.values()].filter(g => g.length > 1).flat();
+      const byHash = new Map(); let done = 0;
+      for (const x of cands){ const h = await sha256hex(await readBytes(x.file)); byHash.set(h, [...(byHash.get(h) || []), x]); msg(`Hashing ${++done}/${cands.length}…`); }
+      const groups = [...byHash.values()].filter(g => g.length > 1).sort((a, b) => b[0].file.size * (b.length - 1) - a[0].file.size * (a.length - 1));
+      const waste = groups.reduce((s, g) => s + g[0].file.size * (g.length - 1), 0);
+      msg(`${list.length} files scanned · ${groups.length} duplicate group${groups.length === 1 ? '' : 's'} · ${humanBytes(waste)} reclaimable`);
+      $('#dup-out').value = groups.length ? groups.map((g, i) => `#${i + 1}  ${g.length} copies × ${humanBytes(g[0].file.size)}\n` + g.map(x => '   ' + x.path).join('\n')).join('\n\n') : 'No duplicates found.';
+    });
+  }
+});
+
+/* ── batch rename ──────────────────────────────────────────── */
+tool({
+  id:'rename', name:'Batch rename', group:'Files',
+  blurb:'Rename many files at once with a pattern — {name}, {ext}, {n:3}, {date} — plus find-and-replace (regex optional) and case changes. Preview every new name, then download them as a ZIP.',
+  html: `
+    <div class="drop" id="rn-drop">Drop files here or click to choose</div>
+    <input type="file" id="rn-file" multiple style="display:none">
+    <div class="row">
+      <label class="check">pattern <input id="rn-pat" value="{name}-{n:3}.{ext}" style="width:13rem"></label>
+      <label class="check">start at <input id="rn-st" type="number" value="1" style="width:4.5rem"></label>
+      <label class="check">case <select id="rn-case"><option value="">keep</option><option value="lower">lower</option><option value="upper">UPPER</option><option value="slug">slug-case</option></select></label>
+    </div>
+    <div class="row">
+      <label class="check">find <input id="rn-f" style="width:9rem"></label>
+      <label class="check">replace <input id="rn-r" style="width:9rem"></label>
+      <label class="check"><input type="checkbox" id="rn-re"> regex</label>
+      <label class="check">sort <select id="rn-sort"><option value="drop">as added</option><option value="name">by name</option><option value="date">by date</option><option value="size">by size</option></select></label>
+    </div>
+    <p class="hint">Tokens: {name} {ext} {n} {n:3} (zero-padded) {date} (file’s modified date) {today} {size}</p>
+    <div class="err" id="rn-err"></div>
+    <div class="reftable"><table><thead><tr><th>Before</th><th>After</th></tr></thead><tbody id="rn-body"><tr><td colspan="2">No files yet.</td></tr></tbody></table></div>
+    <div class="row"><button class="act" id="rn-go" disabled>Download renamed (ZIP)</button><span class="hint">Browsers can’t rename files on your disk, so you get a ZIP.</span></div>`,
+  wire(){
+    let files = [], names = [];
+    const ymd = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+    const run = () => {
+      $('#rn-err').textContent = '';
+      const sort = $('#rn-sort').value, list = [...files];
+      if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric:true }));
+      else if (sort === 'date') list.sort((a, b) => a.lastModified - b.lastModified);
+      else if (sort === 'size') list.sort((a, b) => a.size - b.size);
+      let rx = null; const f = $('#rn-f').value;
+      if (f && $('#rn-re').checked){ try { rx = new RegExp(f, 'g'); } catch (e){ $('#rn-err').textContent = e.message; return; } }
+      const st = +$('#rn-st').value || 0, used = new Map();
+      names = list.map((file, i) => {
+        const m = file.name.match(/^(.*?)(?:\.([^.]+))?$/); let base = m[1], ext = m[2] || '';
+        if (f) base = rx ? base.replace(rx, $('#rn-r').value) : base.split(f).join($('#rn-r').value);
+        let out = $('#rn-pat').value.replace(/\{(\w+)(?::(\d+))?\}/g, (all, k, w) => k === 'name' ? base : k === 'ext' ? ext : k === 'n' ? String(st + i).padStart(+w || 0, '0') :
+          k === 'date' ? ymd(new Date(file.lastModified)) : k === 'today' ? ymd(new Date()) : k === 'size' ? String(file.size) : all);
+        out = out.replace(/\.$/, '');
+        const c = $('#rn-case').value;
+        if (c === 'lower') out = out.toLowerCase(); else if (c === 'upper') out = out.toUpperCase();
+        else if (c === 'slug'){ const mm = out.match(/^(.*?)(\.[^.]+)?$/); out = mm[1].normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + (mm[2] || '').toLowerCase(); }
+        out = out.replace(/[\/\\:*?"<>|]/g, '_') || 'file';
+        const k = out.toLowerCase(); if (used.has(k)){ const n = used.get(k) + 1; used.set(k, n); out = out.replace(/(\.[^.]+)?$/, `-${n}$1`); } else used.set(k, 1);
+        return [file, out];
+      });
+      $('#rn-body').innerHTML = names.length ? names.map(([f, n]) => `<tr><td><code>${esc(f.name)}</code></td><td><code>${esc(n)}</code></td></tr>`).join('') : '<tr><td colspan="2">No files yet.</td></tr>';
+      $('#rn-go').disabled = !names.length;
+    };
+    wireDrop('#rn-drop', '#rn-file', list => { files.push(...list); $('#rn-drop').textContent = `${files.length} file${files.length > 1 ? 's' : ''} — drop more or click to add`; run(); });
+    onAny(['rn-pat','rn-st','rn-case','rn-f','rn-r','rn-re','rn-sort'], run);
+    $('#rn-go').addEventListener('click', async () => {
+      $('#rn-go').disabled = true;
+      try { saveBlob(await zipBuild(await Promise.all(names.map(async ([f, n]) => ({ name:n, data: await readBytes(f), date:new Date(f.lastModified) }))), false), 'renamed.zip'); }
+      catch (e){ $('#rn-err').textContent = e.message; }
+      $('#rn-go').disabled = false;
+    });
+  }
+});
+
+/* ── folder analyzer ───────────────────────────────────────── */
+tool({
+  id:'folder', name:'Folder analyzer', group:'Files',
+  blurb:'What is taking up space? Drop a folder to see totals, size and count by file type, the largest files and the deepest paths — read locally, nothing uploaded.',
+  html: `
+    <div class="drop" id="fo-drop">Drop a folder here, or click to choose one</div>
+    <input type="file" id="fo-dir" webkitdirectory multiple style="display:none">
+    <div class="outs" id="fo-sum" style="display:none">${outRow('Files','fo-n')}${outRow('Total size','fo-s')}${outRow('Folders','fo-d')}${outRow('Deepest','fo-deep')}${outRow('Newest','fo-new')}</div>
+    <label class="lbl">By type</label>
+    <div id="fo-types" class="bars"></div>
+    <label class="lbl" for="fo-big">Largest files ${cpyBtn('#fo-big')}</label>
+    <textarea id="fo-big" readonly style="min-height:170px"></textarea>`,
+  wire(){
+    wireDropTree('#fo-drop', '#fo-dir', null, list => {
+      const set = (id, v) => $('#' + id).textContent = v, total = list.reduce((a, x) => a + x.file.size, 0);
+      const dirs = new Set(); list.forEach(x => { const p = x.path.split('/'); for (let i = 1; i < p.length; i++) dirs.add(p.slice(0, i).join('/')); });
+      const deep = list.reduce((m, x) => x.path.split('/').length > m.path.split('/').length ? x : m, list[0]);
+      const newest = list.reduce((m, x) => x.file.lastModified > m.file.lastModified ? x : m, list[0]);
+      $('#fo-sum').style.display = '';
+      set('fo-n', list.length.toLocaleString('en-US')); set('fo-s', humanBytes(total)); set('fo-d', dirs.size.toLocaleString('en-US'));
+      set('fo-deep', `${deep.path.split('/').length - 1} levels — ${deep.path}`); set('fo-new', `${newest.path} (${new Date(newest.file.lastModified).toLocaleString()})`);
+      const by = new Map(); list.forEach(x => { const e = (x.path.match(/\.([^./]+)$/) || [, '(none)'])[1].toLowerCase(); const v = by.get(e) || [0, 0]; v[0]++; v[1] += x.file.size; by.set(e, v); });
+      const rows = [...by].sort((a, b) => b[1][1] - a[1][1]).slice(0, 15), max = rows[0] ? rows[0][1][1] : 1;
+      $('#fo-types').innerHTML = rows.map(([e, [n, s]]) => `<div class="bar"><span class="bk">.${esc(e)}</span><span class="bt"><i style="width:${Math.max(1, s / max * 100)}%"></i></span><span class="bv">${humanBytes(s)} · ${n}</span></div>`).join('');
+      $('#fo-big').value = [...list].sort((a, b) => b.file.size - a.file.size).slice(0, 25).map(x => `${humanBytes(x.file.size).padStart(10)}  ${x.path}`).join('\n');
+    });
+  }
+});
+
 /* ═══════════════════════ shell: nav, routing, search ═══════════════════════ */
-const GROUPS = ['Encode','Code','Convert','Time','Units','Ops','Crypto','Text','Reference','Toys'];
+const GROUPS = ['Encode','Code','Convert','Image','Time','Units','Ops','Crypto','Files','Text','Reference','Toys'];
 const nav = $('#nav'), main = $('#main');
 
 /* pinned favorites */
