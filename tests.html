@@ -1733,6 +1733,39 @@ t('Unlock and protect tools in the UI', async () => {
   inc(txt('#pul-r'), 'edit the content');
   await go('pdfprotect'); assert($$('.pprperm input').length === 8, 'eight permissions');
 });
+t('Myers diff and PDF text compare', async () => {
+  const ds = W().diffSeq; eq(ds([...'kitten'], [...'sitting']).map(o => o[0]).join(''), '-+===-+=+');
+  eq(ds([], [1, 2]).map(o => o[0]).join(''), '++'); eq(ds([1, 2, 3], [1, 2, 3]).length, 3);
+  const r = W().pdfTextDiff(['a\nb\nc\nd', 'e'], ['a\nB\nc\nx\nd', 'e']); eq([r.add, r.del, r.same].join(), '2,1,4');
+  eq(W().pdfTextDiff(['Hello  world'], ['hello world'], { ignoreCase: true }).add, 0);
+  eq(W().pdfTextDiff(['Hello  world'], ['Hello world'], { ignoreSpace: false }).add, 1);
+  eq(W().eval('wordDiffHtml')('pay 100 units', 'pay 120 units')[1], 'pay <ins>120</ins> units');
+  await go('pdfcompare'); for (let i = 0; i < 60 && !$('#pcp-out .pcl'); i++) await wait(50);
+  inc(txt('#pcp-sum'), '+3 added'); inc(txt('#pcp-sum'), '−2 removed'); eq($$('#pcp-out ins').length, 2);
+});
+t('Sign PDF stamps a transparent image and caption on the chosen pages', async () => {
+  const c = D().createElement('canvas'); c.width = 60; c.height = 20; const g = c.getContext('2d'); g.fillStyle = '#123456'; g.fillRect(5, 5, 50, 10);
+  const tc = W().trimCanvas(c, 2); eq(tc.width + 'x' + tc.height, '54x14'); eq(W().trimCanvas(D().createElement('canvas')), null);
+  const src = await W().pdfLoad(W().textToPdf('One\fTwo\fThree'));
+  const out = await W().pdfLoad(await W().pdfStampImage(src, { pages: [0, 2], canvas: c, place: { x: 50, y: 60, w: 120, h: 40 }, caption: 'Signed 2026-12-03' }));
+  const txts = await W().pdfExtractText(out); eq(out.pages.length, 3); inc(txts[0], 'Signed 2026-12-03'); assert(!/Signed/.test(txts[1]), 'page 2 untouched'); inc(txts[2], 'Three');
+  const sc = await W().pdfPageScan(out, out.pages[2]); eq(sc.images.length, 1); const m = sc.images[0].ctm; eq([m[0], m[3], m[4], m[5]].map(Math.round).join(), '120,40,50,60');
+  const im = sc.images[0].st; eq(im.dict.get('Width'), 60); assert(out.get(im.dict.get('SMask')), 'has a soft mask');
+  await go('pdfsign'); for (let i = 0; i < 60 && !/of/.test(txt('#psg-pg')); i++) await wait(50); inc(txt('#psg-pg'), '1 of 1');
+});
+t('Markdown → PDF: blocks, inline styles, links, bookmarks, pages', async () => {
+  const inl = W().mdInline('a **b _c_** `d` [e](https://x.io) ~~f~~ \\*g');
+  eq(inl.map(r => r.text).join(''), 'a b c d e f *g'); eq(inl.length, 12); assert(inl[2].b && inl[2].i, 'bold italic'); eq(inl[4].code, true); eq(inl[6].href, 'https://x.io'); eq(inl[8].del, true);
+  const bl = W().mdBlocks('# T\n\npara\nline\n\n- a\n  - b\n- c\n\n> q\n\n```\nx\n```\n\n| h | i |\n|--|--:|\n| 1 | 2 |\n\n---');
+  eq(bl.map(b => b.t).join(), 'h,p,list,quote,code,table,hr'); eq(bl[1].inl[0].text, 'para line'); eq(bl[2].items.map(x => x.depth).join(), '0,1,0'); eq(bl[5].align.join(), 'left,right');
+  const r = W().mdToPdf('# Title\n\n## Part\n\nSee [docs](https://example.com).\n\n' + '- line\n'.repeat(120) + '\nCafé €5 → 你');
+  assert(r.pages >= 2, 'flows onto more pages'); eq(r.headings, 2); eq(r.missing.join(''), '→你');
+  const d = await W().pdfLoad(r.bytes), cat = d.get(d.trailer.Root), ol = d.get(cat.get('Outlines')), first = d.get(ol.get('First'));
+  eq(W().pdfText(first.get('Title')), 'Title'); eq(W().pdfText(d.get(first.get('First')).get('Title')), 'Part'); eq(ol.get('Count'), 2);
+  const an = d.get(d.pages[0].dict.get('Annots')); eq(an.length, 1); eq(W().pdfText(d.get(an[0]).get('A').get('URI')), 'https://example.com');
+  const t0 = (await W().pdfExtractText(d)); inc(t0[0], 'Title'); inc(t0[t0.length - 1], 'Café'); eq(W().pdfText(d.get(d.trailer.Info).get('Title')), 'Title');
+  await go('md2pdf'); inc(txt('#mdp-info'), '1 page'); inc(txt('#mdp-info'), '4 bookmarks');
+});
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */

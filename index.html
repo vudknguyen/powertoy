@@ -450,6 +450,20 @@ button.rec{background:var(--bad) !important;border-color:var(--bad) !important}
 .tm div{padding:.12rem 0;border-top:1px solid var(--border)}
 .tm ol{margin:0;padding-left:1.4rem}
 .pprperm{gap:.4rem 1rem}
+.pcdiff{font:13px/1.5 var(--mono);border:1px solid var(--border);border-radius:8px;overflow:auto;max-height:70vh}
+.pcdiff:empty{display:none}
+.pcl{display:flex;gap:.6rem;padding:1px .6rem;white-space:pre-wrap;word-break:break-word}
+.pcl i{font-style:normal;color:var(--muted);min-width:2.4rem;flex:none;user-select:none}
+.pcl.del{background:color-mix(in srgb,var(--bad) 11%,transparent)}
+.pcl.add{background:color-mix(in srgb,var(--good) 11%,transparent)}
+.pcl del{background:color-mix(in srgb,var(--bad) 30%,transparent);text-decoration:none;border-radius:2px}
+.pcl ins{background:color-mix(in srgb,var(--good) 32%,transparent);text-decoration:none;border-radius:2px}
+.pcgap{color:var(--muted);text-align:center;font-size:12px;border-block:1px dashed var(--border);margin:2px 0}
+.psgsrc canvas{width:100%;max-width:560px;aspect-ratio:1500/420;background:#fff;border:1px solid var(--border);border-radius:8px;touch-action:none;display:block}
+#psg-pad{cursor:crosshair}
+.psgstage{background:var(--inset);border-radius:8px;padding:10px;display:flex;justify-content:center;overflow:auto}
+.psgstage canvas{box-shadow:0 1px 4px rgba(0,0,0,.25);touch-action:none}
+.mdpview{width:100%;height:58vh;min-height:320px;border:1px solid var(--border);border-radius:8px;background:#fff}
 .navhome{font-weight:600 !important}
 .brand{cursor:pointer}
 .navtoggle{display:none;background:none;border:1px solid var(--border-2);border-radius:var(--ctl-r);
@@ -20222,6 +20236,423 @@ tool({
         pdfSave(r.bytes, name + '-flattened');
       } catch (e){ $('#pfl-err').textContent = e.message; }
     });
+  }
+});
+
+/* ═══════════════════════ PDF batch 3b: compare, sign, Markdown → PDF ═══════════════════════ */
+/* ── Myers diff on two sequences → [['=', a, b] | ['-', a] | ['+', b]] ── */
+function diffSeq(a, b, eq = (x, y) => x === y, limit = 2500){
+  let s = 0; while (s < a.length && s < b.length && eq(a[s], b[s])) s++;
+  let ea = a.length, eb = b.length; while (ea > s && eb > s && eq(a[ea - 1], b[eb - 1])){ ea--; eb--; }
+  const A = a.slice(s, ea), B = b.slice(s, eb), N = A.length, M = B.length, ops = [];
+  for (let i = 0; i < s; i++) ops.push(['=', a[i], b[i]]);
+  let mid = null;
+  if (N && M){
+    const max = N + M, off = max + 1, V = new Int32Array(2 * max + 3), trace = [];
+    outer: for (let d = 0; d <= Math.min(max, limit); d++){
+      trace.push(V.slice(off - d - 1, off + d + 2));
+      for (let k = -d; k <= d; k += 2){
+        let x = k === -d || (k !== d && V[off + k - 1] < V[off + k + 1]) ? V[off + k + 1] : V[off + k - 1] + 1, y = x - k;
+        while (x < N && y < M && eq(A[x], B[y])){ x++; y++; }
+        V[off + k] = x;
+        if (x >= N && y >= M){ mid = []; let cx = N, cy = M;
+          for (let D = d; D > 0; D--){ const T = trace[D], at = kk => T[kk + D + 1], kk = cx - cy;
+            const down = kk === -D || (kk !== D && at(kk - 1) < at(kk + 1)), pk = down ? kk + 1 : kk - 1, px = at(pk), py = px - pk;
+            while (cx > px && cy > py){ mid.push(['=', A[--cx], B[--cy]]); }
+            if (down) mid.push(['+', B[--cy]]); else mid.push(['-', A[--cx]]);
+          }
+          while (cx > 0 && cy > 0) mid.push(['=', A[--cx], B[--cy]]);
+          mid.reverse(); break outer; }
+      }
+    }
+    if (!mid) mid = [...A.map(x => ['-', x]), ...B.map(x => ['+', x])];
+  } else mid = [...A.map(x => ['-', x]), ...B.map(x => ['+', x])];
+  ops.push(...mid);
+  for (let i = ea, j = eb; i < a.length; i++, j++) ops.push(['=', a[i], b[j]]);
+  return ops;
+}
+/* Line diff of two documents' page texts, with page numbers on each line. */
+function pdfTextDiff(pagesA, pagesB, { ignoreSpace = true, ignoreCase = false } = {}){
+  const lines = pages => pages.flatMap((t, p) => t.split('\n').map(s => ({ s, p: p + 1 })).filter(l => l.s.trim()));
+  const norm = s => { if (ignoreSpace) s = s.replace(/\s+/g, ' ').trim(); if (ignoreCase) s = s.toLowerCase(); return s; };
+  const A = lines(pagesA), B = lines(pagesB), ops = diffSeq(A, B, (x, y) => norm(x.s) === norm(y.s));
+  let add = 0, del = 0; ops.forEach(o => { if (o[0] === '+') add++; else if (o[0] === '-') del++; });
+  return { ops, add, del, same: ops.length - add - del };
+}
+const wordDiffHtml = (a, b) => { const d = diffSeq(a.split(/(\s+)/), b.split(/(\s+)/)), x = [], y = [];
+  const put = (arr, tag, s) => { const L = arr[arr.length - 1]; if (L && L.tag === tag) L.s += s; else arr.push({ tag, s }); };
+  d.forEach(([o, p, q]) => { if (o === '=') { put(x, '', p); put(y, '', q); } else if (o === '-') put(x, 'del', p); else put(y, 'ins', p); });
+  const html = arr => arr.map(({ tag, s }) => tag ? `<${tag}>${esc(s)}</${tag}>` : esc(s)).join(''); return [html(x), html(y)]; };
+tool({
+  id:'pdfcompare', name:'Compare PDFs (text)', group:'PDF',
+  blurb:'Find what changed between two versions of a PDF — a contract, a spec, a price list. Lines added, removed and edited are listed by page, with the changed words highlighted.',
+  html: `
+    <div class="cjgrid">${pdfDropHtml('pcA', 'Original PDF')}${pdfDropHtml('pcB', 'Changed PDF')}</div>
+    <div class="row"><label class="check"><input type="checkbox" id="pcp-ws" checked> ignore spacing</label><label class="check"><input type="checkbox" id="pcp-case"> ignore case</label><label class="check"><input type="checkbox" id="pcp-all"> show unchanged lines</label><span class="hint" id="pcp-info"></span></div>
+    <p class="err" id="pcp-err"></p>
+    <div class="chips soc" id="pcp-sum"></div>
+    <div class="pcdiff" id="pcp-out"></div>`,
+  wire(){
+    const T = { A: null, B: null };
+    const render = () => {
+      if (!T.A || !T.B) return;
+      const r = pdfTextDiff(T.A.pages, T.B.pages, { ignoreSpace: $('#pcp-ws').checked, ignoreCase: $('#pcp-case').checked }), all = $('#pcp-all').checked, ops = r.ops;
+      $('#pcp-sum').innerHTML = [`${esc(T.A.name)}: ${T.A.pages.length} page${T.A.pages.length > 1 ? 's' : ''}`, `${esc(T.B.name)}: ${T.B.pages.length} page${T.B.pages.length > 1 ? 's' : ''}`,
+        `<span style="color:var(--good)">+${r.add} added</span>`, `<span style="color:var(--bad)">−${r.del} removed</span>`, r.add + r.del ? '' : '<b>✓ same text</b>'].filter(Boolean).map(x => `<span class="chip">${x}</span>`).join('');
+      const show = new Uint8Array(ops.length); ops.forEach((o, i) => { if (o[0] !== '=' || all) for (let k = Math.max(0, i - 2); k <= Math.min(ops.length - 1, i + 2); k++) show[k] = 1; });
+      let html = '', gap = false;
+      for (let i = 0; i < ops.length; i++){
+        if (!show[i]){ if (!gap){ html += '<div class="pcgap">⋯</div>'; gap = true; } continue; } gap = false;
+        const [o, x, y] = ops[i];
+        if (o === '-' && ops[i + 1]?.[0] === '+'){
+          let j = i; const dels = [], adds = []; while (ops[j]?.[0] === '-') dels.push(ops[j++][1]); while (ops[j]?.[0] === '+') adds.push(ops[j++][1]);
+          const n = Math.max(dels.length, adds.length);
+          for (let k = 0; k < n; k++){ const d = dels[k], a = adds[k]; if (d && a){ const [hx, hy] = wordDiffHtml(d.s, a.s); html += `<div class="pcl del"><i>p${d.p}</i><span>${hx}</span></div><div class="pcl add"><i>p${a.p}</i><span>${hy}</span></div>`; }
+            else if (d) html += `<div class="pcl del"><i>p${d.p}</i><span>${esc(d.s)}</span></div>`; else html += `<div class="pcl add"><i>p${a.p}</i><span>${esc(a.s)}</span></div>`; }
+          i = j - 1; continue;
+        }
+        html += o === '=' ? `<div class="pcl"><i>p${x.p}</i><span>${esc(y.s)}</span></div>` : o === '-' ? `<div class="pcl del"><i>p${x.p}</i><span>${esc(x.s)}</span></div>` : `<div class="pcl add"><i>p${x.p}</i><span>${esc(x.s)}</span></div>`;
+      }
+      $('#pcp-out').innerHTML = html || '<p class="hint">No differences in the text.</p>';
+    };
+    const load = (k, doc, name) => { $('#pcp-info').textContent = 'reading text…'; pdfExtractText(doc).then(pages => { T[k] = { pages, name }; $('#pcp-info').textContent = ''; render(); }).catch(e => $('#pcp-err').textContent = e.message); };
+    ['A', 'B'].forEach(k => wirePdfIn('pc' + k, (l, e) => { $('#pcp-err').textContent = e.join('\n'); if (l[0]){ $(`#pc${k}-drop`).textContent = `${l[0].name}.pdf`; load(k, l[0].doc, l[0].name); } }));
+    ['#pcp-ws', '#pcp-case', '#pcp-all'].forEach(s => $(s).addEventListener('change', render));
+    Promise.all([pdfLoad(textToPdf('Service agreement\n\n1. The supplier delivers 100 units per month.\n2. Payment is due within 30 days.\n3. Either party may end this agreement with notice.\n\fSigned in London.')), pdfLoad(textToPdf('Service agreement\n\n1. The supplier delivers 120 units per month.\n2. Payment is due within 30 days.\n3. Either party may end this agreement with 60 days notice.\n4. Prices are fixed for 12 months.\n\fSigned in London.'))])
+      .then(([a, b]) => { if (!T.A && !T.B){ load('A', a, 'v1'); load('B', b, 'v2'); } });
+  }
+});
+
+/* ── signatures ────────────────────────────────────────────── */
+/* Crop a canvas to its non-transparent pixels (plus a small margin). */
+function trimCanvas(c, pad = 4){
+  const g = c.getContext('2d'), { width: w, height: h } = c, d = g.getImageData(0, 0, w, h).data; let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 8){ if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return null;
+  x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(w - 1, x1 + pad); y1 = Math.min(h - 1, y1 + pad);
+  const o = document.createElement('canvas'); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1; o.getContext('2d').drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height); return o;
+}
+/* Place an RGBA canvas (and an optional caption) on pages, in visible-page
+   points from the bottom-left. Everything else in the file is kept. */
+async function pdfStampImage(doc, { pages, canvas, place, caption = '' }){
+  const { W, root, info, memo, cp } = pdfDeepCopy(doc), R = v => wGet(W, v), { width: w, height: h } = canvas;
+  const px = canvas.getContext('2d').getImageData(0, 0, w, h).data, rgb = new Uint8Array(w * h * 3), a = new Uint8Array(w * h);
+  for (let i = 0, j = 0; j < w * h; i += 4, j++){ rgb[j * 3] = px[i]; rgb[j * 3 + 1] = px[i + 1]; rgb[j * 3 + 2] = px[i + 2]; a[j] = px[i + 3]; }
+  const z = u => streamBytes(u, new CompressionStream('deflate')), base = { Type: pN('XObject'), Subtype: pN('Image'), Width: w, Height: h, BitsPerComponent: 8, Filter: pN('FlateDecode') };
+  const smask = W.add(new PdfStream(new PdfDict({ ...base, ColorSpace: pN('DeviceGray') }), await z(a)));
+  const img = W.add(new PdfStream(new PdfDict({ ...base, ColorSpace: pN('DeviceRGB'), SMask: smask, Interpolate: true }), await z(rgb)));
+  const font = caption ? W.add(new PdfDict({ Type: pN('Font'), Subtype: pN('Type1'), BaseFont: pN('Helvetica'), Encoding: pN('WinAnsiEncoding') })) : null;
+  for (const i of pages){
+    const page = doc.pages[i], pg = R(memo.get(page.ref.num)); if (!(pg instanceof PdfDict)) continue;
+    const m = pdfVisibleMatrix(pdfPageBox(doc, page));
+    const res0 = pg.get('Resources') !== undefined ? R(pg.get('Resources')) : R(cp(page.inh.Resources ?? new PdfDict())), res = new PdfDict({ ...(res0 instanceof PdfDict ? res0.m : {}) });
+    const xo0 = R(res.get('XObject')); res.m.XObject = new PdfDict({ ...(xo0 instanceof PdfDict ? xo0.m : {}), PTSig: img });
+    if (font){ const f0 = R(res.get('Font')); res.m.Font = new PdfDict({ ...(f0 instanceof PdfDict ? f0.m : {}), PTSigF: font }); }
+    pg.m.Resources = res;
+    let body = `q ${m.map(pdfNum).join(' ')} cm q ${pdfNum(place.w)} 0 0 ${pdfNum(place.h)} ${pdfNum(place.x)} ${pdfNum(place.y)} cm /PTSig Do Q`;
+    if (caption){ const fs = 8; body += ` BT /PTSigF ${fs} Tf 0.3 g ${pdfNum(place.x)} ${pdfNum(place.y - fs * 1.15)} Td ${pdfLitStr(caption)} Tj ET`; }
+    let cs = pg.get('Contents'); cs = cs == null ? [] : Array.isArray(R(cs)) ? R(cs) : [cs];
+    pg.m.Contents = [W.add(new PdfStream(new PdfDict(), latin1Bytes('q\n'))), ...cs, W.add(new PdfStream(new PdfDict(), latin1Bytes(`Q\n${body} Q\n`)))];
+  }
+  return W.bytes(root, info);
+}
+const SIG_FONTS = [['"Snell Roundhand", "Apple Chancery", cursive', 'Snell Roundhand'], ['"Segoe Script", "Bradley Hand", cursive', 'Segoe Script / Bradley Hand'], ['"Brush Script MT", "Brush Script Std", cursive', 'Brush Script'], ['"Lucida Handwriting", "Noteworthy", cursive', 'Lucida Handwriting'], ['"Zapfino", cursive', 'Zapfino']];
+tool({
+  id:'pdfsign', name:'Sign PDF', group:'PDF',
+  blurb:'Add your signature to a PDF: draw it, type it in a handwriting font, or use a photo of it (the paper background is removed). Drag it into place on the page, add the date, and save — nothing is uploaded.',
+  html: `
+    ${pdfDropHtml('psg', 'Drop the PDF to sign, or click to choose')}
+    <div class="row" data-single><div class="seg" id="psg-src"><button class="on" data-s="draw">Draw</button><button data-s="type">Type</button><button data-s="image">Image</button></div>
+      <select id="psg-ink" style="width:auto" aria-label="Ink"><option value="#111111">black ink</option><option value="#1a3a8f">blue ink</option></select></div>
+    <div class="psgsrc" id="psg-draw"><canvas id="psg-pad" width="1500" height="420" aria-label="Draw your signature"></canvas><div class="row"><button class="ghost" id="psg-clear">Clear</button><span class="hint">Sign with a mouse, trackpad, finger or pen.</span></div></div>
+    <div class="psgsrc" id="psg-type" style="display:none"><div class="row"><input type="text" id="psg-name" value="Ada Lovelace" style="width:16rem"><select id="psg-font" style="width:auto">${SIG_FONTS.map(([v, n]) => `<option value='${v}'>${n}</option>`).join('')}</select></div><canvas id="psg-typed" width="1500" height="420"></canvas></div>
+    <div class="psgsrc" id="psg-img" style="display:none"><div class="drop slim" id="psg-idrop">Drop a photo or scan of your signature</div><input type="file" id="psg-ifile" accept="image/*" style="display:none"><label class="check"><input type="checkbox" id="psg-white" checked> remove paper background</label></div>
+    <div class="row"><span>Page</span><select id="psg-pg" style="width:auto"></select><label class="check"><input type="checkbox" id="psg-every"> on every page</label><label class="check"><input type="checkbox" id="psg-date" checked> <span id="psg-today"></span></label>${rng('psg-w', 'Width', 60, 300, 150, 5, 'pt')}</div>
+    <div class="psgstage"><canvas id="psg-page"></canvas></div>
+    <p class="hint">Drag the signature to move it. This is a picture of your signature, like signing a printout — not a certificate-based digital signature.</p>
+    <p class="err" id="psg-err"></p>
+    <div class="row"><button class="act" id="psg-go">Sign &amp; download</button></div>`,
+  wire(){
+    let doc = null, name = 'signed', scan = null, sig = null, pos = null, upImg = null; const pad = $('#psg-pad'), pg = $('#psg-page');
+    const today = new Date().toLocaleDateString('en-CA'); $('#psg-today').textContent = `add “Signed ${today}”`;
+    /* drawing pad */
+    const pctx = pad.getContext('2d'); let strokes = [], cur = null;
+    const padXY = e => { const r = pad.getBoundingClientRect(); return [(e.clientX - r.left) * pad.width / r.width, (e.clientY - r.top) * pad.height / r.height]; };
+    const redrawPad = () => { pctx.clearRect(0, 0, pad.width, pad.height); pctx.lineCap = pctx.lineJoin = 'round'; pctx.strokeStyle = $('#psg-ink').value; pctx.lineWidth = 7;
+      for (const s of strokes){ pctx.beginPath(); pctx.moveTo(...s[0]); if (s.length === 1) pctx.lineTo(s[0][0] + .1, s[0][1]); for (let i = 1; i < s.length - 1; i++){ const mx = (s[i][0] + s[i + 1][0]) / 2, my = (s[i][1] + s[i + 1][1]) / 2; pctx.quadraticCurveTo(s[i][0], s[i][1], mx, my); } if (s.length > 1) pctx.lineTo(...s[s.length - 1]); pctx.stroke(); } };
+    pad.addEventListener('pointerdown', e => { pad.setPointerCapture(e.pointerId); cur = [padXY(e)]; strokes.push(cur); redrawPad(); });
+    pad.addEventListener('pointermove', e => { if (!cur) return; cur.push(padXY(e)); redrawPad(); });
+    const endStroke = () => { if (cur){ cur = null; refreshSig(); } };
+    pad.addEventListener('pointerup', endStroke); pad.addEventListener('pointercancel', endStroke);
+    $('#psg-clear').addEventListener('click', () => { strokes = []; redrawPad(); refreshSig(); });
+    /* typed */
+    const typed = () => { const c = $('#psg-typed'), g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height); g.fillStyle = $('#psg-ink').value; g.textBaseline = 'middle'; let fs = 190; g.font = `${fs}px ${$('#psg-font').value}`;
+      while (g.measureText($('#psg-name').value).width > c.width - 60 && fs > 40){ fs -= 10; g.font = `${fs}px ${$('#psg-font').value}`; } g.fillText($('#psg-name').value, 30, c.height / 2); };
+    /* image: keep dark ink, fade the paper to transparent */
+    const fromImage = () => { if (!upImg) return null; const s = Math.min(1, 1500 / Math.max(upImg.width, upImg.height)), c = document.createElement('canvas'); c.width = Math.round(upImg.width * s); c.height = Math.round(upImg.height * s);
+      const g = c.getContext('2d'); g.drawImage(upImg, 0, 0, c.width, c.height);
+      if ($('#psg-white').checked){ const id = g.getImageData(0, 0, c.width, c.height), d = id.data, ink = hexRgb($('#psg-ink').value);
+        let bg = 0; for (let i = 0; i < d.length; i += 4) bg = Math.max(bg, (d[i] + d[i + 1] + d[i + 2]) / 3); const hi = bg * .92, lo = bg * .55;
+        for (let i = 0; i < d.length; i += 4){ const l = (d[i] + d[i + 1] + d[i + 2]) / 3, al = l >= hi ? 0 : l <= lo ? 255 : Math.round((hi - l) / (hi - lo) * 255); d[i] = ink[0]; d[i + 1] = ink[1]; d[i + 2] = ink[2]; d[i + 3] = al; }
+        g.putImageData(id, 0, 0); }
+      return c; };
+    const refreshSig = () => { const src = segVal('#psg-src', 's'); if (src === 'type') typed(); sig = trimCanvas(src === 'draw' ? pad : src === 'type' ? $('#psg-typed') : fromImage() || document.createElement('canvas'), 12); drawPage(); };
+    /* page preview: text and pictures from the page, then the signature */
+    const geo = () => scan?.geo ? (scan.geo.rot % 180 ? [scan.geo.h, scan.geo.w] : [scan.geo.w, scan.geo.h]) : [595, 842];
+    const sigBox = () => { if (!sig) return null; const [vw] = geo(), w = rv('psg-w'), h = w * sig.height / sig.width; if (!pos) pos = { x: vw - w - 56, y: 90 }; return { x: pos.x, y: pos.y, w, h }; };
+    let S = 1;
+    const drawPage = () => {
+      const [vw, vh] = geo(), cw = Math.min(560, (pg.parentElement.clientWidth || 600) - 20); S = cw / vw; const dpr = window.devicePixelRatio || 1;
+      pg.width = cw * dpr; pg.height = vh * S * dpr; pg.style.width = cw + 'px'; pg.style.height = vh * S + 'px';
+      const g = pg.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#fff'; g.fillRect(0, 0, cw, vh * S);
+      if (scan){ g.fillStyle = '#d4d7de'; for (const im of scan.images){ const c = im.ctm, xs = [c[4], c[4] + c[0], c[4] + c[2], c[4] + c[0] + c[2]], ys = [c[5], c[5] + c[1], c[5] + c[3], c[5] + c[1] + c[3]]; g.fillRect(Math.min(...xs) * S, (vh - Math.max(...ys)) * S, (Math.max(...xs) - Math.min(...xs)) * S, (Math.max(...ys) - Math.min(...ys)) * S); }
+        g.fillStyle = '#555b66'; g.textBaseline = 'alphabetic'; for (const r of scan.runs){ g.font = `${Math.max(3, r.size * S)}px Helvetica, Arial, sans-serif`; g.fillText(r.text, r.x * S, (vh - r.y) * S); } }
+      const b = sigBox(); if (b){ g.drawImage(sig, b.x * S, (vh - b.y - b.h) * S, b.w * S, b.h * S); g.strokeStyle = 'rgba(90,95,212,.8)'; g.setLineDash([4, 3]); g.strokeRect(b.x * S - 2, (vh - b.y - b.h) * S - 2, b.w * S + 4, b.h * S + 4); g.setLineDash([]);
+        if ($('#psg-date').checked){ g.fillStyle = '#4d4d4d'; g.font = `${8 * S}px Helvetica, Arial`; g.fillText(`Signed ${today}`, b.x * S, (vh - b.y + 9.2) * S); } }
+    };
+    let drag = null;
+    pg.addEventListener('pointerdown', e => { const b = sigBox(); if (!b) return; const r = pg.getBoundingClientRect(), [, vh] = geo(), x = (e.clientX - r.left) / S, y = vh - (e.clientY - r.top) / S;
+      if (x >= b.x - 6 && x <= b.x + b.w + 6 && y >= b.y - 6 && y <= b.y + b.h + 6){ drag = { dx: x - b.x, dy: y - b.y }; pg.setPointerCapture(e.pointerId); } });
+    pg.addEventListener('pointermove', e => { const r = pg.getBoundingClientRect(), [vw, vh] = geo(), b = sigBox(); if (!b) return; const x = (e.clientX - r.left) / S, y = vh - (e.clientY - r.top) / S;
+      pg.style.cursor = drag || (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) ? 'move' : 'default'; if (!drag) return;
+      pos = { x: Math.max(0, Math.min(vw - b.w, x - drag.dx)), y: Math.max(0, Math.min(vh - b.h, y - drag.dy)) }; drawPage(); });
+    pg.addEventListener('pointerup', () => drag = null);
+    const loadPage = async () => { if (!doc) return; try { scan = await pdfPageScan(doc, doc.pages[+$('#psg-pg').value || 0]); } catch { scan = null; } drawPage(); };
+    const setDoc = (d, n) => { doc = d; name = n; pos = null; $('#psg-pg').innerHTML = d.pages.map((_, i) => `<option value="${i}"${i === d.pages.length - 1 ? ' selected' : ''}>${i + 1} of ${d.pages.length}</option>`).join(''); loadPage(); };
+    wirePdfIn('psg', (l, e) => { $('#psg-err').textContent = e.join('\n'); if (l[0]) setDoc(l[0].doc, l[0].name); });
+    wireDrop('#psg-idrop', '#psg-ifile', async ([f]) => { try { upImg = await fileImage(f); $('#psg-idrop').textContent = f.name; refreshSig(); } catch (e){ $('#psg-err').textContent = e.message; } });
+    wireSeg('#psg-src', 's', s => { ['draw', 'type', 'img'].forEach(k => $('#psg-' + k).style.display = (k === 'img' ? 'image' : k) === s ? '' : 'none'); refreshSig(); });
+    ['#psg-name', '#psg-font', '#psg-white'].forEach(s => { $(s).addEventListener('input', refreshSig); $(s).addEventListener('change', refreshSig); });
+    $('#psg-ink').addEventListener('change', () => { redrawPad(); refreshSig(); });
+    $('#psg-pg').addEventListener('change', loadPage); $('#psg-date').addEventListener('change', drawPage); wireRng(['psg-w'], drawPage);
+    $('#psg-go').addEventListener('click', async () => {
+      $('#psg-err').textContent = ''; if (!doc){ $('#psg-err').textContent = 'Choose a PDF first.'; return; } const b = sigBox(); if (!b){ $('#psg-err').textContent = 'Draw, type or add your signature first.'; return; }
+      const pages = $('#psg-every').checked ? doc.pages.map((_, i) => i) : [+$('#psg-pg').value || 0];
+      try { pdfSave(await pdfStampImage(doc, { pages, canvas: sig, place: b, caption: $('#psg-date').checked ? `Signed ${today}` : '' }), name + '-signed'); } catch (e){ $('#psg-err').textContent = e.message; }
+    });
+    document.fonts?.ready.then(() => { if (segVal('#psg-src', 's') === 'type') refreshSig(); });
+    strokes = [[[120, 300], [180, 160], [230, 120], [260, 200], [240, 320], [300, 250], [380, 180], [420, 260], [470, 230], [540, 200], [600, 240], [700, 210]], [[760, 150], [800, 300]], [[880, 160], [900, 230], [960, 260], [1060, 220], [1180, 240]]];
+    redrawPad(); refreshSig();
+    pdfLoad(textToPdf('Agreement\n\nThe parties agree to the terms set out in this document.\n\n\n\n\nSignature: ____________________          Date: ____________', { fontSize: 13 })).then(d => { if (!doc) setDoc(d, 'agreement'); });
+  }
+});
+
+/* ── Markdown → PDF with the built-in fonts ────────────────── */
+/* Inline Markdown → runs [{text, b, i, code, href, del}]. */
+function mdInline(s, st = {}){
+  const out = [], push = (text, x = {}) => { if (text) out.push({ text, ...st, ...x }); };
+  const re = /\\([\\`*_{}\[\]()#+\-.!|~>])|`([^`]+)`|!\[([^\]]*)\]\([^)]*\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|<((?:https?:\/\/|mailto:)[^>\s]+)>|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|\*(?=\S)(.+?)\*|(?<![\w])_(?=\S)(.+?)_(?![\w])|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+  let last = 0, m;
+  while ((m = re.exec(s))){
+    push(s.slice(last, m.index)); last = re.lastIndex;
+    if (m[1]) push(m[1]);
+    else if (m[2]) push(m[2], { code: true });
+    else if (m[3] !== undefined) push(`[image${m[3] ? ': ' + m[3] : ''}]`, { i: true, dim: true });
+    else if (m[4]) out.push(...mdInline(m[4], { ...st, href: /^(https?:|mailto:)/i.test(m[5]) ? m[5] : st.href }));
+    else if (m[6]) push(m[6], { href: m[6] });
+    else if (m[7] || m[8]) out.push(...mdInline(m[7] || m[8], { ...st, b: true }));
+    else if (m[9]) out.push(...mdInline(m[9], { ...st, del: true }));
+    else if (m[10] || m[11]) out.push(...mdInline(m[10] || m[11], { ...st, i: true }));
+    else if (m[12]) push(m[12], { href: m[12] });
+  }
+  push(s.slice(last)); return out;
+}
+/* Block structure: headings, paragraphs, nested lists, quotes, code, rules, tables. */
+function mdBlocks(src){
+  const L = src.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').split('\n'), out = []; let i = 0, para = [];
+  const flush = () => { if (para.length){ out.push({ t: 'p', inl: mdInline(para.join(' ').replace(/\s+/g, ' ').trim()) }); para = []; } };
+  while (i < L.length){
+    const ln = L[i]; let m;
+    if (m = ln.match(/^\s*(```|~~~)(.*)$/)){ flush(); const fence = m[1], code = []; i++; while (i < L.length && !L[i].trim().startsWith(fence)) code.push(L[i++]); i++; out.push({ t: 'code', text: code.join('\n') }); continue; }
+    if (!ln.trim()){ flush(); i++; continue; }
+    if (m = ln.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/)){ flush(); out.push({ t: 'h', level: m[1].length, inl: mdInline(m[2]), plain: m[2].replace(/[*_`~]/g, '') }); i++; continue; }
+    if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(ln)){ flush(); out.push({ t: 'hr' }); i++; continue; }
+    if (/^\s*>/.test(ln)){ flush(); const q = []; while (i < L.length && /^\s*>/.test(L[i])) q.push(L[i++].replace(/^\s*>\s?/, '')); out.push({ t: 'quote', blocks: mdBlocks(q.join('\n')) }); continue; }
+    if (/^\s*\|.*\|\s*$/.test(ln) && /^\s*\|?\s*:?-{2,}/.test(L[i + 1] || '')){
+      flush(); const cells = r => r.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, '|'));
+      const head = cells(ln), align = cells(L[i + 1]).map(c => /^:-+:$/.test(c) ? 'center' : /-:$/.test(c) ? 'right' : 'left'); i += 2; const rows = [];
+      while (i < L.length && /^\s*\|.*\|\s*$/.test(L[i])) rows.push(cells(L[i++]));
+      out.push({ t: 'table', head: head.map(c => mdInline(c)), rows: rows.map(r => head.map((_, k) => mdInline(r[k] ?? ''))), align }); continue;
+    }
+    if (m = ln.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/)){
+      flush(); const items = [], ind = [m[1].length];
+      while (i < L.length){ const mm = L[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+        if (mm){ const task = mm[3].match(/^\[([ xX])\]\s+(.*)$/), n = mm[1].length; while (ind.length > 1 && n < ind[ind.length - 1]) ind.pop(); if (n > ind[ind.length - 1] + 1) ind.push(n); else if (ind.length === 1 && n < ind[0]) ind[0] = n;
+          items.push({ depth: ind.length - 1, ordered: /\d/.test(mm[2]), n: parseInt(mm[2]) || 0, task: task ? task[1] !== ' ' : null, inl: mdInline(task ? task[2] : mm[3]) }); i++; }
+        else if (L[i].trim() && /^\s{2,}/.test(L[i]) && items.length){ items[items.length - 1].inl.push(...mdInline(' ' + L[i].trim())); i++; }
+        else break; }
+      out.push({ t: 'list', items }); continue;
+    }
+    para.push(ln); i++;
+  }
+  flush(); return out;
+}
+/* Lay blocks out on pages with Helvetica / Courier and write the PDF. */
+function mdToPdf(md, { size = 'A4', fontSize = 10.5, margin = 60, numbers = true, title = '' } = {}){
+  const [PW, PH] = PDF_SIZES[size] || PDF_SIZES.A4, X0 = margin, X1 = PW - margin, Y0 = PH - margin, YB = margin + (numbers ? 14 : 0);
+  const FONTS = { F1: 'Helvetica', F2: 'Helvetica-Bold', F3: 'Helvetica-Oblique', F4: 'Helvetica-BoldOblique', F5: 'Courier', F6: 'Courier-Bold' };
+  const fontOf = r => r.code ? (r.b ? 'F6' : 'F5') : r.b ? (r.i ? 'F4' : 'F2') : r.i ? 'F3' : 'F1';
+  const widthOf = (s, f, sz) => f === 'F5' || f === 'F6' ? winAnsi(s).length * .6 * sz : helvWidth(s, sz, f === 'F2' || f === 'F4');
+  const pages = []; let ops = [], links = [], y = Y0, missing = new Set();
+  const outline = [];
+  const newPage = () => { pages.push({ ops, links }); ops = []; links = []; y = Y0; };
+  const need = h => { if (y - h < YB && y < Y0 - 1) newPage(); };
+  const col = r => r.href ? '0.09 0.33 0.75' : r.dim ? '0.5 0.5 0.5' : r.code ? '0.62 0.14 0.24' : null;
+  for (const ch of md) if (winAnsi(ch)[0] === 63 && ch !== '?' && !/\s/.test(ch)) missing.add(ch);
+  /* Break runs into lines no wider than w; words never split unless longer than a line. */
+  const lineBreak = (runs, w, sz) => {
+    const words = []; for (const r of runs) for (const part of r.text.split(/(\s+)/)) if (part) words.push({ ...r, text: /^\s+$/.test(part) ? ' ' : part, sp: /^\s+$/.test(part) });
+    const lines = []; let cur = [], cw = 0;
+    const width = wd => widthOf(wd.text, fontOf(wd), wd.code ? sz * .92 : sz);
+    for (let wd of words){
+      if (wd.sp && !cur.length) continue; let ww = width(wd);
+      while (!wd.sp && ww > w){ let k = wd.text.length; while (k > 1 && width({ ...wd, text: wd.text.slice(0, k) }) > w - cw) k--; if (cw && k <= 1){ lines.push(cur); cur = []; cw = 0; continue; }
+        cur.push({ ...wd, text: wd.text.slice(0, k) }); lines.push(cur); cur = []; cw = 0; wd = { ...wd, text: wd.text.slice(k) }; ww = width(wd); }
+      if (cw + ww > w && !wd.sp && cur.length){ while (cur.length && cur[cur.length - 1].sp) cur.pop(); lines.push(cur); cur = []; cw = 0; }
+      if (wd.sp && !cur.length) continue; cur.push(wd); cw += ww;
+    }
+    while (cur.length && cur[cur.length - 1].sp) cur.pop(); if (cur.length) lines.push(cur); return lines.length ? lines : [[]];
+  };
+  /* Draw one line of words at (x, baseline). */
+  const drawLine = (line, x, base, sz, extra = {}) => {
+    let cx = x;
+    for (const wd of line){
+      const f = fontOf({ ...wd, ...extra }), s = wd.code ? sz * .92 : sz, w = widthOf(wd.text, f, s), c = col(wd) || extra.color;
+      if (wd.code && !wd.sp) ops.push(`0.94 0.94 0.95 rg ${pdfNum(cx - 1)} ${pdfNum(base - s * .25)} ${pdfNum(w + 2)} ${pdfNum(s * 1.12)} re f`);
+      if (!wd.sp) ops.push(`BT ${c ? c + ' rg ' : '0.12 0.13 0.15 rg '}/${f} ${pdfNum(s)} Tf 1 0 0 1 ${pdfNum(cx)} ${pdfNum(base)} Tm ${pdfLitStr(wd.text)} Tj ET`);
+      if (wd.href){ ops.push(`0.09 0.33 0.75 RG 0.5 w ${pdfNum(cx)} ${pdfNum(base - 1.5)} m ${pdfNum(cx + w)} ${pdfNum(base - 1.5)} l S`); const L = links[links.length - 1];
+        if (L && L.href === wd.href && Math.abs(L.y0 - (base - s * .3)) < .1 && Math.abs(L.x1 - cx) < s) L.x1 = cx + w; else links.push({ href: wd.href, x0: cx, x1: cx + w, y0: base - s * .3, y1: base + s * .85 }); }
+      if (wd.del && !wd.sp) ops.push(`0.3 G 0.6 w ${pdfNum(cx)} ${pdfNum(base + s * .3)} m ${pdfNum(cx + w)} ${pdfNum(base + s * .3)} l S`);
+      cx += w;
+    }
+  };
+  const para = (runs, x, w, sz, lh, extra = {}) => { for (const line of lineBreak(runs, w, sz)){ need(sz * lh); y -= sz * lh; drawLine(line, x, y + sz * (lh - 1) / 2 + sz * .22, sz, extra); } };
+  const HS = [0, 2.05, 1.6, 1.3, 1.12, 1, .95];
+  const render = (blocks, x, w, depth = 0) => {
+    for (const bl of blocks){
+      const sz = fontSize;
+      if (bl.t === 'h'){ const hs = sz * HS[bl.level]; need(hs * 2.6); y -= hs * (bl.level <= 2 ? .9 : .6); outline.push({ level: bl.level, title: bl.plain, page: pages.length, y: y + hs * .4 });
+        para(bl.inl.map(r => ({ ...r, b: true })), x, w, hs, 1.25);
+        if (bl.level <= 2){ y -= 4; ops.push(`0.85 0.86 0.89 RG ${bl.level === 1 ? 1 : .6} w ${pdfNum(x)} ${pdfNum(y)} m ${pdfNum(x + w)} ${pdfNum(y)} l S`); } y -= hs * .35; }
+      else if (bl.t === 'p'){ para(bl.inl, x, w, sz, 1.5); y -= sz * .65; }
+      else if (bl.t === 'hr'){ need(sz * 1.5); y -= sz * .7; ops.push(`0.8 0.81 0.84 RG 0.8 w ${pdfNum(x)} ${pdfNum(y)} m ${pdfNum(x + w)} ${pdfNum(y)} l S`); y -= sz * .9; }
+      else if (bl.t === 'code'){
+        const cs = sz * .86, lh = cs * 1.42, maxCh = Math.max(10, Math.floor((w - 16) / (cs * .6))), lines = bl.text.split('\n').flatMap(l => { const o = []; for (let k = 0; k < Math.max(1, l.length); k += maxCh) o.push(l.slice(k, k + maxCh)); return o; });
+        y -= 2; let k = 0;
+        while (k < lines.length){ need(lh + 12); const room = Math.max(1, Math.floor((y - YB - 12) / lh)), chunk = lines.slice(k, k + room), h = chunk.length * lh + 12;
+          ops.push(`0.96 0.965 0.975 rg ${pdfNum(x)} ${pdfNum(y - h)} ${pdfNum(w)} ${pdfNum(h)} re f`);
+          chunk.forEach((l, j) => ops.push(`BT 0.15 0.16 0.2 rg /F5 ${pdfNum(cs)} Tf 1 0 0 1 ${pdfNum(x + 8)} ${pdfNum(y - 6 - (j + 1) * lh + lh * .3)} Tm ${pdfLitStr(l)} Tj ET`));
+          y -= h; k += chunk.length; if (k < lines.length) newPage(); }
+        y -= sz * .8; }
+      else if (bl.t === 'quote'){ const top = y, pageAt = pages.length; render(bl.blocks.map(b => b.t === 'p' ? { ...b, inl: b.inl.map(r => ({ ...r, dim: !r.href && !r.code })) } : b), x + 14, w - 14, depth + 1);
+        if (pages.length === pageAt) ops.push(`0.8 0.81 0.86 rg ${pdfNum(x)} ${pdfNum(y + sz * .5)} 2.5 ${pdfNum(top - y - sz * .5)} re f`); }
+      else if (bl.t === 'list'){
+        const counters = [];
+        for (const it of bl.items){ counters.length = it.depth + 1; counters[it.depth] = (counters[it.depth] ?? (it.n || 1) - 1) + 1;
+          const ind = x + 16 * it.depth, tx = ind + 16, marker = it.task !== null ? (it.task ? '[x]' : '[ ]') : it.ordered ? `${counters[it.depth]}.` : ['•', '–', '·'][it.depth % 3];
+          const lines = lineBreak(it.inl, x + w - tx, sz);
+          lines.forEach((line, j) => { need(sz * 1.45); y -= sz * 1.45; const base = y + sz * .45 / 2 + sz * .22;
+            if (!j){ const mw = widthOf(marker, 'F1', sz); ops.push(`BT 0.35 0.37 0.42 rg /F1 ${pdfNum(sz)} Tf 1 0 0 1 ${pdfNum(tx - 5 - mw)} ${pdfNum(base)} Tm ${pdfLitStr(marker)} Tj ET`); }
+            drawLine(line, tx, base, sz); });
+        }
+        y -= sz * .7; }
+      else if (bl.t === 'table'){
+        const n = bl.head.length, sz2 = sz * .92, padX = 5, plain = r => r.map(x => x.text).join('');
+        const nat = bl.head.map((h, k) => Math.max(widthOf(plain(h), 'F2', sz2), ...bl.rows.map(r => widthOf(plain(r[k]), 'F1', sz2))) + padX * 2);
+        const minW = nat.map(v => Math.min(v, 48)), tot = nat.reduce((a, b) => a + b, 0); let cw = tot <= w ? nat.map(v => v * w / tot) : nat.map(v => v);
+        if (tot > w){ const fixed = minW.reduce((a, b) => a + b, 0), flex = tot - fixed; cw = nat.map((v, k) => minW[k] + (v - minW[k]) * (w - fixed) / flex); }
+        const rowOf = (cells, bold) => { const ls = cells.map((c, k) => lineBreak(bold ? c.map(r => ({ ...r, b: true })) : c, cw[k] - padX * 2, sz2)); return { ls, h: Math.max(...ls.map(l => l.length)) * sz2 * 1.35 + 7 }; };
+        const drawRow = (R, head) => { need(R.h); const top = y; if (head) ops.push(`0.93 0.94 0.96 rg ${pdfNum(x)} ${pdfNum(top - R.h)} ${pdfNum(w)} ${pdfNum(R.h)} re f`);
+          let cx = x; R.ls.forEach((ls, k) => { ls.forEach((line, j) => { const lw = line.reduce((a, wd) => a + widthOf(wd.text, fontOf(wd), wd.code ? sz2 * .92 : sz2), 0), al = bl.align[k] || 'left', lx = al === 'right' ? cx + cw[k] - padX - lw : al === 'center' ? cx + (cw[k] - lw) / 2 : cx + padX; drawLine(line, lx, top - 4 - (j + 1) * sz2 * 1.35 + sz2 * .35, sz2); }); cx += cw[k]; });
+          ops.push(`0.82 0.83 0.86 RG 0.5 w ${pdfNum(x)} ${pdfNum(top - R.h)} m ${pdfNum(x + w)} ${pdfNum(top - R.h)} l S`); y = top - R.h; };
+        const H = rowOf(bl.head, true); y -= 2; need(H.h * 2); ops.push(`0.82 0.83 0.86 RG 0.5 w ${pdfNum(x)} ${pdfNum(y)} m ${pdfNum(x + w)} ${pdfNum(y)} l S`); drawRow(H, true);
+        for (const r of bl.rows){ const R = rowOf(r, false); if (y - R.h < YB){ newPage(); drawRow(H, true); } drawRow(R, false); }
+        y -= sz * .9; }
+    }
+  };
+  render(mdBlocks(md), X0, X1 - X0);
+  if (ops.length || !pages.length) newPage();
+  /* write */
+  const W = new PdfWriter(), pagesRef = W.alloc(), fontRes = new PdfDict(Object.fromEntries(Object.entries(FONTS).map(([k, f]) => [k, W.add(new PdfDict({ Type: pN('Font'), Subtype: pN('Type1'), BaseFont: pN(f), Encoding: pN('WinAnsiEncoding') }))])));
+  const kids = [], resRef = W.add(new PdfDict({ Font: fontRes })), N = pages.length;
+  pages.forEach((p, i) => {
+    let body = p.ops.join('\n');
+    if (numbers && N > 1){ const t = `${i + 1} / ${N}`; body += `\nBT 0.55 0.56 0.6 rg /F1 8 Tf 1 0 0 1 ${pdfNum((PW - helvWidth(t, 8)) / 2)} ${pdfNum(margin / 2)} Tm ${pdfLitStr(t)} Tj ET`; }
+    const annots = p.links.map(L => W.add(new PdfDict({ Type: pN('Annot'), Subtype: pN('Link'), Rect: [L.x0, L.y0, L.x1, L.y1].map(v => +pdfNum(v)), Border: [0, 0, 0], A: new PdfDict({ S: pN('URI'), URI: new PdfStr(latin1Bytes(L.href)) }) })));
+    kids.push(W.add(new PdfDict({ Type: pN('Page'), Parent: pagesRef, MediaBox: [0, 0, PW, PH], Resources: resRef, Contents: W.add(new PdfStream(new PdfDict(), latin1Bytes(body))), ...(annots.length ? { Annots: annots } : {}) })));
+  });
+  W.set(pagesRef, new PdfDict({ Type: pN('Pages'), Kids: kids, Count: N }));
+  /* bookmarks from headings (levels nest under the nearest shallower heading) */
+  let outlinesRef = null;
+  if (outline.length){
+    outlinesRef = W.alloc(); const nodes = outline.map(o => ({ ...o, ref: W.alloc(), kids: [] })), top = [], stack = [];
+    for (const nd of nodes){ while (stack.length && stack[stack.length - 1].level >= nd.level) stack.pop(); (stack.length ? stack[stack.length - 1].kids : top).push(nd); nd.parent = stack.length ? stack[stack.length - 1].ref : outlinesRef; stack.push(nd); }
+    const count = nd => nd.kids.reduce((a, k) => a + 1 + count(k), 0);
+    const emit = list => list.forEach((nd, i) => { emit(nd.kids); W.set(nd.ref, new PdfDict({ Title: pdfTextStr(nd.title), Parent: nd.parent, Dest: [kids[Math.min(nd.page, N - 1)], pN('XYZ'), 0, +pdfNum(nd.y), 0], ...(i ? { Prev: list[i - 1].ref } : {}), ...(i < list.length - 1 ? { Next: list[i + 1].ref } : {}), ...(nd.kids.length ? { First: nd.kids[0].ref, Last: nd.kids[nd.kids.length - 1].ref, Count: count(nd) } : {}) })); });
+    emit(top); W.set(outlinesRef, new PdfDict({ Type: pN('Outlines'), First: top[0].ref, Last: top[top.length - 1].ref, Count: nodes.length }));
+  }
+  const root = W.add(new PdfDict({ Type: pN('Catalog'), Pages: pagesRef, ...(outlinesRef ? { Outlines: outlinesRef, PageMode: pN('UseOutlines') } : {}) }));
+  const docTitle = title || outline.find(o => o.level === 1)?.title || '';
+  const info = W.add(new PdfDict({ ...(docTitle ? { Title: pdfTextStr(docTitle) } : {}), Producer: pdfTextStr('powertoy'), CreationDate: pdfTextStr(pdfDate()) }));
+  return { bytes: W.bytes(root, info), pages: N, missing: [...missing], headings: outline.length };
+}
+const MD_PDF_SAMPLE = `# Project brief
+
+A **one-page summary** of the _Atlas_ migration, written in Markdown and turned into a PDF with clickable links and bookmarks.
+
+## Goals
+
+1. Move the reporting jobs to the new cluster
+2. Cut nightly run time from **4 h** to under *90 minutes*
+   - keep the existing schedules
+   - no change for analysts
+3. Retire the old \`etl-v1\` service
+
+## Timeline
+
+| Phase | Dates | Owner | Budget |
+|:--|:--|:--|--:|
+| Discovery | 6–17 Jan | Ada | $12,000 |
+| Migration | 20 Jan – 28 Feb | Grace | $48,500 |
+| Clean-up | March | Alan | $6,250 |
+
+> Risks are tracked in the [project tracker](https://example.com/atlas) and reviewed every Friday.
+
+## Configuration
+
+\`\`\`yaml
+cluster: atlas-prod
+workers: 12
+schedule: "0 2 * * *"
+\`\`\`
+
+---
+
+- [x] Kick-off held
+- [ ] Sign-off from finance ~~by December~~ by 10 January
+`;
+tool({
+  id:'md2pdf', name:'Markdown to PDF', group:'PDF',
+  blurb:'Write or paste Markdown and get a clean, printable PDF — headings become bookmarks, links stay clickable, and tables, lists, quotes and code blocks are laid out properly. Uses the fonts every PDF reader has, so files stay tiny.',
+  html: `
+    <div class="row" data-single><select id="mdp-size" style="width:auto" aria-label="Paper">${['A4', 'Letter', 'A5', 'Legal'].map(s => `<option>${s}</option>`).join('')}</select>
+      <select id="mdp-fs" style="width:auto" aria-label="Text size"><option value="9.5">small text</option><option value="10.5" selected>normal text</option><option value="12">large text</option></select>
+      <label class="check"><input type="checkbox" id="mdp-num" checked> page numbers</label><button class="act" id="mdp-go">Download PDF</button><button class="ghost" id="mdp-prev">Preview</button><span class="hint" id="mdp-info"></span></div>
+    <div class="md-split">
+      <div><textarea id="mdp-in" spellcheck="false" style="min-height:460px">${esc(MD_PDF_SAMPLE)}</textarea></div>
+      <div><iframe id="mdp-view" title="PDF preview" class="mdpview"></iframe></div>
+    </div>
+    <p class="hint" id="mdp-warn"></p>`,
+  wire(){
+    let url = null;
+    const build = () => mdToPdf($('#mdp-in').value, { size: $('#mdp-size').value, fontSize: +$('#mdp-fs').value, numbers: $('#mdp-num').checked });
+    const info = r => { $('#mdp-info').textContent = `${r.pages} page${r.pages > 1 ? 's' : ''} · ${humanBytes(r.bytes.length)}${r.headings ? ` · ${r.headings} bookmark${r.headings > 1 ? 's' : ''}` : ''}`;
+      $('#mdp-warn').textContent = r.missing.length ? `⚠ ${r.missing.length} character${r.missing.length > 1 ? 's' : ''} (${r.missing.slice(0, 12).join(' ')}) can’t be drawn with the built-in PDF fonts and will show as “?”. For other scripts, open Markdown preview and use Print → Save as PDF.` : ''; };
+    const preview = () => { try { const r = build(); info(r); if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(new Blob([r.bytes], { type: 'application/pdf' })); $('#mdp-view').src = url + '#view=FitH&toolbar=0'; } catch (e){ $('#mdp-info').textContent = e.message; } };
+    $('#mdp-go').addEventListener('click', () => { const r = build(); info(r); const h = $('#mdp-in').value.match(/^#\s+(.+)$/m); pdfSave(r.bytes, (h ? fileSlug(h[1]) : 'document').toLowerCase()); });
+    $('#mdp-prev').addEventListener('click', preview);
+    $('#mdp-in').addEventListener('input', debounced(() => info(build()), 300)); ['#mdp-size', '#mdp-fs', '#mdp-num'].forEach(s => $(s).addEventListener('change', preview));
+    preview();
   }
 });
 
