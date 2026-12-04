@@ -718,6 +718,152 @@ t('nav: the Recent group updates without a reload', async () => {
   eq(D().querySelector('#navrecent button[data-tool]').dataset.tool, 'cron');
 });
 
+/* ---------- batch 1: code, text and network tools ---------- */
+t('html format: nests blocks, keeps short elements inline, minifies', async () => {
+  await go('htmlfmt'); set('#hf-in', '<div><p>Hi <b>x</b></p><br><ul><li>a</li></ul></div>');
+  eq(val('#hf-out'), '<div>\n  <p>\n    Hi\n    <b>x</b>\n  </p>\n  <br>\n  <ul>\n    <li>a</li>\n  </ul>\n</div>');
+  eq(W().minHtml('<p>\n  a   <!-- c -->\n</p>\n<pre>  x\n  y</pre>', false), '<p> a </p><pre>  x\n  y</pre>');
+});
+t('css format and minify keep strings and calc() intact', async () => {
+  eq(W().minCss('a , b > c { color : red ; background:url("a b.png") ; width: calc(100% - 2px) ; } /*! keep */'), 'a,b>c{color:red;background:url("a b.png");width:calc(100% - 2px)}/*! keep */');
+  eq(W().fmtCss('@media (max-width:1px){a{color:red}}', '  '), '@media (max-width:1px) {\n  a {\n    color: red;\n  }\n}');
+});
+t('xml format: pretty-prints and reports errors', async () => {
+  await go('xmlfmt'); set('#xf-in', '<a><b x="1">t</b><c/></a>');
+  eq(val('#xf-out'), '<a>\n  <b x="1">t</b>\n  <c/>\n</a>');
+  set('#xf-in', '<a><b></a>'); assert(txt('#xf-err').length > 5 && !val('#xf-out'), 'no error for mismatched tags');
+});
+t('json diff finds added, removed and changed paths', async () => {
+  const d = W().jsonDiff({ a:1, b:[1,2], c:{ d:true } }, { a:2, b:[1], c:{ d:true, e:null } });
+  eq(JSON.stringify(d.map(x => x.op + ' ' + x.path)), JSON.stringify(['changed $.a', 'removed $.b[1]', 'added $.c.e']));
+});
+t('json flatten round-trips', async () => {
+  const o = { u:{ n:'A', r:['x','y'] }, ok:true };
+  const f = W().jsonFlatten(o, '.', true);
+  eq(JSON.stringify(f), '{"u.n":"A","u.r[0]":"x","u.r[1]":"y","ok":true}');
+  eq(JSON.stringify(W().jsonUnflatten(f, '.')), JSON.stringify(o));
+  eq(JSON.stringify(W().jsonUnflatten({ 'a.0':1, 'a.1':2 }, '.')), '{"a":[1,2]}');
+});
+t('json schema: infers and validates', async () => {
+  const s = W().schemaInfer({ id:1, tags:['a'], when:'2026-01-02' });
+  eq(s.properties.id.type, 'integer'); eq(s.properties.when.format, 'date'); eq(s.properties.tags.items.type, 'string');
+  const sc = { type:'object', required:['id'], properties:{ id:{ type:'integer', minimum:1 }, e:{ $ref:'#/$defs/em' } }, additionalProperties:false, $defs:{ em:{ type:'string', format:'email' } } };
+  eq(W().schemaValidate({ id:3, e:'a@b.co' }, sc, sc).length, 0);
+  const errs = W().schemaValidate({ id:0, e:'nope', x:1 }, sc, sc).map(e => e.join(' '));
+  eq(errs.length, 3); inc(errs.join('|'), '$.id should be ≥ 1'); inc(errs.join('|'), '$.e is not a valid email'); inc(errs.join('|'), '$.x is not an allowed property');
+  eq(W().schemaValidate(5, { oneOf:[{ type:'integer' }, { minimum:0 }] }, {}).length, 1);
+});
+t('data → sql: types, quoting, NULLs and IN clauses', async () => {
+  await go('sqlgen'); $$('#sg-mode button')[0].click(); $('#sg-d').value = 'postgres'; set('#sg-in', 'id,name,score\n1,O\'Brien,2.5\n2,Ann,');
+  inc(val('#sg-out'), '"id" INTEGER'); inc(val('#sg-out'), '"score" NUMERIC'); inc(val('#sg-out'), "(1, 'O''Brien', 2.5)"); inc(val('#sg-out'), "(2, 'Ann', NULL)");
+  $$('#sg-mode button')[1].click(); set('#sg-in', 'b\na\nb\n3'); eq(val('#sg-out'), "IN ('b', 'a', '3')");
+});
+t('semver: compare, ranges and bumps', async () => {
+  const S = W();
+  eq(S.semverSatisfies('1.4.2', '^1.3.0'), true); eq(S.semverSatisfies('2.0.0', '^1.3.0'), false);
+  eq(S.semverSatisfies('0.2.5', '^0.2.3'), true); eq(S.semverSatisfies('0.3.0', '^0.2.3'), false);
+  eq(S.semverSatisfies('1.2.9', '~1.2'), true); eq(S.semverSatisfies('1.5.0', '1.2.3 - 1.4'), false); eq(S.semverSatisfies('2.7.1', '<1 || 2.x'), true);
+  eq(S.semverSatisfies('1.4.0-beta.1', '^1.3.0'), false); eq(S.semverSatisfies('1.4.0-beta.2', '>=1.4.0-beta.1'), true);
+  const v = S.semverParse('1.4.2-beta.3');
+  eq(S.semverBump(v, 'patch'), '1.4.2'); eq(S.semverBump(v, 'minor'), '1.5.0'); eq(S.semverBump(v, 'prerelease', 'beta'), '1.4.2-beta.4');
+  await go('semver'); set('#sv-list', '1.0.0-alpha.10\n1.0.0\n1.0.0-alpha.2\n1.0.0-rc.1\n1.0.0-alpha');
+  eq(val('#sv-sorted'), '1.0.0-alpha\n1.0.0-alpha.2\n1.0.0-alpha.10\n1.0.0-rc.1\n1.0.0');
+});
+t('gitignore merges sections without duplicate patterns', async () => {
+  await go('gitignore'); $$('#gi-pick input').forEach(i => { i.checked = ['Python','Logs & env'].includes(i.value); }); $('#gi-pick').dispatchEvent(new (W().Event)('change', { bubbles:true }));
+  inc(val('#gi-out'), '# ── Python ──'); inc(val('#gi-out'), '__pycache__/');
+  eq(val('#gi-out').split('\n').filter(l => l === '.env').length, 1);
+});
+t('commit message and branch name', async () => {
+  await go('commit'); $('#cm-type').value = 'feat'; set('#cm-scope', 'ui'); set('#cm-tk', 'PT-12'); chk('#cm-brk', true); set('#cm-foot', 'settings moved'); set('#cm-sub', 'Add dark mode.');
+  eq(val('#cm-out').split('\n')[0], 'feat(ui)!: add dark mode'); inc(val('#cm-out'), 'BREAKING CHANGE: settings moved'); inc(val('#cm-out'), 'Refs: PT-12');
+  eq(txt('#cm-br'), 'feat/pt-12-ui-add-dark-mode'); chk('#cm-brk', false);
+});
+t('github url parser derives raw and clone urls', async () => {
+  const r = W().ghParse('https://github.com/a/b/blob/main/src/x.js#L3-L9');
+  eq(r.kind, 'file'); eq(r.ref, 'main'); eq(r.path, 'src/x.js'); eq(r.lines, '3–9');
+  eq(W().ghParse('git@github.com:a/b.git').repo, 'b'); eq(W().ghParse('https://github.com/a/b/pull/7').number, '7');
+  await go('ghurl'); set('#gh-in', 'https://raw.githubusercontent.com/a/b/v1/README.md'); inc($('#gh-out').textContent, 'https://github.com/a/b/blob/v1/README.md');
+});
+t('regex escape and glob → regex', async () => {
+  eq(W().eval('reEscape')('a.b*(c)'), 'a\\.b\\*\\(c\\)');
+  const re = new (W().RegExp)(W().globToRe('src/**/*.{ts,tsx}'));
+  assert(re.test('src/a.ts') && re.test('src/x/y/B.tsx') && !re.test('src/a.js') && !re.test('lib/a.ts'), 'glob mismatch');
+});
+t('html → markdown handles nesting, code and tables', async () => {
+  const md = W().htmlToMd('<h2>T</h2><p>a <b>b</b> <a href="/u">l</a></p><ul><li>x<ul><li>y</li></ul></li></ul><pre><code class="language-js">1</code></pre><table><tr><th>k</th></tr><tr><td>v</td></tr></table>');
+  eq(md, '## T\n\na **b** [l](/u)\n\n- x\n  - y\n\n```js\n1\n```\n\n| k |\n| --- |\n| v |');
+  eq(W().htmlToText('<p>a</p><p>b<br>c</p><scr' + 'ipt>x</scr' + 'ipt>'), 'a\n\nb\nc');
+});
+t('markdown toc skips fences and dedupes anchors', async () => {
+  await go('mdtoc'); $('#mt-min').value = '2'; $('#mt-max').value = '3'; $('#mt-b').value = '-'; chk('#mt-links', true);
+  set('#mt-in', '# T\n## A b\n```\n## no\n```\n### C!\n## A b');
+  eq(val('#mt-out'), '- [A b](#a-b)\n  - [C!](#c)\n- [A b](#a-b-1)');
+});
+t('reference tables filter', async () => {
+  await go('httpheaders'); set('#hh-q', 'cors preflight'); inc(txt('#hh-n'), 'of'); inc($('#hh-body').textContent, 'Access-Control-Request-Method');
+  await go('gitref'); set('#gr-q', 'reflog'); inc($('#gr-body').textContent, 'git reflog');
+});
+t('extract emails and urls', async () => {
+  await go('extract'); $('#ex-k').value = 'email'; chk('#ex-u', true); chk('#ex-s', false); chk('#ex-l', true);
+  set('#ex-in', 'A@x.io b@y.org a@X.io'); eq(val('#ex-out'), 'a@x.io\nb@y.org');
+  $('#ex-k').value = 'url'; set('#ex-in', 'see https://a.b/c?d=1, and (http://e.f/g).'); eq(val('#ex-out'), 'https://a.b/c?d=1\nhttp://e.f/g');
+});
+t('redactor: Luhn-checked cards, emails, tokens', async () => {
+  await go('redact'); $('#rd-st').value = 'tag'; set('#rd-w', '');
+  set('#rd-in', 'x@y.com 4242 4242 4242 4242 1234 5678 9012 3456 AKIAIOSFODNN7EXAMPLE');
+  eq(val('#rd-out'), '[EMAIL] [CARD] 1234 5678 9012 3456 [SECRET]');
+});
+t('fancy text both ways', async () => {
+  const FANCY = W().eval('FANCY'), bold = FANCY[0][1]; eq([...'Ab1'].map(bold).join(''), '𝐀𝐛𝟏');
+  eq([...'h'].map(FANCY[1][1]).join(''), 'ℎ');
+  eq(W().fancyToPlain('𝐇𝐞𝐥𝐥𝐨 ⓦⓞⓡⓛⓓ ꜱᴍᴀʟʟ'), 'Hello world small');
+  eq(W().fancyToPlain('pɹoʍ'), 'word');
+});
+t('smart punctuation both ways', async () => {
+  eq(W().smartPunct(`"It's" -- 1-2...`, { quotes:true, dashes:true, ellipsis:true }), '“It’s” — 1–2…');
+  eq(W().eval('dumbPunct')('“It’s” — ok…'), `"It's" -- ok...`);
+});
+t('repetition finder catches doubled words', async () => {
+  await go('repeats'); set('#rp-in', 'ship the the release\nthe release notes'); inc(val('#rp-out'), 'line 1: “the the”'); inc(val('#rp-out'), '2×  “the release”');
+});
+t('ipv6: compress, expand, prefix range', async () => {
+  const h = W().ipv6Parse('2001:0db8:0000:0000:0000:ff00:0042:8329');
+  eq(W().ipv6Compress(h), '2001:db8::ff00:42:8329');
+  eq(W().ipv6Compress(W().ipv6Parse('::ffff:192.0.2.1')), '::ffff:c000:201');
+  eq(W().ipv6Parse('1::2::3'), null); eq(W().ipv6Parse('12345::'), null);
+  await go('ipv6'); set('#v6-in', 'fe80::1/64'); eq(txt('#v6-l'), 'fe80::ffff:ffff:ffff:ffff'); inc(txt('#v6-t'), 'link-local');
+});
+t('ip converter: integer, hex and kind', async () => {
+  await go('ipconv'); set('#ic-in', '3232235796'); eq(txt('#ic-d'), '192.168.1.20'); eq(txt('#ic-h'), '0xc0a80114'); inc(txt('#ic-k'), 'private');
+  eq(txt('#ic-r'), '20.1.168.192.in-addr.arpa');
+});
+t('ip range → minimal cidrs, and subnet split', async () => {
+  eq(W().rangeToCidrs(W().ipv4Any('10.0.0.5'), W().ipv4Any('10.0.0.20')).join(' '), '10.0.0.5/32 10.0.0.6/31 10.0.0.8/29 10.0.0.16/30 10.0.0.20/32');
+  eq(W().rangeToCidrs(0, 0xffffffff).join(), '0.0.0.0/0');
+  await go('iprange'); $$('#ir-mode button')[1].click(); set('#ir-c', '10.0.0.0/23'); set('#ir-p', '24');
+  eq(val('#ir-out').split('\n').length, 2); inc(val('#ir-out'), '10.0.1.0/24'); $$('#ir-mode button')[0].click();
+});
+t('url cleaner strips tracking, keeps real params', async () => {
+  await go('urlclean'); $$('#uc-mode button')[0].click(); chk('#uc-hash', false);
+  set('#uc-in', 'https://a.com/p?id=1&utm_source=x&fbclid=y#top'); eq(val('#uc-out'), 'https://a.com/p?id=1#top');
+  $$('#uc-mode button')[1].click(); set('#uc-base', 'https://a.com/'); set('#uc-src', 'news'); set('#uc-med', ''); set('#uc-cmp', 'q4 sale'); set('#uc-term', ''); set('#uc-cnt', '');
+  eq(val('#uc-out'), 'https://a.com/?utm_source=news&utm_campaign=q4+sale'); $$('#uc-mode button')[0].click();
+});
+t('text stats: sentences, paragraphs, reading time', async () => {
+  await go('stats'); set('#st-in', 'One. Two? Three!\n\nFour');
+  eq(txt('#st-sn'), '4'); eq(txt('#st-pg'), '2'); inc(txt('#st-rt'), 'sec');
+});
+t('web playground renders into its sandbox', async () => {
+  await go('playground'); set('#pg-h', '<p id="z">hi</p>'); set('#pg-j', 'console.log("ran", 1+1)'); $('#pg-run').click(); await wait(400);
+  inc(txt('#pg-con'), 'ran 2');
+});
+t('code to image draws a canvas', async () => {
+  await go('codeimg'); set('#ci-in', 'const a = 1;'); assert($('#ci-cv').width > 200, 'canvas not drawn');
+  const toks = W().codeTokens('const x = "s"; // c', 'js').map(t => t[0]).filter(k => k !== 'x').join('');
+  eq(toks, 'kpsc');
+});
+
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */
@@ -838,7 +984,8 @@ t('tool blurbs are HTML-escaped', async () => {
 });
 t('no duplicate element ids across all hydrated tools', async () => {
   const ids = W().eval('TOOLS.map(t=>t.id)');
-  for (const id of ids){ W().location.hash = '#' + id; }
+  /* Setting the hash in a loop fires one hashchange, not one per tool — hydrate directly. */
+  W().eval('TOOLS.forEach(t => hydrate(t.id))');
   await wait(60);
   const hydrated = $$('.tool:not([data-lazy])').length;
   assert(hydrated >= ids.length, `only ${hydrated}/${ids.length} tools hydrated`);

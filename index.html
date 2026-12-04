@@ -149,6 +149,26 @@ header.top{
   padding:.3rem .45rem;margin-top:.1rem;border-radius:6px;text-align:left}
 .home-more:hover{background:var(--hover)}
 @media (max-width:560px){ .home-task b{flex-basis:100%} }
+/* ── components used by the newer tools ── */
+.hint{color:var(--faint);font-size:.78rem;margin:.35rem 0 0;font-weight:400}
+.lbl .hint{margin:0}
+.split2,.split3{display:grid;gap:.8rem;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr))}
+.split2 > div,.split3 > div{min-width:0}
+.chips{display:flex;flex-wrap:wrap;gap:.35rem .9rem;margin:.3rem 0}
+.difflist{display:flex;flex-direction:column;gap:2px;margin-top:.4rem;font-size:.82rem}
+.difflist > div{display:flex;gap:.6rem;align-items:baseline;padding:.3rem .55rem;border-radius:5px;background:var(--inset);min-width:0}
+.difflist b{font-family:var(--mono);width:1rem;flex:0 0 auto}
+.difflist code{font-family:var(--mono);color:var(--ink);flex:0 1 auto;word-break:break-all}
+.difflist span{color:var(--muted);font-family:var(--mono);word-break:break-all;min-width:0}
+.difflist .df-added b{color:var(--good)} .difflist .df-removed b{color:var(--bad)} .difflist .df-changed b{color:var(--accent-2)}
+.reftable{overflow-x:auto;margin-top:.5rem;border:1px solid var(--border);border-radius:var(--radius)}
+.reftable table{width:100%;border-collapse:collapse;font-size:.82rem}
+.reftable th{text-align:left;font-weight:600;color:var(--muted);background:var(--inset);padding:.45rem .6rem;position:sticky;top:0}
+.reftable td{padding:.42rem .6rem;border-top:1px solid var(--border);vertical-align:top;color:var(--ink)}
+.reftable td code{font-family:var(--mono);font-size:.8rem;white-space:nowrap}
+.console{font-family:var(--mono);font-size:.78rem;background:var(--code-bg);border:1px solid var(--border);border-radius:var(--radius);padding:.5rem .7rem;min-height:3rem;max-height:12rem;overflow:auto;margin:.2rem 0 0;white-space:pre-wrap}
+.console .c-warn{color:#c08a00} .console .c-error{color:var(--bad)}
+.cv-wrap{overflow:auto;margin-top:.6rem;max-width:100%}
 .navhome{font-weight:600 !important}
 .brand{cursor:pointer}
 .navtoggle{display:none;background:none;border:1px solid var(--border-2);border-radius:var(--ctl-r);
@@ -2200,7 +2220,7 @@ tool({
 /* ── text stats ────────────────────────────────────────────── */
 tool({
   id:'stats', name:'Text stats', group:'Text',
-  blurb:'Characters, words, lines and UTF-8 bytes — the difference between characters and bytes is exactly why your fixed-width column keeps overflowing.',
+  blurb:'Characters, words, lines, sentences, paragraphs, reading time and UTF-8 bytes — the difference between characters and bytes is exactly why your fixed-width column keeps overflowing.',
   html: `
     <label class="lbl">Input</label>
     <textarea id="st-in" spellcheck="false" style="min-height:150px" placeholder="paste anything…"></textarea>
@@ -2211,6 +2231,10 @@ tool({
       ${outRow('Lines','st-l')}
       ${outRow('UTF-8 bytes','st-b')}
       ${outRow('Longest line','st-ll')}
+      ${outRow('Sentences','st-sn')}
+      ${outRow('Paragraphs','st-pg')}
+      ${outRow('Reading time','st-rt')}
+      ${outRow('Speaking time','st-sp')}
     </div>`,
   wire(){
     const inp = $('#st-in');
@@ -2228,6 +2252,12 @@ tool({
       let longest = 0;
       for (const line of v.split('\n')){ const n = [...line].length; if (n > longest) longest = n; }
       $('#st-ll').textContent  = String(longest);
+      const words = (v.match(/\S+/g) || []).length;
+      $('#st-sn').textContent = String((v.match(/[^.!?…\s][^.!?…]*(?:[.!?…]+|$)/g) || []).filter(x => /\p{L}|\p{N}/u.test(x)).length);
+      $('#st-pg').textContent = String(v.split(/\n\s*\n/).filter(p => p.trim()).length);
+      const mins = (n, wpm) => { const s = Math.round(n / wpm * 60); return s < 60 ? s + ' sec' : Math.floor(s / 60) + ' min ' + (s % 60 ? s % 60 + ' sec' : ''); };
+      $('#st-rt').textContent = words ? mins(words, 238) + '  (238 wpm)' : '—';
+      $('#st-sp').textContent = words ? mins(words, 150) + '  (150 wpm)' : '—';
     });
   }
 });
@@ -10432,8 +10462,1709 @@ tool({
   }
 });
 
+/* ═══════════════════════ shared helpers for the newer tools ═══════════════════════ */
+/* Save a Blob under a file name. The object URL is revoked a tick later so a
+   large export doesn't stay pinned in memory for the life of the page. */
+function saveBlob(blob, name){
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+/* A .drop zone backed by a hidden file input: click, keyboard or drag-and-drop.
+   handler receives an array of Files (one unless multiple is set). */
+function wireDrop(dropSel, inputSel, handler){
+  const drop = $(dropSel), inp = $(inputSel);
+  drop.tabIndex = 0; drop.setAttribute('role', 'button');
+  drop.addEventListener('click', () => inp.click());
+  drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); inp.click(); } });
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); const f = [...e.dataTransfer.files]; if (f.length) handler(f); });
+  inp.addEventListener('change', () => { const f = [...inp.files]; if (f.length) handler(f); inp.value = ''; });
+}
+/* Segmented control: marks the clicked button .on and reports its data value. */
+function wireSeg(sel, key, fn){
+  $$(sel + ' button').forEach(b => b.addEventListener('click', () => {
+    $$(sel + ' button').forEach(x => x.classList.remove('on')); b.classList.add('on'); fn(b.dataset[key]);
+  }));
+}
+const segVal = (sel, key) => ($(sel + ' button.on') || {}).dataset?.[key];
+/* RFC 4180 CSV: quoted fields, doubled quotes, CRLF. */
+function csvRows(text, delim){
+  if (!delim){
+    const line = text.split('\n')[0] || ''; let n = 0; delim = ',';
+    for (const d of [',', ';', '\t', '|']){ const c = line.split(d).length - 1; if (c > n){ n = c; delim = d; } }
+  }
+  const rows = [[]]; let cur = '', inQ = false;
+  for (let i = 0; i < text.length; i++){
+    const c = text[i];
+    if (inQ){ if (c === '"'){ if (text[i+1] === '"'){ cur += '"'; i++; } else inQ = false; } else cur += c; }
+    else if (c === '"' && cur === '') inQ = true;
+    else if (c === delim){ rows[rows.length-1].push(cur); cur = ''; }
+    else if (c === '\n'){ rows[rows.length-1].push(cur); cur = ''; rows.push([]); }
+    else if (c !== '\r') cur += c;
+  }
+  rows[rows.length-1].push(cur);
+  while (rows.length && rows[rows.length-1].length === 1 && rows[rows.length-1][0] === '') rows.pop();
+  return rows;
+}
+const csvCell = (v, d=',') => /[",\n\r]/.test(v) || v.includes(d) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+/* Number formatting for the calculators: grouping, fixed decimals, no -0. */
+const fmtN = (n, d=2) => !isFinite(n) ? '—' : (Object.is(Math.round(n * 10**d) / 10**d, -0) ? 0 : n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const numIn = sel => { const v = parseFloat(String($(sel).value).replace(/[, _]/g, '')); return isFinite(v) ? v : NaN; };
+/* Re-run fn whenever any listed field changes. */
+const onAny = (ids, fn) => { ids.forEach(id => { const el = $('#' + id); if (!el) return; el.addEventListener('input', fn); el.addEventListener('change', fn); }); fn(); };
+const humanBytes = n => n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1) + ' KB' : n < 1073741824 ? (n/1048576).toFixed(2) + ' MB' : (n/1073741824).toFixed(2) + ' GB';
+const readBytes = f => f.arrayBuffer().then(b => new Uint8Array(b));
+const loadImage = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Could not read that image')); i.src = src; });
+const fileImage = async f => { const u = URL.createObjectURL(f); try { return await loadImage(u); } finally { setTimeout(() => URL.revokeObjectURL(u), 1000); } };
+const baseName = f => (f && f.name ? f.name : 'file').replace(/\.[^.]+$/, '');
+
+/* ── HTML formatter ────────────────────────────────────────── */
+const VOID_EL = new Set('area base br col embed hr img input link meta param source track wbr'.split(' '));
+const RAW_EL = /^<(script|style|pre|textarea)\b/i;
+function htmlToks(src){
+  return src.match(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<![^>]*>|<(script|style|pre|textarea)\b[^>]*>[\s\S]*?<\/\1\s*>|<\/?[a-zA-Z][^>]*>|[^<]+|</gi) || [];
+}
+function fmtHtml(src, ind){
+  const t = htmlToks(src), out = []; let lvl = 0;
+  const pad = () => ind.repeat(lvl);
+  for (let i = 0; i < t.length; i++){
+    const k = t[i];
+    if (/^<\//.test(k)){ lvl = Math.max(0, lvl - 1); out.push(pad() + k.trim()); continue; }
+    if (RAW_EL.test(k)){ out.push(pad() + k.trim()); continue; }
+    if (/^<[a-zA-Z]/.test(k)){
+      const name = k.match(/^<([a-zA-Z0-9-]+)/)[1].toLowerCase();
+      if (VOID_EL.has(name) || /\/>$/.test(k)){ out.push(pad() + k.trim()); continue; }
+      /* <tag>short text</tag> stays on one line */
+      const txt = t[i+1], close = t[i+2];
+      if (txt !== undefined && !/^</.test(txt) && close && close.toLowerCase().replace(/\s/g,'') === '</' + name + '>'){
+        out.push(pad() + k.trim() + txt.replace(/\s+/g, ' ').trim() + close.trim()); i += 2; continue;
+      }
+      if (close === undefined && t[i+1] && t[i+1].toLowerCase().replace(/\s/g,'') === '</' + name + '>'){
+        out.push(pad() + k.trim() + t[i+1].trim()); i += 1; continue;
+      }
+      if (t[i+1] && t[i+1].toLowerCase().replace(/\s/g,'') === '</' + name + '>'){ out.push(pad() + k.trim() + t[i+1].trim()); i += 1; continue; }
+      out.push(pad() + k.trim()); lvl++; continue;
+    }
+    if (/^<!/.test(k)){ out.push(pad() + k.trim()); continue; }
+    const s = k.replace(/\s+/g, ' ').trim(); if (s) out.push(pad() + s);
+  }
+  return out.join('\n');
+}
+function minHtml(src, keepComments){
+  const parts = htmlToks(src).map(k => {
+    if (RAW_EL.test(k) || /^<!\[CDATA/.test(k)) return k;
+    if (/^<!--/.test(k)) return keepComments || /^<!--\[if/.test(k) ? k : '';
+    if (/^</.test(k)) return k.replace(/\s+/g, ' ').replace(/\s+(\/?>)$/, '$1');
+    return k.replace(/\s+/g, ' ');
+  }).filter(Boolean);
+  /* A dropped comment leaves two text runs side by side: merge and re-collapse. */
+  const out = [];
+  for (const k of parts){ if (out.length && !/^</.test(k) && !/^</.test(out[out.length - 1])) out[out.length - 1] = (out[out.length - 1] + k).replace(/\s+/g, ' '); else out.push(k); }
+  return out.join('').replace(/>\s+</g, '><').trim();
+}
+tool({
+  id:'htmlfmt', name:'HTML format', group:'Code',
+  blurb:'Pretty-print or minify HTML. Script, style, pre and textarea contents are left exactly as written; void elements never open a level.',
+  html: `
+    <div class="row">
+      <div class="seg" id="hf-mode"><button class="on" data-m="fmt">Format</button><button data-m="min">Minify</button></div>
+      <label class="check">indent <select id="hf-ind"><option value="  ">2 spaces</option><option value="    ">4 spaces</option><option value="\t">tab</option></select></label>
+      <label class="check"><input type="checkbox" id="hf-cmt"> keep comments when minifying</label>
+    </div>
+    <label class="lbl">HTML</label>
+    <textarea id="hf-in" spellcheck="false" style="min-height:170px"><div class="card"><h2>Title</h2><p>Some <b>bold</b> text</p><ul><li>One</li><li>Two</li></ul><img src="a.png" alt=""></div></textarea>
+    <label class="lbl" for="hf-out">Output ${cpyBtn('#hf-out')}</label>
+    <textarea id="hf-out" readonly style="min-height:170px"></textarea>
+    <p class="hint" id="hf-size"></p>`,
+  wire(){
+    const run = () => {
+      const v = $('#hf-in').value, m = segVal('#hf-mode', 'm');
+      const o = m === 'min' ? minHtml(v, $('#hf-cmt').checked) : fmtHtml(v, $('#hf-ind').value);
+      $('#hf-out').value = o;
+      $('#hf-size').textContent = v ? `${te.encode(v).length} → ${te.encode(o).length} bytes` : '';
+    };
+    wireSeg('#hf-mode', 'm', run); onAny(['hf-in','hf-ind','hf-cmt'], run);
+  }
+});
+
+/* ── CSS formatter ─────────────────────────────────────────── */
+/* One pass over the source that knows about strings and comments, emitting
+   selectors (text before {) and declarations (text before ; or }). */
+function cssWalk(src, emit){
+  let buf = '', i = 0;
+  while (i < src.length){
+    const c = src[i];
+    if (c === '/' && src[i+1] === '*'){ const e = src.indexOf('*/', i + 2); const end = e < 0 ? src.length : e + 2; emit('comment', src.slice(i, end)); i = end; continue; }
+    if (c === '"' || c === "'"){ let j = i + 1; while (j < src.length && src[j] !== c){ if (src[j] === '\\') j++; j++; } buf += src.slice(i, j + 1); i = j + 1; continue; }
+    if (c === '(' ){ let d = 0, j = i; for (; j < src.length; j++){ if (src[j] === '(') d++; else if (src[j] === ')' && --d === 0) break; } buf += src.slice(i, j + 1); i = j + 1; continue; }
+    if (c === '{'){ emit('open', buf); buf = ''; i++; continue; }
+    if (c === ';'){ emit('decl', buf); buf = ''; i++; continue; }
+    if (c === '}'){ if (buf.trim()) emit('decl', buf); buf = ''; emit('close'); i++; continue; }
+    buf += c; i++;
+  }
+  if (buf.trim()) emit('decl', buf);
+}
+function fmtCss(src, ind){
+  const out = []; let lvl = 0;
+  cssWalk(src, (k, s) => {
+    const pad = ind.repeat(lvl);
+    if (k === 'comment') out.push(pad + s.trim());
+    else if (k === 'open'){ out.push(pad + s.trim().replace(/\s+/g, ' ').replace(/\s*,\s*/g, ', ') + ' {'); lvl++; }
+    else if (k === 'close'){ lvl = Math.max(0, lvl - 1); out.push(ind.repeat(lvl) + '}'); if (!lvl) out.push(''); }
+    else { const d = s.trim(); if (!d) return;
+      if (/^@/.test(d)) out.push(pad + d.replace(/\s+/g, ' ') + ';');
+      else { const c = d.indexOf(':'); out.push(pad + (c < 0 ? d : d.slice(0, c).trim() + ': ' + d.slice(c + 1).trim().replace(/\s+/g, ' ')) + ';'); } }
+  });
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+function minCss(src){
+  let out = '';
+  cssWalk(src, (k, s) => {
+    if (k === 'comment'){ if (/^\/\*!/.test(s)) out += s; return; }
+    if (k === 'open') out += s.trim().replace(/\s+/g, ' ').replace(/\s*([>~,])\s*/g, '$1') + '{';
+    else if (k === 'close') out = out.replace(/;$/, '') + '}';
+    else { const d = s.trim(); if (!d) return; const c = d.indexOf(':');
+      out += (c < 0 || /^@/.test(d) ? d.replace(/\s+/g, ' ') : d.slice(0, c).trim() + ':' + d.slice(c + 1).trim().replace(/\s+/g, ' ').replace(/\s*!important/, '!important')) + ';'; }
+  });
+  return out.replace(/;$/, '');
+}
+tool({
+  id:'cssfmt', name:'CSS format', group:'Code',
+  blurb:'Pretty-print or minify CSS. Strings, url() and calc() are kept intact; /*! license */ comments survive minification.',
+  html: `
+    <div class="row">
+      <div class="seg" id="cf-mode"><button class="on" data-m="fmt">Format</button><button data-m="min">Minify</button></div>
+      <label class="check">indent <select id="cf-ind"><option value="  ">2 spaces</option><option value="    ">4 spaces</option><option value="\t">tab</option></select></label>
+    </div>
+    <label class="lbl">CSS</label>
+    <textarea id="cf-in" spellcheck="false" style="min-height:170px">.btn,.btn:hover{color:#fff;background:url("a b.png") no-repeat;width:calc(100% - 2rem)}@media (max-width:600px){.btn{display:block}}</textarea>
+    <label class="lbl" for="cf-out">Output ${cpyBtn('#cf-out')}</label>
+    <textarea id="cf-out" readonly style="min-height:170px"></textarea>
+    <p class="hint" id="cf-size"></p>`,
+  wire(){
+    const run = () => {
+      const v = $('#cf-in').value, o = segVal('#cf-mode', 'm') === 'min' ? minCss(v) : fmtCss(v, $('#cf-ind').value);
+      $('#cf-out').value = o;
+      $('#cf-size').textContent = v ? `${te.encode(v).length} → ${te.encode(o).length} bytes` : '';
+    };
+    wireSeg('#cf-mode', 'm', run); onAny(['cf-in','cf-ind'], run);
+  }
+});
+
+/* ── XML formatter / validator ─────────────────────────────── */
+function xmlParse(src){
+  const doc = new DOMParser().parseFromString(src, 'application/xml');
+  const pe = doc.getElementsByTagName('parsererror')[0];
+  if (pe){ const d = pe.querySelector('div') || pe; throw new Error((d.textContent || 'Invalid XML').replace(/\s+/g, ' ').replace(/Below is a rendering.*$/i, '').trim().slice(0, 240)); }
+  return doc;
+}
+function xmlPretty(doc, ind, decl){
+  const out = decl ? [decl] : [];
+  const attrs = el => [...el.attributes].map(a => ` ${a.name}="${esc(a.value).replace(/&#39;/g, "'")}"`).join('');
+  const walk = (n, lvl) => {
+    const pad = ind.repeat(lvl);
+    if (n.nodeType === 1){
+      const kids = [...n.childNodes].filter(c => !(c.nodeType === 3 && !c.nodeValue.trim()));
+      if (!kids.length){ out.push(`${pad}<${n.nodeName}${attrs(n)}/>`); return; }
+      if (kids.length === 1 && kids[0].nodeType === 3){ out.push(`${pad}<${n.nodeName}${attrs(n)}>${esc(kids[0].nodeValue.trim()).replace(/&#39;/g, "'").replace(/&quot;/g, '"')}</${n.nodeName}>`); return; }
+      out.push(`${pad}<${n.nodeName}${attrs(n)}>`); kids.forEach(c => walk(c, lvl + 1)); out.push(`${pad}</${n.nodeName}>`);
+    } else if (n.nodeType === 3) out.push(pad + esc(n.nodeValue.trim()).replace(/&#39;/g, "'").replace(/&quot;/g, '"'));
+    else if (n.nodeType === 4) out.push(`${pad}<![CDATA[${n.nodeValue}]]>`);
+    else if (n.nodeType === 8) out.push(`${pad}<!--${n.nodeValue}-->`);
+    else if (n.nodeType === 7) out.push(`${pad}<?${n.target} ${n.data}?>`);
+    else if (n.nodeType === 10) out.push(`${pad}<!DOCTYPE ${n.name}>`);
+  };
+  [...doc.childNodes].forEach(n => walk(n, 0));
+  return out.join('\n');
+}
+tool({
+  id:'xmlfmt', name:'XML format', group:'Code',
+  blurb:'Validate, pretty-print or minify XML with the browser’s own parser. Errors are reported as the parser sees them; CDATA, comments and processing instructions are kept.',
+  html: `
+    <div class="row">
+      <div class="seg" id="xf-mode"><button class="on" data-m="fmt">Format</button><button data-m="min">Minify</button></div>
+      <label class="check">indent <select id="xf-ind"><option value="  ">2 spaces</option><option value="    ">4 spaces</option><option value="\t">tab</option></select></label>
+    </div>
+    <label class="lbl">XML</label>
+    <textarea id="xf-in" spellcheck="false" style="min-height:170px"><?xml version="1.0" encoding="UTF-8"?><catalog><book id="b1"><title>XML &amp;amp; you</title><price currency="USD">29.99</price></book><!-- more soon --></catalog></textarea>
+    <label class="lbl" for="xf-out">Output ${cpyBtn('#xf-out')}</label>
+    <textarea id="xf-out" readonly style="min-height:170px"></textarea>
+    <div class="err" id="xf-err"></div>`,
+  wire(){
+    const run = () => {
+      const v = $('#xf-in').value.trim(); $('#xf-err').textContent = ''; $('#xf-out').value = '';
+      if (!v) return;
+      try {
+        const doc = xmlParse(v), decl = (v.match(/^<\?xml[^?]*\?>/) || [''])[0];
+        if (segVal('#xf-mode', 'm') === 'min'){
+          const clone = doc.cloneNode(true);
+          const strip = n => [...n.childNodes].forEach(c => { if (c.nodeType === 3 && !c.nodeValue.trim()) c.remove(); else if (c.nodeType === 8) c.remove(); else strip(c); });
+          strip(clone);
+          $('#xf-out').value = decl + new XMLSerializer().serializeToString(clone).replace(/^<\?xml[^?]*\?>/, '');
+        } else $('#xf-out').value = xmlPretty(doc, $('#xf-ind').value, decl);
+        $('#xf-err').innerHTML = '<span style="color:var(--good)">✓ well-formed</span>';
+      } catch (e){ $('#xf-err').textContent = e.message; }
+    };
+    wireSeg('#xf-mode', 'm', run); onAny(['xf-in','xf-ind'], run);
+  }
+});
+
+/* ── JSON diff ─────────────────────────────────────────────── */
+function jsonDiff(a, b, path='$', out=[]){
+  const ty = v => v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v;
+  if (ty(a) !== ty(b)){ out.push({ op:'changed', path, a, b }); return out; }
+  if (ty(a) === 'object'){
+    for (const k of Object.keys(a)){ const p = /^[A-Za-z_$][\w$]*$/.test(k) ? `${path}.${k}` : `${path}[${JSON.stringify(k)}]`;
+      if (!(k in b)) out.push({ op:'removed', path:p, a:a[k] }); else jsonDiff(a[k], b[k], p, out); }
+    for (const k of Object.keys(b)) if (!(k in a)){ const p = /^[A-Za-z_$][\w$]*$/.test(k) ? `${path}.${k}` : `${path}[${JSON.stringify(k)}]`; out.push({ op:'added', path:p, b:b[k] }); }
+  } else if (ty(a) === 'array'){
+    const n = Math.max(a.length, b.length);
+    for (let i = 0; i < n; i++){
+      if (i >= b.length) out.push({ op:'removed', path:`${path}[${i}]`, a:a[i] });
+      else if (i >= a.length) out.push({ op:'added', path:`${path}[${i}]`, b:b[i] });
+      else jsonDiff(a[i], b[i], `${path}[${i}]`, out);
+    }
+  } else if (a !== b) out.push({ op:'changed', path, a, b });
+  return out;
+}
+tool({
+  id:'jsondiff', name:'JSON diff', group:'Code',
+  blurb:'Structural diff of two JSON documents: every added, removed and changed value with its path. Key order and whitespace never count as differences.',
+  html: `
+    <div class="split2">
+      <div><label class="lbl">Left (before)</label><textarea id="jd-a" spellcheck="false" style="min-height:150px">{"name":"powertoy","version":"1.2.0","tags":["dev","offline"],"limits":{"tools":120}}</textarea></div>
+      <div><label class="lbl">Right (after)</label><textarea id="jd-b" spellcheck="false" style="min-height:150px">{"name":"powertoy","version":"1.3.0","tags":["dev","offline","fast"],"limits":{"tools":130},"license":"MIT"}</textarea></div>
+    </div>
+    <div class="err" id="jd-err"></div>
+    <label class="lbl" for="jd-out">Differences <span id="jd-n" class="hint"></span> ${cpyBtn('#jd-out')}</label>
+    <div id="jd-list" class="difflist"></div>
+    <textarea id="jd-out" readonly style="display:none"></textarea>`,
+  wire(){
+    const short = v => { const s = JSON.stringify(v); return s.length > 120 ? s.slice(0, 117) + '…' : s; };
+    const run = () => {
+      $('#jd-err').textContent = ''; $('#jd-list').innerHTML = ''; $('#jd-out').value = ''; $('#jd-n').textContent = '';
+      let a, b;
+      try { a = JSON.parse($('#jd-a').value); } catch (e){ $('#jd-err').textContent = 'Left: ' + e.message; return; }
+      try { b = JSON.parse($('#jd-b').value); } catch (e){ $('#jd-err').textContent = 'Right: ' + e.message; return; }
+      const d = jsonDiff(a, b);
+      $('#jd-n').textContent = d.length ? `(${d.length})` : '(identical)';
+      $('#jd-list').innerHTML = d.map(x => `<div class="df-${x.op}"><b>${x.op === 'added' ? '+' : x.op === 'removed' ? '−' : '~'}</b><code>${esc(x.path)}</code><span>${
+        x.op === 'changed' ? esc(short(x.a)) + ' → ' + esc(short(x.b)) : esc(short(x.op === 'added' ? x.b : x.a))}</span></div>`).join('') || '<p class="hint">No differences.</p>';
+      $('#jd-out').value = d.map(x => `${x.op === 'added' ? '+' : x.op === 'removed' ? '-' : '~'} ${x.path}: ${x.op === 'changed' ? JSON.stringify(x.a) + ' -> ' + JSON.stringify(x.b) : JSON.stringify(x.op === 'added' ? x.b : x.a)}`).join('\n');
+    };
+    onAny(['jd-a','jd-b'], run);
+  }
+});
+
+/* ── JSON flatten / unflatten ──────────────────────────────── */
+function jsonFlatten(v, sep, brackets, pre='', out={}){
+  if (v !== null && typeof v === 'object' && Object.keys(v).length){
+    for (const [k, x] of Object.entries(v)){
+      const key = Array.isArray(v) ? (brackets ? `${pre}[${k}]` : pre ? pre + sep + k : k) : (pre ? pre + sep + k : k);
+      jsonFlatten(x, sep, brackets, key, out);
+    }
+  } else out[pre] = v;
+  return out;
+}
+function jsonUnflatten(obj, sep){
+  const root = {};
+  for (const [flat, val] of Object.entries(obj)){
+    const parts = []; flat.split(sep).forEach(p => { const m = p.split(/\[(\d+)\]/).filter(x => x !== ''); parts.push(...m.map((x, i) => i > 0 || /^\d+$/.test(x) && p.startsWith('[') ? +x : x)); });
+    let cur = root;
+    parts.forEach((p, i) => {
+      const last = i === parts.length - 1, nextNum = /^\d+$/.test(String(parts[i+1]));
+      if (last) cur[p] = val; else { if (cur[p] === undefined || typeof cur[p] !== 'object') cur[p] = nextNum ? [] : {}; cur = cur[p]; }
+    });
+  }
+  const fix = v => { if (v && typeof v === 'object'){ for (const k of Object.keys(v)) v[k] = fix(v[k]);
+    const ks = Object.keys(v); if (!Array.isArray(v) && ks.length && ks.every((k, i) => k === String(i))) return ks.map(k => v[k]); } return v; };
+  return fix(root);
+}
+tool({
+  id:'jsonflat', name:'JSON flatten', group:'Code',
+  blurb:'Flatten nested JSON into single-level dotted keys (a.b[0].c) for spreadsheets and env files, or rebuild the nested structure from them.',
+  html: `
+    <div class="row">
+      <div class="seg" id="jf-mode"><button class="on" data-m="flat">Flatten</button><button data-m="unflat">Unflatten</button></div>
+      <label class="check">separator <input id="jf-sep" value="." style="width:3rem"></label>
+      <label class="check"><input type="checkbox" id="jf-br" checked> arrays as [0]</label>
+    </div>
+    <label class="lbl">Input JSON</label>
+    <textarea id="jf-in" spellcheck="false" style="min-height:150px">{"user":{"name":"Ada","roles":["admin","dev"],"address":{"city":"London"}},"active":true}</textarea>
+    <label class="lbl" for="jf-out">Output ${cpyBtn('#jf-out')}</label>
+    <textarea id="jf-out" readonly style="min-height:150px"></textarea>
+    <div class="err" id="jf-err"></div>`,
+  wire(){
+    const run = () => {
+      $('#jf-err').textContent = ''; $('#jf-out').value = '';
+      const v = $('#jf-in').value.trim(); if (!v) return;
+      try {
+        const j = JSON.parse(v), sep = $('#jf-sep').value || '.';
+        $('#jf-out').value = JSON.stringify(segVal('#jf-mode', 'm') === 'flat' ? jsonFlatten(j, sep, $('#jf-br').checked) : jsonUnflatten(j, sep), null, 2);
+      } catch (e){ $('#jf-err').textContent = e.message; }
+    };
+    wireSeg('#jf-mode', 'm', run); onAny(['jf-in','jf-sep','jf-br'], run);
+  }
+});
+
+/* ── JSON Schema: infer + validate ─────────────────────────── */
+function schemaInfer(v){
+  if (v === null) return { type:'null' };
+  if (Array.isArray(v)){
+    if (!v.length) return { type:'array', items:{} };
+    const items = v.map(schemaInfer).reduce(schemaMerge);
+    return { type:'array', items };
+  }
+  if (typeof v === 'object'){
+    const properties = {}; for (const [k, x] of Object.entries(v)) properties[k] = schemaInfer(x);
+    return { type:'object', properties, required:Object.keys(v) };
+  }
+  if (typeof v === 'number') return { type: Number.isInteger(v) ? 'integer' : 'number' };
+  if (typeof v === 'string'){
+    const s = { type:'string' };
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(v)) s.format = 'date-time';
+    else if (/^\d{4}-\d{2}-\d{2}$/.test(v)) s.format = 'date';
+    else if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) s.format = 'email';
+    else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) s.format = 'uuid';
+    else if (/^https?:\/\/\S+$/.test(v)) s.format = 'uri';
+    return s;
+  }
+  return { type: typeof v };
+}
+function schemaMerge(a, b){
+  if (JSON.stringify(a) === JSON.stringify(b)) return a;
+  const ta = [].concat(a.type), tb = [].concat(b.type);
+  if (ta.length === 1 && tb.length === 1){
+    if (a.type === 'object' && b.type === 'object'){
+      const properties = { ...a.properties };
+      for (const [k, s] of Object.entries(b.properties)) properties[k] = properties[k] ? schemaMerge(properties[k], s) : s;
+      return { type:'object', properties, required:(a.required || []).filter(k => (b.required || []).includes(k)) };
+    }
+    if (a.type === 'array' && b.type === 'array') return { type:'array', items:schemaMerge(a.items, b.items) };
+    if ([a.type, b.type].sort().join() === 'integer,number') return { type:'number' };
+    if (a.type === 'string' && b.type === 'string') return { type:'string' };
+  }
+  const types = [...new Set([...ta, ...tb])];
+  return { type: types.length === 1 ? types[0] : types };
+}
+const SCHEMA_FMT = {
+  email: s => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s),
+  uri: s => /^[a-z][a-z0-9+.-]*:\S*$/i.test(s),
+  uuid: s => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s),
+  date: s => /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s)),
+  'date-time': s => /^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/.test(s) && !isNaN(Date.parse(s)),
+  time: s => /^\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})?$/.test(s),
+  ipv4: s => /^((25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(25[0-5]|2[0-4]\d|1?\d?\d)$/.test(s),
+  ipv6: s => { try { return ipv6Parse(s) !== null; } catch { return false; } },
+  hostname: s => /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i.test(s),
+};
+function schemaValidate(v, s, root, path='$', errs=[]){
+  if (s === true || s === undefined) return errs;
+  if (s === false){ errs.push([path, 'is not allowed here']); return errs; }
+  if (s.$ref){
+    const ref = s.$ref.replace(/^#\/?/, '').split('/').filter(Boolean).map(p => decodeURIComponent(p.replace(/~1/g, '/').replace(/~0/g, '~')));
+    let t = root; for (const p of ref) t = t?.[p];
+    if (t === undefined){ errs.push([path, `unresolvable $ref ${s.$ref}`]); return errs; }
+    schemaValidate(v, t, root, path, errs);
+  }
+  const ty = v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v;
+  if (s.type){
+    const ok = [].concat(s.type).some(t => t === ty || (t === 'integer' && ty === 'number' && Number.isInteger(v)));
+    if (!ok){ errs.push([path, `should be ${[].concat(s.type).join(' or ')}, got ${ty}`]); return errs; }
+  }
+  if ('const' in s && JSON.stringify(v) !== JSON.stringify(s.const)) errs.push([path, `should equal ${JSON.stringify(s.const)}`]);
+  if (s.enum && !s.enum.some(e => JSON.stringify(e) === JSON.stringify(v))) errs.push([path, `should be one of ${s.enum.map(e => JSON.stringify(e)).join(', ')}`]);
+  if (ty === 'number'){
+    if (s.minimum !== undefined && v < s.minimum) errs.push([path, `should be ≥ ${s.minimum}`]);
+    if (s.maximum !== undefined && v > s.maximum) errs.push([path, `should be ≤ ${s.maximum}`]);
+    if (typeof s.exclusiveMinimum === 'number' && v <= s.exclusiveMinimum) errs.push([path, `should be > ${s.exclusiveMinimum}`]);
+    if (typeof s.exclusiveMaximum === 'number' && v >= s.exclusiveMaximum) errs.push([path, `should be < ${s.exclusiveMaximum}`]);
+    if (s.multipleOf && Math.abs(v / s.multipleOf - Math.round(v / s.multipleOf)) > 1e-9) errs.push([path, `should be a multiple of ${s.multipleOf}`]);
+  }
+  if (ty === 'string'){
+    const n = [...v].length;
+    if (s.minLength !== undefined && n < s.minLength) errs.push([path, `should be at least ${s.minLength} characters`]);
+    if (s.maxLength !== undefined && n > s.maxLength) errs.push([path, `should be at most ${s.maxLength} characters`]);
+    if (s.pattern && !new RegExp(s.pattern, 'u').test(v)) errs.push([path, `should match /${s.pattern}/`]);
+    if (s.format && SCHEMA_FMT[s.format] && !SCHEMA_FMT[s.format](v)) errs.push([path, `is not a valid ${s.format}`]);
+  }
+  if (ty === 'array'){
+    if (s.minItems !== undefined && v.length < s.minItems) errs.push([path, `should have at least ${s.minItems} items`]);
+    if (s.maxItems !== undefined && v.length > s.maxItems) errs.push([path, `should have at most ${s.maxItems} items`]);
+    if (s.uniqueItems && new Set(v.map(x => JSON.stringify(x))).size !== v.length) errs.push([path, 'should not contain duplicates']);
+    const pre = s.prefixItems || (Array.isArray(s.items) ? s.items : null);
+    v.forEach((x, i) => {
+      if (pre && i < pre.length) schemaValidate(x, pre[i], root, `${path}[${i}]`, errs);
+      else if (pre) { const extra = s.prefixItems ? s.items : s.additionalItems; if (extra !== undefined) schemaValidate(x, extra, root, `${path}[${i}]`, errs); }
+      else if (s.items !== undefined) schemaValidate(x, s.items, root, `${path}[${i}]`, errs);
+    });
+    if (s.contains && !v.some(x => !schemaValidate(x, s.contains, root, path, []).length)) errs.push([path, 'should contain a matching item']);
+  }
+  if (ty === 'object'){
+    const keys = Object.keys(v);
+    (s.required || []).forEach(k => { if (!(k in v)) errs.push([path, `is missing required property "${k}"`]); });
+    if (s.minProperties !== undefined && keys.length < s.minProperties) errs.push([path, `should have at least ${s.minProperties} properties`]);
+    if (s.maxProperties !== undefined && keys.length > s.maxProperties) errs.push([path, `should have at most ${s.maxProperties} properties`]);
+    keys.forEach(k => {
+      const p = /^[A-Za-z_$][\w$]*$/.test(k) ? `${path}.${k}` : `${path}[${JSON.stringify(k)}]`;
+      let matched = false;
+      if (s.properties && k in s.properties){ matched = true; schemaValidate(v[k], s.properties[k], root, p, errs); }
+      for (const [re, ps] of Object.entries(s.patternProperties || {})) if (new RegExp(re, 'u').test(k)){ matched = true; schemaValidate(v[k], ps, root, p, errs); }
+      if (!matched && s.additionalProperties !== undefined){
+        if (s.additionalProperties === false) errs.push([p, 'is not an allowed property']);
+        else schemaValidate(v[k], s.additionalProperties, root, p, errs);
+      }
+    });
+  }
+  if (s.allOf) s.allOf.forEach(x => schemaValidate(v, x, root, path, errs));
+  if (s.anyOf && !s.anyOf.some(x => !schemaValidate(v, x, root, path, []).length)) errs.push([path, 'should match at least one schema in anyOf']);
+  if (s.oneOf){ const n = s.oneOf.filter(x => !schemaValidate(v, x, root, path, []).length).length; if (n !== 1) errs.push([path, `should match exactly one schema in oneOf (matched ${n})`]); }
+  if (s.not && !schemaValidate(v, s.not, root, path, []).length) errs.push([path, 'should not match the "not" schema']);
+  if (s.if){ const pass = !schemaValidate(v, s.if, root, path, []).length;
+    if (pass && s.then) schemaValidate(v, s.then, root, path, errs); else if (!pass && s.else) schemaValidate(v, s.else, root, path, errs); }
+  return errs;
+}
+tool({
+  id:'jschema', name:'JSON Schema', group:'Code',
+  blurb:'Infer a JSON Schema from sample data, or validate a document against a schema — types, required, enum, ranges, patterns, formats, $ref, allOf/anyOf/oneOf/not and if/then/else.',
+  html: `
+    <div class="row"><div class="seg" id="js-mode"><button class="on" data-m="val">Validate</button><button data-m="gen">Infer schema</button></div></div>
+    <label class="lbl">JSON data</label>
+    <textarea id="jsc-data" spellcheck="false" style="min-height:120px">{"id":42,"email":"ada@example.com","tags":["a","b"],"age":-3}</textarea>
+    <div id="jsc-sbox"><label class="lbl">Schema</label>
+    <textarea id="jsc-schema" spellcheck="false" style="min-height:150px">{"type":"object","required":["id","email","name"],"properties":{"id":{"type":"integer"},"email":{"type":"string","format":"email"},"tags":{"type":"array","items":{"type":"string"},"uniqueItems":true},"age":{"type":"integer","minimum":0}},"additionalProperties":false}</textarea></div>
+    <label class="lbl" for="jsc-out">Result ${cpyBtn('#jsc-out')}</label>
+    <textarea id="jsc-out" readonly style="min-height:150px"></textarea>
+    <div class="err" id="jsc-err"></div>`,
+  wire(){
+    const run = () => {
+      const mode = segVal('#js-mode', 'm'); $('#jsc-sbox').style.display = mode === 'gen' ? 'none' : '';
+      $('#jsc-err').textContent = ''; $('#jsc-out').value = '';
+      let data, schema;
+      try { data = JSON.parse($('#jsc-data').value); } catch (e){ $('#jsc-err').textContent = 'Data: ' + e.message; return; }
+      if (mode === 'gen'){ $('#jsc-out').value = JSON.stringify({ $schema:'https://json-schema.org/draft/2020-12/schema', ...schemaInfer(data) }, null, 2); return; }
+      try { schema = JSON.parse($('#jsc-schema').value); } catch (e){ $('#jsc-err').textContent = 'Schema: ' + e.message; return; }
+      try {
+        const errs = schemaValidate(data, schema, schema);
+        $('#jsc-out').value = errs.length ? `✗ ${errs.length} error${errs.length > 1 ? 's' : ''}\n\n` + errs.map(([p, m]) => `${p} ${m}`).join('\n') : '✓ valid';
+      } catch (e){ $('#jsc-err').textContent = e.message; }
+    };
+    wireSeg('#js-mode', 'm', run); onAny(['jsc-data','jsc-schema'], run);
+  }
+});
+
+/* ── CSV / JSON → SQL ──────────────────────────────────────── */
+function sqlIdent(s, d){ const q = d === 'mysql' ? '`' : d === 'mssql' ? ['[', ']'] : '"'; return Array.isArray(q) ? q[0] + s.replace(/]/g, ']]') + q[1] : q + s.split(q).join(q + q) + q; }
+function sqlLit(v){
+  if (v === null || v === undefined || v === '') return 'NULL';
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  if (typeof v === 'number') return String(v);
+  if (typeof v === 'object') v = JSON.stringify(v);
+  return "'" + String(v).replace(/'/g, "''") + "'";
+}
+function sqlInferType(vals, d){
+  const xs = vals.filter(v => v !== null && v !== undefined && v !== '');
+  if (!xs.length) return 'TEXT';
+  if (xs.every(v => typeof v === 'boolean' || /^(true|false)$/i.test(v))) return d === 'mssql' ? 'BIT' : 'BOOLEAN';
+  if (xs.every(v => /^-?\d+$/.test(String(v)))) return xs.some(v => Math.abs(+v) > 2147483647) ? 'BIGINT' : 'INTEGER';
+  if (xs.every(v => /^-?\d*\.?\d+(e[+-]?\d+)?$/i.test(String(v)))) return d === 'postgres' ? 'NUMERIC' : 'DECIMAL(18,6)';
+  if (xs.every(v => /^\d{4}-\d{2}-\d{2}$/.test(v))) return 'DATE';
+  if (xs.every(v => /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(v))) return d === 'postgres' ? 'TIMESTAMPTZ' : d === 'mssql' ? 'DATETIME2' : 'TIMESTAMP';
+  const n = Math.max(...xs.map(v => String(typeof v === 'object' ? JSON.stringify(v) : v).length));
+  return n <= 255 ? `VARCHAR(${Math.max(16, 2 ** Math.ceil(Math.log2(n)))})` : 'TEXT';
+}
+tool({
+  id:'sqlgen', name:'Data → SQL', group:'Code',
+  blurb:'Turn CSV or a JSON array into CREATE TABLE and batched INSERT statements with inferred column types — or a list of values into a ready IN (…) clause.',
+  html: `
+    <div class="row">
+      <div class="seg" id="sg-mode"><button class="on" data-m="ins">INSERT</button><button data-m="in">IN clause</button></div>
+      <label class="check">dialect <select id="sg-d"><option value="postgres">PostgreSQL</option><option value="mysql">MySQL</option><option value="sqlite">SQLite</option><option value="mssql">SQL Server</option></select></label>
+      <label class="check">table <input id="sg-t" value="people" style="width:8rem"></label>
+      <label class="check">rows per INSERT <input id="sg-b" type="number" min="1" value="100" style="width:4.5rem"></label>
+      <label class="check"><input type="checkbox" id="sg-c" checked> CREATE TABLE</label>
+    </div>
+    <label class="lbl">CSV, JSON array, or one value per line</label>
+    <textarea id="sg-in" spellcheck="false" style="min-height:150px">id,name,email,joined,score
+1,Ada Lovelace,ada@example.com,2024-03-01,98.5
+2,Alan O'Brien,alan@example.com,2024-04-12,
+3,Grace Hopper,grace@example.com,2024-05-20,87</textarea>
+    <label class="lbl" for="sg-out">SQL ${cpyBtn('#sg-out')}</label>
+    <textarea id="sg-out" readonly style="min-height:170px"></textarea>
+    <div class="err" id="sg-err"></div>`,
+  wire(){
+    const run = () => {
+      $('#sg-err').textContent = ''; $('#sg-out').value = '';
+      const v = $('#sg-in').value.trim(), d = $('#sg-d').value; if (!v) return;
+      if (segVal('#sg-mode', 'm') === 'in'){
+        let items; try { const j = JSON.parse(v); items = Array.isArray(j) ? j : null; } catch {}
+        items = items || v.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+        const uniq = [...new Set(items.map(x => typeof x === 'object' ? JSON.stringify(x) : String(x)))];
+        const allNum = uniq.every(x => /^-?\d+(\.\d+)?$/.test(x));
+        $('#sg-out').value = `IN (${uniq.map(x => allNum ? x : sqlLit(x)).join(', ')})`; return;
+      }
+      let cols, rows;
+      try {
+        if (/^\s*[[{]/.test(v)){
+          let j = JSON.parse(v); if (!Array.isArray(j)) j = [j];
+          cols = [...new Set(j.flatMap(o => Object.keys(o || {})))]; rows = j.map(o => cols.map(c => o?.[c] ?? null));
+        } else { const r = csvRows(v); cols = r[0].map(s => s.trim()); rows = r.slice(1).map(x => cols.map((_, i) => x[i] ?? '')); }
+      } catch (e){ $('#sg-err').textContent = e.message; return; }
+      if (!cols.length){ $('#sg-err').textContent = 'No columns found'; return; }
+      const types = cols.map((_, i) => sqlInferType(rows.map(r => r[i]), d));
+      const t = sqlIdent($('#sg-t').value.trim() || 'my_table', d), out = [];
+      if ($('#sg-c').checked) out.push(`CREATE TABLE ${t} (\n${cols.map((c, i) => `  ${sqlIdent(c, d)} ${types[i]}`).join(',\n')}\n);\n`);
+      const lit = (x, i) => { if (x === '' || x === null) return 'NULL';
+        if (/INT|DECIMAL|NUMERIC/.test(types[i]) && /^-?[\d.eE+-]+$/.test(String(x))) return String(x);
+        if (/BOOL|BIT/.test(types[i])){ const b = String(x).toLowerCase() === 'true'; return d === 'mssql' || d === 'sqlite' ? (b ? '1' : '0') : (b ? 'TRUE' : 'FALSE'); }
+        return sqlLit(x); };
+      const n = Math.max(1, +$('#sg-b').value || 100);
+      for (let i = 0; i < rows.length; i += n){
+        out.push(`INSERT INTO ${t} (${cols.map(c => sqlIdent(c, d)).join(', ')}) VALUES\n${rows.slice(i, i + n).map(r => '  (' + r.map(lit).join(', ') + ')').join(',\n')};`);
+      }
+      $('#sg-out').value = out.join('\n');
+    };
+    wireSeg('#sg-mode', 'm', run); onAny(['sg-in','sg-d','sg-t','sg-b','sg-c'], run);
+  }
+});
+
+/* ── semver ────────────────────────────────────────────────── */
+const SEMVER_RE = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
+function semverParse(s){ const m = String(s).trim().match(SEMVER_RE); if (!m) return null;
+  return { major:+m[1], minor:+m[2], patch:+m[3], pre: m[4] ? m[4].split('.') : [], build: m[5] || '' }; }
+const semverStr = v => `${v.major}.${v.minor}.${v.patch}${v.pre.length ? '-' + v.pre.join('.') : ''}`;
+function semverCmp(a, b){
+  for (const k of ['major','minor','patch']) if (a[k] !== b[k]) return a[k] < b[k] ? -1 : 1;
+  if (!a.pre.length || !b.pre.length) return a.pre.length === b.pre.length ? 0 : a.pre.length ? -1 : 1;
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++){
+    const x = a.pre[i], y = b.pre[i];
+    if (x === undefined) return -1; if (y === undefined) return 1;
+    const nx = /^\d+$/.test(x), ny = /^\d+$/.test(y);
+    if (nx && ny){ if (+x !== +y) return +x < +y ? -1 : 1; }
+    else if (nx !== ny) return nx ? -1 : 1;
+    else if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+/* node-semver range grammar: ||, hyphen ranges, ^, ~, x-ranges and comparators.
+   Prereleases only satisfy a range whose comparators name the same [maj,min,pat]. */
+function semverRange(range){
+  const partial = s => { const m = s.trim().replace(/^v/, '').match(/^(\d+|[xX*])?(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/);
+    if (!m) throw new Error(`Bad version "${s}"`); const w = x => x === undefined || /^[xX*]$/.test(x) ? null : +x;
+    return { M:w(m[1]), m:w(m[2]), p:w(m[3]), pre: m[4] ? m[4].split('.') : [] }; };
+  const V = (a, b, c, pre=[]) => ({ major:a, minor:b, patch:c, pre });
+  const comps = set => {
+    set = set.trim().replace(/\s*-\s+/, ' - ');
+    const h = set.match(/^(\S+)\s+-\s+(\S+)$/);
+    if (h){ const a = partial(h[1]), b = partial(h[2]);
+      const lo = ['>=', V(a.M ?? 0, a.m ?? 0, a.p ?? 0, a.pre)];
+      const hi = b.M === null ? null : b.m === null ? ['<', V(b.M + 1, 0, 0)] : b.p === null ? ['<', V(b.M, b.m + 1, 0)] : ['<=', V(b.M, b.m, b.p, b.pre)];
+      return hi ? [lo, hi] : [lo]; }
+    const out = [];
+    for (let tok of set.replace(/([<>=~^]+)\s+/g, '$1').split(/\s+/).filter(Boolean)){
+      const op = (tok.match(/^(\^|~>?|>=|<=|>|<|=)?/)[0]) || ''; const p = partial(tok.slice(op.length));
+      if (op === '^'){
+        const lo = V(p.M ?? 0, p.m ?? 0, p.p ?? 0, p.pre);
+        const hi = p.M === null ? null : p.M > 0 || p.m === null ? V(p.M + 1, 0, 0) : p.m > 0 || p.p === null ? V(0, p.m + 1, 0) : V(0, 0, p.p + 1);
+        out.push(['>=', lo]); if (hi) out.push(['<', hi]);
+      } else if (op === '~' || op === '~>'){
+        out.push(['>=', V(p.M ?? 0, p.m ?? 0, p.p ?? 0, p.pre)]);
+        if (p.M !== null) out.push(['<', p.m === null ? V(p.M + 1, 0, 0) : V(p.M, p.m + 1, 0)]);
+      } else if (p.M === null){ if (op === '<' || op === '>') out.push(['<', V(0, 0, 0)]); }
+      else if (p.m === null || p.p === null){
+        const lo = V(p.M, p.m ?? 0, 0), hi = p.m === null ? V(p.M + 1, 0, 0) : V(p.M, p.m + 1, 0);
+        if (op === '' || op === '='){ out.push(['>=', lo], ['<', hi]); }
+        else if (op === '>') out.push(['>=', hi]); else if (op === '>=') out.push(['>=', lo]);
+        else if (op === '<') out.push(['<', lo]); else if (op === '<=') out.push(['<', hi]);
+      } else out.push([op || '=', V(p.M, p.m, p.p, p.pre)]);
+    }
+    return out;
+  };
+  return range.split('||').map(comps);
+}
+function semverSatisfies(ver, range){
+  const v = typeof ver === 'string' ? semverParse(ver) : ver; if (!v) return false;
+  return semverRange(range).some(set => {
+    const ok = set.every(([op, c]) => { const r = semverCmp(v, c);
+      return op === '>=' ? r >= 0 : op === '<=' ? r <= 0 : op === '>' ? r > 0 : op === '<' ? r < 0 : r === 0; });
+    if (!ok || !v.pre.length) return ok;
+    return set.some(([, c]) => c.pre.length && c.major === v.major && c.minor === v.minor && c.patch === v.patch);
+  });
+}
+function semverBump(v, kind, id){
+  const n = { ...v, pre:[...v.pre] };
+  if (kind === 'major'){ if (!(n.pre.length && !n.minor && !n.patch)) n.major++; n.minor = 0; n.patch = 0; n.pre = []; }
+  else if (kind === 'minor'){ if (!(n.pre.length && !n.patch)) n.minor++; n.patch = 0; n.pre = []; }
+  else if (kind === 'patch'){ if (!n.pre.length) n.patch++; n.pre = []; }
+  else if (kind === 'prerelease'){
+    if (!n.pre.length){ n.patch++; n.pre = id ? [id, '0'] : ['0']; }
+    else { const i = n.pre.findLastIndex(x => /^\d+$/.test(x));
+      if (id && n.pre[0] !== id) n.pre = [id, '0']; else if (i < 0) n.pre.push('0'); else n.pre[i] = String(+n.pre[i] + 1); }
+  }
+  return semverStr(n);
+}
+tool({
+  id:'semver', name:'Semver', group:'Code',
+  blurb:'Parse a semantic version, see what each bump produces, test it against npm-style ranges (^, ~, x, hyphen, ||), and sort a list of versions correctly.',
+  html: `
+    <div class="row">
+      <label class="check">version <input id="sv-v" value="1.4.2-beta.3" style="width:11rem"></label>
+      <label class="check">range <input id="sv-r" value="^1.3.0 || 2.x" style="width:12rem"></label>
+      <label class="check">pre-id <input id="sv-id" value="beta" style="width:5rem"></label>
+    </div>
+    <div class="outs">
+      ${outRow('Parsed','sv-p')}
+      ${outRow('Satisfies range','sv-s')}
+      ${outRow('Next major','sv-M')}
+      ${outRow('Next minor','sv-m')}
+      ${outRow('Next patch','sv-pp')}
+      ${outRow('Next prerelease','sv-pr')}
+    </div>
+    <label class="lbl">Versions to sort (one per line)</label>
+    <textarea id="sv-list" spellcheck="false" style="min-height:110px">1.10.0
+1.2.0
+1.2.0-rc.1
+1.2.0-alpha
+1.2.0-alpha.10
+1.2.0-alpha.2
+2.0.0</textarea>
+    <label class="lbl" for="sv-sorted">Sorted (ascending) ${cpyBtn('#sv-sorted')}</label>
+    <textarea id="sv-sorted" readonly style="min-height:110px"></textarea>`,
+  wire(){
+    const run = () => {
+      const v = semverParse($('#sv-v').value), set = (id, t) => $('#' + id).textContent = t;
+      if (!v){ ['sv-p','sv-s','sv-M','sv-m','sv-pp','sv-pr'].forEach(id => set(id, '—')); set('sv-p', 'not a valid semver'); }
+      else {
+        set('sv-p', `major ${v.major} · minor ${v.minor} · patch ${v.patch}${v.pre.length ? ' · pre ' + v.pre.join('.') : ''}${v.build ? ' · build ' + v.build : ''}`);
+        try { set('sv-s', $('#sv-r').value.trim() ? (semverSatisfies(v, $('#sv-r').value) ? '✓ yes' : '✗ no') : '—'); } catch (e){ set('sv-s', e.message); }
+        set('sv-M', semverBump(v, 'major')); set('sv-m', semverBump(v, 'minor')); set('sv-pp', semverBump(v, 'patch'));
+        set('sv-pr', semverBump(v, 'prerelease', $('#sv-id').value.trim()));
+      }
+      const lines = $('#sv-list').value.split('\n').map(s => s.trim()).filter(Boolean);
+      const good = lines.map(s => [s, semverParse(s)]).filter(x => x[1]).sort((a, b) => semverCmp(a[1], b[1])).map(x => x[0]);
+      const bad = lines.filter(s => !semverParse(s));
+      $('#sv-sorted').value = good.join('\n') + (bad.length ? '\n\n# not semver:\n' + bad.join('\n') : '');
+    };
+    onAny(['sv-v','sv-r','sv-id','sv-list'], run);
+  }
+});
+
+/* ── .gitignore generator ──────────────────────────────────── */
+const GITIGNORE = {
+  'Node': 'node_modules/\nnpm-debug.log*\nyarn-debug.log*\nyarn-error.log*\npnpm-debug.log*\n.npm/\n.yarn/*\n!.yarn/releases\n.pnp.*\ndist/\nbuild/\ncoverage/\n.nyc_output/\n.next/\n.nuxt/\n.cache/\n.parcel-cache/\n.turbo/\n*.tsbuildinfo\n.env\n.env.*\n!.env.example',
+  'Python': '__pycache__/\n*.py[cod]\n*$py.class\n*.so\n.Python\nbuild/\ndist/\n*.egg-info/\n.eggs/\n.venv/\nvenv/\nenv/\n.pytest_cache/\n.mypy_cache/\n.ruff_cache/\n.tox/\n.coverage\nhtmlcov/\n.ipynb_checkpoints/\n.env',
+  'Java': '*.class\n*.jar\n*.war\n*.ear\n*.log\nhs_err_pid*\ntarget/\n.gradle/\nbuild/\n!gradle/wrapper/gradle-wrapper.jar\nout/',
+  'Go': '*.exe\n*.exe~\n*.dll\n*.so\n*.dylib\n*.test\n*.out\ngo.work\ngo.work.sum\nvendor/\nbin/',
+  'Rust': 'target/\n**/*.rs.bk\n*.pdb',
+  'Ruby': '*.gem\n.bundle/\nvendor/bundle/\nlog/*\ntmp/*\n.byebug_history\ncoverage/\n.env',
+  'PHP': 'vendor/\ncomposer.phar\n.phpunit.result.cache\n.env\nstorage/*.key\nbootstrap/cache/*',
+  '.NET': 'bin/\nobj/\n*.user\n*.suo\n*.userprefs\n.vs/\n*.nupkg\nTestResults/\n[Dd]ebug/\n[Rr]elease/',
+  'C / C++': '*.o\n*.obj\n*.a\n*.lib\n*.so\n*.dylib\n*.dll\n*.exe\n*.out\nbuild/\ncmake-build-*/\nCMakeFiles/\nCMakeCache.txt\ncompile_commands.json',
+  'Swift / Xcode': 'xcuserdata/\n*.xcscmblueprint\n*.xccheckout\nDerivedData/\n.build/\n*.ipa\n*.dSYM.zip\n*.dSYM\nPods/\nCarthage/Build/\n.swiftpm/',
+  'Android': '*.apk\n*.aab\n*.ap_\n.gradle/\nlocal.properties\n.externalNativeBuild/\n.cxx/\ncaptures/\n*.jks\n*.keystore\nbuild/',
+  'Flutter / Dart': '.dart_tool/\n.packages\n.pub-cache/\n.pub/\nbuild/\n.flutter-plugins\n.flutter-plugins-dependencies',
+  'Terraform': '.terraform/\n*.tfstate\n*.tfstate.*\ncrash.log\ncrash.*.log\n*.tfvars\n*.tfvars.json\noverride.tf\noverride.tf.json\n.terraformrc\nterraform.rc',
+  'Unity': '/[Ll]ibrary/\n/[Tt]emp/\n/[Oo]bj/\n/[Bb]uild/\n/[Bb]uilds/\n/[Ll]ogs/\n/[Uu]ser[Ss]ettings/\n*.csproj\n*.sln\n*.pidb\n*.apk',
+  'Jekyll / Hugo': '_site/\n.sass-cache/\n.jekyll-cache/\n.jekyll-metadata\npublic/\nresources/_gen/\n.hugo_build.lock',
+  'macOS': '.DS_Store\n.AppleDouble\n.LSOverride\n._*\n.Spotlight-V100\n.Trashes\n.fseventsd',
+  'Windows': 'Thumbs.db\nThumbs.db:encryptable\nehthumbs.db\nDesktop.ini\n$RECYCLE.BIN/\n*.lnk',
+  'Linux': '*~\n.fuse_hidden*\n.directory\n.Trash-*\n.nfs*',
+  'VS Code': '.vscode/*\n!.vscode/settings.json\n!.vscode/tasks.json\n!.vscode/launch.json\n!.vscode/extensions.json\n*.code-workspace\n.history/',
+  'JetBrains': '.idea/\n*.iml\n*.iws\n*.ipr\nout/',
+  'Vim / Emacs': '[._]*.s[a-v][a-z]\n[._]*.sw[a-p]\nSession.vim\n*~\n\\#*\\#\n.\\#*',
+  'Logs & env': '*.log\nlogs/\n*.pid\n.env\n.env.local\n.env.*.local\n*.pem\n*.key',
+};
+tool({
+  id:'gitignore', name:'.gitignore generator', group:'Code',
+  blurb:'Tick your languages, frameworks, editors and operating systems and get one combined .gitignore — sectioned, with duplicate patterns removed.',
+  html: `
+    <label class="lbl">Include</label>
+    <div class="chips" id="gi-pick">${Object.keys(GITIGNORE).map(k => `<label class="check"><input type="checkbox" value="${esc(k)}"${['Node','macOS','VS Code','Logs & env'].includes(k) ? ' checked' : ''}> ${esc(k)}</label>`).join('')}</div>
+    <label class="lbl">Extra patterns</label>
+    <textarea id="gi-extra" spellcheck="false" style="min-height:60px" placeholder="/scratch&#10;*.local.json"></textarea>
+    <div class="row"><button class="ghost" id="gi-dl">Download .gitignore</button></div>
+    <label class="lbl" for="gi-out">.gitignore ${cpyBtn('#gi-out')}</label>
+    <textarea id="gi-out" readonly style="min-height:200px"></textarea>`,
+  wire(){
+    const run = () => {
+      const seen = new Set(), parts = [];
+      const add = (title, body) => { const lines = body.split('\n').filter(l => l.trim() && !seen.has(l)); lines.forEach(l => seen.add(l)); if (lines.length) parts.push(`# ── ${title} ──\n${lines.join('\n')}`); };
+      $$('#gi-pick input:checked').forEach(i => add(i.value, GITIGNORE[i.value]));
+      if ($('#gi-extra').value.trim()) add('Project', $('#gi-extra').value);
+      $('#gi-out').value = parts.join('\n\n') + (parts.length ? '\n' : '');
+    };
+    $('#gi-pick').addEventListener('change', run); onAny(['gi-extra'], run);
+    $('#gi-dl').addEventListener('click', () => saveBlob(new Blob([$('#gi-out').value], { type:'text/plain' }), '.gitignore'));
+  }
+});
+
+/* ── conventional commit + branch name ─────────────────────── */
+tool({
+  id:'commit', name:'Commit message', group:'Code',
+  blurb:'Build a Conventional Commits message (type, scope, breaking change, body, footers) and a matching branch name — with the subject-length rules checked as you type.',
+  html: `
+    <div class="row">
+      <label class="check">type <select id="cm-type">${[['feat','new feature'],['fix','bug fix'],['docs','documentation'],['style','formatting'],['refactor','refactor'],['perf','performance'],['test','tests'],['build','build system'],['ci','CI'],['chore','chore'],['revert','revert']].map(([t, d]) => `<option value="${t}">${t} — ${d}</option>`).join('')}</select></label>
+      <label class="check">scope <input id="cm-scope" placeholder="api" style="width:7rem"></label>
+      <label class="check">ticket <input id="cm-tk" placeholder="PT-123" style="width:6rem"></label>
+      <label class="check"><input type="checkbox" id="cm-brk"> breaking change</label>
+    </div>
+    <label class="lbl">Summary</label>
+    <input id="cm-sub" type="text" value="add dark mode toggle to settings page">
+    <label class="lbl">Body (why, not what)</label>
+    <textarea id="cm-body" style="min-height:70px" placeholder="Explain the motivation…"></textarea>
+    <label class="lbl">Breaking change / footers</label>
+    <textarea id="cm-foot" style="min-height:50px" placeholder="Closes #42"></textarea>
+    <label class="lbl" for="cm-out">Commit message ${cpyBtn('#cm-out')}</label>
+    <textarea id="cm-out" readonly style="min-height:110px"></textarea>
+    <div class="outs">${outRow('Branch name','cm-br')}${outRow('git command','cm-cmd')}</div>
+    <div class="err" id="cm-warn"></div>`,
+  wire(){
+    const run = () => {
+      const type = $('#cm-type').value, scope = $('#cm-scope').value.trim(), brk = $('#cm-brk').checked;
+      let sub = $('#cm-sub').value.trim().replace(/\.$/, ''); sub = sub.charAt(0).toLowerCase() + sub.slice(1);
+      const head = `${type}${scope ? `(${scope})` : ''}${brk ? '!' : ''}: ${sub}`;
+      const foot = $('#cm-foot').value.trim(), body = $('#cm-body').value.trim(), tk = $('#cm-tk').value.trim();
+      const fl = [];
+      if (brk && !/^BREAKING CHANGE:/m.test(foot)){ const [first, ...rest] = foot ? foot.split('\n') : ['describe the migration']; fl.push('BREAKING CHANGE: ' + first, ...rest); }
+      else if (foot) fl.push(foot);
+      if (tk) fl.push('Refs: ' + tk);
+      const footers = fl.join('\n');
+      const wrap = s => s.split('\n').map(l => { const o = []; let cur = ''; for (const w of l.split(' ')){ if ((cur + ' ' + w).trim().length > 72 && cur){ o.push(cur); cur = w; } else cur = (cur ? cur + ' ' : '') + w; } o.push(cur); return o.join('\n'); }).join('\n');
+      const msg = [head, body && wrap(body), footers].filter(Boolean).join('\n\n');
+      $('#cm-out').value = msg;
+      const slug = sub.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').split('-').slice(0, 6).join('-');
+      const br = `${type}/${tk ? tk.toLowerCase() + '-' : ''}${scope ? scope.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' : ''}${slug}`.replace(/-+$/, '');
+      $('#cm-br').textContent = br;
+      $('#cm-cmd').textContent = `git commit -m ${shq(head)}` + (body || footers ? ` -m ${shq([body && wrap(body), footers].filter(Boolean).join('\n\n'))}` : '');
+      const w = [];
+      if (!sub) w.push('Summary is empty.');
+      if (head.length > 72) w.push(`Header is ${head.length} characters — keep it under 72 (50 is the classic target).`);
+      if (/^(added|fixed|updated|changed|removed)\b/i.test(sub)) w.push('Use the imperative mood: “add”, not “added”.');
+      $('#cm-warn').textContent = w.join(' ');
+    };
+    onAny(['cm-type','cm-scope','cm-tk','cm-brk','cm-sub','cm-body','cm-foot'], run);
+  }
+});
+
+/* ── GitHub URL parser ─────────────────────────────────────── */
+function ghParse(u){
+  u = u.trim().replace(/\.git$/, '').replace(/\/$/, '');
+  let m;
+  if ((m = u.match(/^git@github\.com:([^/]+)\/([^/]+)$/))) return { owner:m[1], repo:m[2], kind:'repo' };
+  if ((m = u.match(/^(?:https?:\/\/)?raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/(?:refs\/heads\/)?([^/]+)\/(.+)$/))) return { owner:m[1], repo:m[2], ref:m[3], path:m[4], kind:'file' };
+  if ((m = u.match(/^(?:https?:\/\/)?gist\.github\.com\/([^/]+)\/([0-9a-f]+)/i))) return { owner:m[1], gist:m[2], kind:'gist' };
+  if ((m = u.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/]+)\/([^/#?]+)(?:\/(blob|tree|commit|pull|issues|releases\/tag|compare)\/([^#?]+))?(?:#L(\d+)(?:-L(\d+))?)?/))){
+    const r = { owner:m[1], repo:m[2], kind:'repo' };
+    if (m[3] === 'blob' || m[3] === 'tree'){ const [ref, ...p] = m[4].split('/'); Object.assign(r, { kind: m[3] === 'blob' ? 'file' : 'dir', ref, path:p.join('/') }); if (m[5]) r.lines = m[6] ? `${m[5]}–${m[6]}` : m[5]; }
+    else if (m[3] === 'commit') Object.assign(r, { kind:'commit', sha:m[4] });
+    else if (m[3] === 'pull') Object.assign(r, { kind:'pull request', number:m[4].split('/')[0] });
+    else if (m[3] === 'issues') Object.assign(r, { kind:'issue', number:m[4].split('/')[0] });
+    else if (m[3] === 'releases/tag') Object.assign(r, { kind:'release', ref:m[4] });
+    else if (m[3] === 'compare') Object.assign(r, { kind:'compare', range:m[4] });
+    return r;
+  }
+  return null;
+}
+tool({
+  id:'ghurl', name:'GitHub URL parser', group:'Code',
+  blurb:'Paste any GitHub link — repo, file, folder, commit, PR, raw or SSH clone URL — and get owner, repo, ref and path plus every derived URL: raw, blob, clone, API and jsDelivr CDN.',
+  html: `
+    <label class="lbl">GitHub URL</label>
+    <input id="gh-in" type="text" value="https://github.com/torvalds/linux/blob/master/kernel/fork.c#L120-L140">
+    <div class="err" id="gh-err"></div>
+    <div class="outs" id="gh-out"></div>`,
+  wire(){
+    const run = () => {
+      $('#gh-err').textContent = ''; const r = ghParse($('#gh-in').value), box = $('#gh-out');
+      if (!r){ box.innerHTML = ''; if ($('#gh-in').value.trim()) $('#gh-err').textContent = 'Not a recognisable GitHub URL'; return; }
+      const rows = [['Kind', r.kind], ['Owner', r.owner]];
+      if (r.gist) rows.push(['Gist id', r.gist], ['Clone', `https://gist.github.com/${r.gist}.git`]);
+      else {
+        const base = `https://github.com/${r.owner}/${r.repo}`;
+        rows.push(['Repository', r.repo]);
+        if (r.ref) rows.push(['Ref', r.ref]); if (r.path) rows.push(['Path', r.path]); if (r.lines) rows.push(['Lines', r.lines]);
+        if (r.sha) rows.push(['Commit', r.sha]); if (r.number) rows.push(['Number', '#' + r.number]); if (r.range) rows.push(['Range', r.range]);
+        rows.push(['Web', base], ['HTTPS clone', base + '.git'], ['SSH clone', `git@github.com:${r.owner}/${r.repo}.git`]);
+        if (r.kind === 'file'){
+          rows.push(['Blob', `${base}/blob/${r.ref}/${r.path}`], ['Raw', `https://raw.githubusercontent.com/${r.owner}/${r.repo}/${r.ref}/${r.path}`],
+            ['jsDelivr', `https://cdn.jsdelivr.net/gh/${r.owner}/${r.repo}@${r.ref}/${r.path}`], ['API contents', `https://api.github.com/repos/${r.owner}/${r.repo}/contents/${r.path}?ref=${r.ref}`]);
+        } else if (r.kind === 'dir') rows.push(['API contents', `https://api.github.com/repos/${r.owner}/${r.repo}/contents/${r.path}?ref=${r.ref}`]);
+        else if (r.kind === 'pull request') rows.push(['Diff', `${base}/pull/${r.number}.diff`], ['Patch', `${base}/pull/${r.number}.patch`], ['Checkout', `gh pr checkout ${r.number} -R ${r.owner}/${r.repo}`]);
+        else if (r.kind === 'commit') rows.push(['Patch', `${base}/commit/${r.sha}.patch`]);
+        rows.push(['API repo', `https://api.github.com/repos/${r.owner}/${r.repo}`], ['Archive (zip)', `${base}/archive/${r.ref ? 'refs/heads/' + r.ref : 'HEAD'}.zip`]);
+      }
+      box.innerHTML = rows.map(([k, v], i) => `<div class="out"><span class="k">${esc(k)}</span><span class="v" id="gh-v${i}">${esc(v)}</span>${cpyBtn('#gh-v' + i)}</div>`).join('');
+    };
+    onAny(['gh-in'], run);
+  }
+});
+
+/* ── regex escape + glob → regex ───────────────────────────── */
+const reEscape = s => s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
+function globToRe(g){
+  let re = '', i = 0, inClass = false;
+  while (i < g.length){
+    const c = g[i];
+    if (inClass){ if (c === ']'){ inClass = false; re += ']'; } else re += c === '\\' ? '\\\\' : c; i++; continue; }
+    if (c === '*'){ if (g[i+1] === '*'){ const slash = g[i+2] === '/'; re += slash ? '(?:.*/)?' : '.*'; i += slash ? 3 : 2; } else { re += '[^/]*'; i++; } continue; }
+    if (c === '?'){ re += '[^/]'; i++; continue; }
+    if (c === '['){ inClass = true; re += '['; if (g[i+1] === '!'){ re += '^'; i++; } i++; continue; }
+    if (c === '{'){ const e = g.indexOf('}', i); if (e > 0){ re += '(?:' + g.slice(i + 1, e).split(',').map(reEscape).join('|') + ')'; i = e + 1; continue; } }
+    re += reEscape(c); i++;
+  }
+  return '^' + re + '$';
+}
+tool({
+  id:'rxesc', name:'Regex escape', group:'Code',
+  blurb:'Escape literal text for use inside a regular expression, or convert a shell glob (*, **, ?, [abc], {a,b}) into the equivalent anchored regex — then test it against sample paths.',
+  html: `
+    <div class="row"><div class="seg" id="rx-mode"><button class="on" data-m="esc">Escape literal</button><button data-m="glob">Glob → regex</button></div></div>
+    <label class="lbl">Input</label>
+    <input id="rx-in" type="text" value="price (USD): $4.99 [approx.]">
+    <label class="lbl" for="rx-out">Regex ${cpyBtn('#rx-out')}</label>
+    <input id="rx-out" type="text" readonly>
+    <div class="outs">${outRow('As JS literal','rx-js')}${outRow('In a JSON/Java string','rx-str')}</div>
+    <label class="lbl">Test strings (one per line)</label>
+    <textarea id="rx-t" spellcheck="false" style="min-height:90px">price (USD): $4.99 [approx.]
+price (USD): $4X99 [approx.]</textarea>
+    <div id="rx-res" class="difflist"></div>`,
+  wire(){
+    let mode = 'esc';
+    const run = () => {
+      const v = $('#rx-in').value; const re = mode === 'esc' ? reEscape(v) : globToRe(v);
+      $('#rx-out').value = re; $('#rx-js').textContent = '/' + re.replace(/(^|[^\\])\//g, '$1\\/') + '/'; $('#rx-str').textContent = JSON.stringify(re);
+      let r; try { r = new RegExp(mode === 'esc' ? re : re); } catch { r = null; }
+      $('#rx-res').innerHTML = $('#rx-t').value.split('\n').filter(Boolean).map(s => {
+        const ok = r && (mode === 'esc' ? s.includes(v) && r.test(s) : r.test(s));
+        return `<div class="df-${ok ? 'added' : 'removed'}"><b>${ok ? '✓' : '✗'}</b><code>${esc(s)}</code></div>`; }).join('');
+    };
+    wireSeg('#rx-mode', 'm', m => { mode = m; if (m === 'glob' && $('#rx-in').value.startsWith('price')){ $('#rx-in').value = 'src/**/*.{ts,tsx}'; $('#rx-t').value = 'src/app.ts\nsrc/ui/button/Button.tsx\nsrc/app.js\ntest/app.ts'; } run(); });
+    onAny(['rx-in','rx-t'], run);
+  }
+});
+
+/* ── HTML / CSS / JS playground ────────────────────────────── */
+tool({
+  id:'playground', name:'Web playground', group:'Code',
+  blurb:'HTML, CSS and JavaScript side by side with a live, sandboxed preview and a captured console. Runs entirely offline — nothing is uploaded or saved anywhere but this browser.',
+  html: `
+    <div class="row">
+      <label class="check"><input type="checkbox" id="pg-auto" checked> auto-run</label>
+      <button class="act" id="pg-run">Run</button>
+      <button class="ghost" id="pg-dl">Download .html</button>
+    </div>
+    <div class="split3">
+      <div><label class="lbl">HTML</label><textarea id="pg-h" spellcheck="false" style="min-height:150px"><h1>Hello</h1>
+<button id="b">Click me</button></textarea></div>
+      <div><label class="lbl">CSS</label><textarea id="pg-c" spellcheck="false" style="min-height:150px">body{font-family:system-ui;padding:1rem}
+h1{color:#5a5fd4}</textarea></div>
+      <div><label class="lbl">JavaScript</label><textarea id="pg-j" spellcheck="false" style="min-height:150px">let n = 0;
+document.getElementById('b').onclick = () => console.log('clicked', ++n);</textarea></div>
+    </div>
+    <label class="lbl">Preview</label>
+    <iframe id="pg-frame" sandbox="allow-scripts allow-modals" title="Playground preview" style="width:100%;height:280px;border:1px solid var(--border);border-radius:var(--radius);background:#fff"></iframe>
+    <label class="lbl">Console</label>
+    <pre id="pg-con" class="console"></pre>`,
+  wire(){
+    const doc = () => `<!doctype html><html><head><meta charset="utf-8"><style>${$('#pg-c').value}</style><script>
+(()=>{const send=(level,args)=>parent.postMessage({__pg:1,level,args:args.map(a=>{try{return typeof a==='object'?JSON.stringify(a):String(a)}catch{return String(a)}})},'*');
+['log','info','warn','error'].forEach(k=>{const o=console[k];console[k]=(...a)=>{send(k,a);o.apply(console,a)}});
+addEventListener('error',e=>send('error',[e.message+' (line '+e.lineno+')']));
+addEventListener('unhandledrejection',e=>send('error',['Unhandled rejection: '+(e.reason&&e.reason.message||e.reason)]));})();
+<\/script></head><body>${$('#pg-h').value}<script>${$('#pg-j').value.replace(/<\/script/gi, '<\\/script')}<\/script></body></html>`;
+    const con = $('#pg-con');
+    const run = () => { con.textContent = ''; $('#pg-frame').srcdoc = doc(); };
+    addEventListener('message', e => {
+      if (e.source !== $('#pg-frame').contentWindow || !e.data || !e.data.__pg) return;
+      const line = document.createElement('div'); line.className = 'c-' + e.data.level; line.textContent = e.data.args.join(' ');
+      con.appendChild(line); con.scrollTop = con.scrollHeight;
+    });
+    let t; const auto = () => { if ($('#pg-auto').checked){ clearTimeout(t); t = setTimeout(run, 500); } };
+    ['pg-h','pg-c','pg-j'].forEach(id => $('#' + id).addEventListener('input', auto));
+    $('#pg-run').addEventListener('click', run);
+    $('#pg-dl').addEventListener('click', () => saveBlob(new Blob([`<!doctype html>\n<html><head><meta charset="utf-8"><style>\n${$('#pg-c').value}\n</style></head>\n<body>\n${$('#pg-h').value}\n<script>\n${$('#pg-j').value}\n<\/script>\n</body></html>\n`], { type:'text/html' }), 'playground.html'));
+    run();
+  }
+});
+
+/* ── code to image ─────────────────────────────────────────── */
+const CODE_KW = {
+  js: 'await async break case catch class const continue debugger default delete do else export extends false finally for from function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while yield',
+  py: 'and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield self',
+  go: 'break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var nil true false',
+  rust: 'as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while',
+  sql: 'select from where and or not insert into values update set delete create table alter drop index join left right inner outer on group by order having limit offset as distinct union all null is in like between case when then else end primary key references',
+  sh: 'if then else elif fi for while do done case esac in function return export local echo cd exit',
+  css: '', json: 'true false null', html: '',
+};
+function codeTokens(src, lang){
+  const kw = new Set(CODE_KW[lang].split(' ').filter(Boolean)), ci = lang === 'sql';
+  const cmt = lang === 'py' || lang === 'sh' ? /#.*/y : lang === 'sql' ? /--.*|\/\*[\s\S]*?\*\//y : lang === 'html' ? /<!--[\s\S]*?-->/y : /\/\/.*|\/\*[\s\S]*?\*\//y;
+  const rules = [['c', cmt], ['s', /`(?:\\[\s\S]|[^`])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/y], ['n', /\b(?:0x[\da-f]+|\d[\d_]*\.?\d*(?:e[+-]?\d+)?)\b/iy],
+    ['t', lang === 'html' ? /<\/?[a-zA-Z][\w-]*|\/?>/y : /(?!)/y], ['a', lang === 'html' ? /\b[\w-]+(?==)/y : lang === 'css' ? /[\w-]+(?=\s*:)/y : /(?!)/y],
+    ['w', /[A-Za-z_$][\w$]*/y], ['x', /\s+|./y]];
+  const out = []; let i = 0;
+  while (i < src.length){
+    for (const [k, re] of rules){ re.lastIndex = i; const m = re.exec(src); if (!m || !m[0].length) continue;
+      let kind = k; if (k === 'w') kind = kw.has(ci ? m[0].toLowerCase() : m[0]) ? 'k' : src[i + m[0].length] === '(' ? 'f' : /^[A-Z]/.test(m[0]) ? 'y' : 'p';
+      out.push([kind, m[0]]); i += m[0].length; break; }
+  }
+  return out;
+}
+const CODE_THEMES = {
+  dusk:  { bg:['#1e1b4b','#4c1d95'], win:'#16141f', ink:'#e4e4f0', k:'#c792ea', s:'#c3e88d', n:'#f78c6c', c:'#6b6f8a', f:'#82aaff', y:'#ffcb6b', t:'#f07178', a:'#ffcb6b' },
+  ocean: { bg:['#0f2027','#2c5364'], win:'#0b1620', ink:'#d6e2ee', k:'#7fdbca', s:'#ecc48d', n:'#f78c6c', c:'#5f7e97', f:'#82aaff', y:'#addb67', t:'#7fdbca', a:'#addb67' },
+  paper: { bg:['#f5f0e6','#e8dcc8'], win:'#fffdf8', ink:'#383a42', k:'#a626a4', s:'#50a14f', n:'#986801', c:'#a0a1a7', f:'#4078f2', y:'#c18401', t:'#e45649', a:'#986801' },
+  mono:  { bg:['#d4d4d8','#a1a1aa'], win:'#18181b', ink:'#e4e4e7', k:'#fafafa', s:'#a1a1aa', n:'#d4d4d8', c:'#52525b', f:'#e4e4e7', y:'#fafafa', t:'#fafafa', a:'#a1a1aa' },
+};
+tool({
+  id:'codeimg', name:'Code to image', group:'Code',
+  blurb:'Render a snippet as a shareable PNG with syntax highlighting, a window frame and a gradient backdrop — for slides, docs and posts. Drawn locally on a canvas at 2× for crisp text.',
+  html: `
+    <div class="row">
+      <label class="check">language <select id="ci-lang"><option value="js">JavaScript / TS</option><option value="py">Python</option><option value="go">Go</option><option value="rust">Rust</option><option value="sql">SQL</option><option value="sh">Shell</option><option value="json">JSON</option><option value="css">CSS</option><option value="html">HTML</option></select></label>
+      <label class="check">theme <select id="ci-th">${Object.keys(CODE_THEMES).map(k => `<option>${k}</option>`).join('')}</select></label>
+      <label class="check">font <input id="ci-fs" type="number" min="10" max="28" value="15" style="width:4rem">px</label>
+      <label class="check">padding <input id="ci-pad" type="number" min="0" max="120" value="48" style="width:4.5rem">px</label>
+      <label class="check"><input type="checkbox" id="ci-win" checked> window</label>
+      <label class="check"><input type="checkbox" id="ci-ln"> line numbers</label>
+    </div>
+    <label class="lbl">Title</label><input id="ci-title" type="text" value="debounce.js">
+    <label class="lbl">Code</label>
+    <textarea id="ci-in" spellcheck="false" style="min-height:150px">// Wait until calls stop for \`ms\` before running fn
+export function debounce(fn, ms = 200) {
+  let t;
+  return (...args) => {
+    clearTimeout(t);
+    t = setTimeout(() => fn(...args), ms);
+  };
+}</textarea>
+    <div class="row"><button class="act" id="ci-dl">Download PNG</button><button class="ghost" id="ci-cp">Copy image</button><span class="hint" id="ci-msg"></span></div>
+    <div class="cv-wrap"><canvas id="ci-cv" style="max-width:100%"></canvas></div>`,
+  wire(){
+    const cv = $('#ci-cv'), ctx = cv.getContext('2d');
+    const draw = () => {
+      const th = CODE_THEMES[$('#ci-th').value], fs = Math.min(28, Math.max(10, +$('#ci-fs').value || 15)), pad = Math.max(0, +$('#ci-pad').value || 0);
+      const win = $('#ci-win').checked, ln = $('#ci-ln').checked, S = 2, lh = Math.round(fs * 1.55);
+      const src = $('#ci-in').value.replace(/\t/g, '  ').replace(/\s+$/, ''), lines = src.split('\n');
+      const font = `${fs}px ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
+      ctx.font = font; const cw = ctx.measureText('M').width;
+      const gut = ln ? (String(lines.length).length + 2) * cw : 0;
+      const inner = Math.max(...lines.map(l => l.length), 20) * cw + gut + 48, bar = win ? 40 : 16;
+      const W = Math.ceil(inner + pad * 2), H = Math.ceil(lines.length * lh + bar + 28 + pad * 2);
+      cv.width = W * S; cv.height = H * S; cv.style.width = Math.min(W, cv.parentElement.clientWidth || W) + 'px';
+      ctx.setTransform(S, 0, 0, S, 0, 0);
+      if (pad){ const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, th.bg[0]); g.addColorStop(1, th.bg[1]); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); }
+      const x0 = pad, y0 = pad, w = W - pad * 2, h = H - pad * 2;
+      ctx.save(); if (pad){ ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 30; ctx.shadowOffsetY = 12; }
+      ctx.fillStyle = th.win; ctx.beginPath(); ctx.roundRect(x0, y0, w, h, pad ? 10 : 0); ctx.fill(); ctx.restore();
+      if (win){
+        ['#ff5f57','#febc2e','#28c840'].forEach((c, i) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x0 + 20 + i * 20, y0 + 20, 6, 0, 7); ctx.fill(); });
+        ctx.fillStyle = th.c; ctx.font = `${Math.round(fs * .85)}px system-ui, sans-serif`; ctx.textAlign = 'center';
+        ctx.fillText($('#ci-title').value, x0 + w / 2, y0 + 25); ctx.textAlign = 'left';
+      }
+      ctx.font = font; ctx.textBaseline = 'alphabetic';
+      let x = x0 + 24 + gut, y = y0 + bar + 14 + fs, row = 0;
+      if (ln){ ctx.fillStyle = th.c; lines.forEach((_, i) => { const s = String(i + 1); ctx.fillText(s, x0 + 24 + gut - (s.length + 1.5) * cw, y + i * lh); }); }
+      for (const [k, t] of codeTokens(src, $('#ci-lang').value)){
+        const parts = t.split('\n');
+        parts.forEach((p, i) => { if (i){ row++; x = x0 + 24 + gut; } if (p){ ctx.fillStyle = th[k] || th.ink; ctx.fillText(p, x, y + row * lh); x += p.length * cw; } });
+      }
+    };
+    onAny(['ci-lang','ci-th','ci-fs','ci-pad','ci-win','ci-ln','ci-title','ci-in'], draw);
+    document.addEventListener('pt-tool-change', e => { if (e.detail?.id === 'codeimg') requestAnimationFrame(draw); });
+    $('#ci-dl').addEventListener('click', () => cv.toBlob(b => saveBlob(b, ($('#ci-title').value || 'code').replace(/[^\w.-]+/g, '_') + '.png')));
+    $('#ci-cp').addEventListener('click', () => cv.toBlob(async b => {
+      try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]); $('#ci-msg').textContent = 'Copied'; }
+      catch { $('#ci-msg').textContent = 'This browser won’t copy images — use Download.'; }
+      setTimeout(() => $('#ci-msg').textContent = '', 1800);
+    }));
+  }
+});
+
+/* ── HTML → Markdown / plain text ──────────────────────────── */
+function htmlToMd(html){
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const inl = n => [...n.childNodes].map(node).join('');
+  const node = n => {
+    if (n.nodeType === 3) return n.nodeValue.replace(/\s+/g, ' ').replace(/([\\`*_[\]])/g, '\\$1');
+    if (n.nodeType !== 1) return '';
+    const t = n.tagName.toLowerCase(), c = () => inl(n);
+    switch (t){
+      case 'h1': case 'h2': case 'h3': case 'h4': case 'h5': case 'h6': return `\n\n${'#'.repeat(+t[1])} ${c().trim()}\n\n`;
+      case 'p': case 'section': case 'article': case 'header': case 'footer': case 'main': return `\n\n${c().trim()}\n\n`;
+      case 'div': return `\n${c().trim()}\n`;
+      case 'br': return '  \n';
+      case 'hr': return '\n\n---\n\n';
+      case 'strong': case 'b': { const s = c(); return s.trim() ? `**${s.trim()}**` : s; }
+      case 'em': case 'i': { const s = c(); return s.trim() ? `*${s.trim()}*` : s; }
+      case 'del': case 's': case 'strike': return `~~${c()}~~`;
+      case 'code': return n.closest('pre') ? n.textContent : '`' + n.textContent + '`';
+      case 'pre': { const code = n.querySelector('code'); const lang = ((code?.className || '').match(/language-(\w+)/) || [])[1] || ''; return `\n\n\`\`\`${lang}\n${n.textContent.replace(/\n$/, '')}\n\`\`\`\n\n`; }
+      case 'a': { const h = n.getAttribute('href'); const s = c().trim(); return h ? `[${s || h}](${h}${n.title ? ` "${n.title}"` : ''})` : s; }
+      case 'img': return `![${n.getAttribute('alt') || ''}](${n.getAttribute('src') || ''})`;
+      case 'blockquote': return '\n\n' + c().trim().split('\n').map(l => '> ' + l).join('\n') + '\n\n';
+      case 'ul': case 'ol': {
+        const items = [...n.children].filter(x => x.tagName === 'LI');
+        const depth = (() => { let d = 0, p = n.parentElement; while (p){ if (/^(UL|OL)$/.test(p.tagName)) d++; p = p.parentElement; } return d; })();
+        return (depth ? '\n' : '\n\n') + items.map((li, i) => '  '.repeat(depth) + (t === 'ol' ? `${i + 1}. ` : '- ') + inl(li).trim().replace(/\n{2,}/g, '\n')).join('\n') + (depth ? '' : '\n\n');
+      }
+      case 'table': {
+        const rows = [...n.querySelectorAll('tr')].map(r => [...r.children].map(td => inl(td).trim().replace(/\|/g, '\\|')));
+        if (!rows.length) return '';
+        const w = Math.max(...rows.map(r => r.length)); rows.forEach(r => { while (r.length < w) r.push(''); });
+        return '\n\n' + [rows[0], rows[0].map(() => '---'), ...rows.slice(1)].map(r => '| ' + r.join(' | ') + ' |').join('\n') + '\n\n';
+      }
+      case 'script': case 'style': case 'head': case 'noscript': return '';
+      default: return c();
+    }
+  };
+  return node(doc.body).replace(/[ \t]+\n/g, m => m.endsWith('  \n') ? m : '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+function htmlToText(html){
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('script,style,noscript,head').forEach(n => n.remove());
+  doc.querySelectorAll('br').forEach(n => n.replaceWith('\n'));
+  doc.querySelectorAll('li').forEach(n => n.prepend('• '));
+  doc.querySelectorAll('p,div,h1,h2,h3,h4,h5,h6,li,tr,section,article,header,footer,blockquote,pre,ul,ol,table').forEach(n => { n.append('\n'); n.prepend('\n'); });
+  doc.querySelectorAll('td,th').forEach(n => n.append('\t'));
+  return doc.body.textContent.replace(/[  ]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+tool({
+  id:'htmlmd', name:'HTML → Markdown', group:'Code',
+  blurb:'Convert HTML to clean Markdown — headings, lists (nested), links, images, code blocks, quotes and tables — or strip every tag down to readable plain text.',
+  html: `
+    <div class="row"><div class="seg" id="h2m-mode"><button class="on" data-m="md">Markdown</button><button data-m="txt">Plain text (strip tags)</button></div></div>
+    <label class="lbl">HTML</label>
+    <textarea id="h2m-in" spellcheck="false" style="min-height:160px"><h2>Install</h2><p>Run the <code>setup</code> script, then read the <a href="https://example.com/docs">docs</a>.</p><ul><li>Fast</li><li>Offline<ul><li>No network</li></ul></li></ul><pre><code class="language-sh">npm i</code></pre><table><tr><th>Key</th><th>Value</th></tr><tr><td>a</td><td>1</td></tr></table></textarea>
+    <label class="lbl" for="h2m-out">Output ${cpyBtn('#h2m-out')}</label>
+    <textarea id="h2m-out" readonly style="min-height:160px"></textarea>`,
+  wire(){
+    const run = () => { const v = $('#h2m-in').value; $('#h2m-out').value = v.trim() ? (segVal('#h2m-mode', 'm') === 'md' ? htmlToMd(v) : htmlToText(v)) : ''; };
+    wireSeg('#h2m-mode', 'm', run); onAny(['h2m-in'], run);
+  }
+});
+
+/* ── Markdown table of contents ────────────────────────────── */
+function mdSlug(s, used){
+  let base = s.trim().toLowerCase().replace(/<[^>]+>/g, '').replace(/[`*_~[\]()]/g, '').replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s/g, '-');
+  let slug = base, n = 0; while (used.has(slug)) slug = `${base}-${++n}`; used.add(slug); return slug;
+}
+function mdHeadings(md){
+  const out = []; let fence = null;
+  md.split('\n').forEach((l, i, a) => {
+    const f = l.match(/^\s*(```|~~~)/); if (f){ fence = fence === f[1] ? null : fence || f[1]; return; } if (fence) return;
+    let m = l.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+    if (m) out.push([m[1].length, m[2]]);
+    else if (i + 1 < a.length && l.trim() && /^=+\s*$/.test(a[i+1])) out.push([1, l.trim()]);
+    else if (i + 1 < a.length && l.trim() && /^-+\s*$/.test(a[i+1]) && !/^\s*[-*+]\s/.test(l)) out.push([2, l.trim()]);
+  });
+  return out;
+}
+tool({
+  id:'mdtoc', name:'Markdown TOC', group:'Text',
+  blurb:'Generate a nested table of contents from a Markdown document, with GitHub-compatible anchor links. Headings inside code fences are ignored; duplicate titles get -1, -2 suffixes.',
+  html: `
+    <div class="row">
+      <label class="check">from <select id="mt-min">${[1,2,3].map(n => `<option value="${n}"${n === 2 ? ' selected' : ''}>H${n}</option>`).join('')}</select></label>
+      <label class="check">to <select id="mt-max">${[2,3,4,5,6].map(n => `<option value="${n}"${n === 3 ? ' selected' : ''}>H${n}</option>`).join('')}</select></label>
+      <label class="check">bullet <select id="mt-b"><option value="-">-</option><option value="*">*</option><option value="1.">1.</option></select></label>
+      <label class="check"><input type="checkbox" id="mt-links" checked> links</label>
+    </div>
+    <label class="lbl">Markdown</label>
+    <textarea id="mt-in" spellcheck="false" style="min-height:160px"># powertoy
+## Install
+### From source
+## Usage
+### Keyboard shortcuts
+\`\`\`md
+## not a heading
+\`\`\`
+## FAQ
+### Usage</textarea>
+    <label class="lbl" for="mt-out">Table of contents ${cpyBtn('#mt-out')}</label>
+    <textarea id="mt-out" readonly style="min-height:140px"></textarea>`,
+  wire(){
+    const run = () => {
+      const min = +$('#mt-min').value, max = Math.max(min, +$('#mt-max').value), b = $('#mt-b').value, used = new Set();
+      const hs = mdHeadings($('#mt-in').value).map(([l, t]) => [l, t, mdSlug(t, used)]).filter(([l]) => l >= min && l <= max);
+      const counters = [];
+      $('#mt-out').value = hs.map(([l, t, s]) => {
+        const d = l - min; counters.length = d + 1; counters[d] = (counters[d] || 0) + 1;
+        const bullet = b === '1.' ? `${counters[d]}.` : b;
+        const text = t.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+        return ' '.repeat(d * (b === '1.' ? 3 : 2)) + `${bullet} ` + ($('#mt-links').checked ? `[${text}](#${s})` : text);
+      }).join('\n');
+    };
+    onAny(['mt-min','mt-max','mt-b','mt-links','mt-in'], run);
+  }
+});
+
+/* ── searchable reference tables (shared renderer) ─────────── */
+function refTool({ id, name, group, blurb, cols, rows, placeholder, prefix }){
+  tool({ id, name, group, blurb,
+    html: `
+      <label class="lbl" for="${prefix}-q">Filter</label>
+      <input id="${prefix}-q" type="text" placeholder="${esc(placeholder)}" autocomplete="off">
+      <p class="hint" id="${prefix}-n"></p>
+      <div class="reftable"><table><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody id="${prefix}-body"></tbody></table></div>`,
+    wire(){
+      const body = $(`#${prefix}-body`), q = $(`#${prefix}-q`);
+      const html = rows.map(r => [r.join(' ').toLowerCase(), `<tr>${r.map((c, i) => i === 0 ? `<td><code>${esc(c)}</code></td>` : `<td>${esc(c)}</td>`).join('')}</tr>`]);
+      const run = () => { const t = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const hit = html.filter(([k]) => t.every(w => k.includes(w)));
+        body.innerHTML = hit.map(x => x[1]).join(''); $(`#${prefix}-n`).textContent = `${hit.length} of ${rows.length}`; };
+      q.addEventListener('input', run); run();
+    } });
+}
+refTool({ id:'httpheaders', name:'HTTP headers', group:'Reference', prefix:'hh',
+  blurb:'The HTTP request and response headers you actually meet — what each one does and an example value — searchable by name or purpose (caching, CORS, security, auth…).',
+  placeholder:'cache, cors, security, cookie…', cols:['Header','Dir','What it does','Example'],
+  rows:[
+    ['Accept','req','Media types the client can handle, with q-weights','text/html, application/json;q=0.9'],
+    ['Accept-Encoding','req','Compression the client can decode','gzip, deflate, br, zstd'],
+    ['Accept-Language','req','Preferred natural languages','en-GB,en;q=0.8'],
+    ['Authorization','req','Credentials: Bearer token, Basic auth, signatures','Bearer eyJhbGciOi…'],
+    ['Cache-Control','both','Caching directives — the main cache knob','public, max-age=31536000, immutable'],
+    ['Connection','both','Hop-by-hop connection options (HTTP/1.1)','keep-alive'],
+    ['Content-Disposition','res','Inline display vs download, and the filename','attachment; filename="report.pdf"'],
+    ['Content-Encoding','both','Compression applied to the body','br'],
+    ['Content-Length','both','Body size in bytes','348'],
+    ['Content-Security-Policy','res','Allow-list of sources for scripts, styles, frames… (security)','default-src \'self\'; img-src * data:'],
+    ['Content-Type','both','Media type and charset of the body','application/json; charset=utf-8'],
+    ['Cookie','req','Cookies previously set by the server','session=abc123; theme=dark'],
+    ['Set-Cookie','res','Store a cookie — Secure, HttpOnly, SameSite attributes','id=a3f; Path=/; Secure; HttpOnly; SameSite=Lax'],
+    ['Date','res','When the response was generated','Tue, 03 Dec 2026 10:00:00 GMT'],
+    ['ETag','res','Version identifier for conditional requests (caching)','"33a64df5"'],
+    ['If-None-Match','req','Return 304 if the ETag still matches (caching)','"33a64df5"'],
+    ['If-Modified-Since','req','Return 304 if unchanged since this date (caching)','Wed, 21 Oct 2026 07:28:00 GMT'],
+    ['Last-Modified','res','When the resource last changed (caching)','Wed, 21 Oct 2026 07:28:00 GMT'],
+    ['Expires','res','Absolute expiry; superseded by Cache-Control max-age','Thu, 01 Jan 2027 00:00:00 GMT'],
+    ['Age','res','Seconds the response has sat in a proxy cache','24'],
+    ['Vary','res','Request headers that change the response (cache key)','Accept-Encoding, Origin'],
+    ['Host','req','Target host and port — required in HTTP/1.1','api.example.com'],
+    ['Location','res','Redirect target, or URL of a created resource','/users/42'],
+    ['Origin','req','Origin of a cross-site request (CORS)','https://app.example.com'],
+    ['Access-Control-Allow-Origin','res','Which origin may read the response (CORS)','https://app.example.com'],
+    ['Access-Control-Allow-Methods','res','Methods allowed for the preflighted request (CORS)','GET, POST, PUT'],
+    ['Access-Control-Allow-Headers','res','Request headers allowed by the preflight (CORS)','Content-Type, Authorization'],
+    ['Access-Control-Allow-Credentials','res','Expose the response when credentials are sent (CORS)','true'],
+    ['Access-Control-Max-Age','res','How long a preflight result may be cached (CORS)','86400'],
+    ['Access-Control-Expose-Headers','res','Response headers scripts may read (CORS)','X-Request-Id'],
+    ['Access-Control-Request-Method','req','Method the real request will use (CORS preflight)','PUT'],
+    ['Referer','req','The page that linked here (yes, misspelled)','https://example.com/pricing'],
+    ['Referrer-Policy','res','How much referrer to send onward (security, privacy)','strict-origin-when-cross-origin'],
+    ['Strict-Transport-Security','res','HSTS: force HTTPS for a period (security)','max-age=63072000; includeSubDomains; preload'],
+    ['X-Content-Type-Options','res','Disable MIME sniffing (security)','nosniff'],
+    ['X-Frame-Options','res','Block framing; superseded by CSP frame-ancestors (security)','DENY'],
+    ['Permissions-Policy','res','Allow or deny browser features like camera, geolocation (security)','camera=(), geolocation=(self)'],
+    ['Cross-Origin-Opener-Policy','res','Isolate the browsing context group (security)','same-origin'],
+    ['Cross-Origin-Embedder-Policy','res','Require CORP/CORS for embedded resources (security)','require-corp'],
+    ['Cross-Origin-Resource-Policy','res','Who may embed this resource (security)','same-site'],
+    ['Range','req','Ask for part of a resource (resumable downloads, video)','bytes=0-1023'],
+    ['Accept-Ranges','res','Server supports range requests','bytes'],
+    ['Content-Range','res','Which part of the resource this is','bytes 0-1023/146515'],
+    ['Retry-After','res','Wait this long before retrying (429, 503)','120'],
+    ['Server','res','Server software (often trimmed for security)','nginx'],
+    ['Transfer-Encoding','both','Body framing, e.g. chunked (HTTP/1.1)','chunked'],
+    ['Upgrade','both','Switch protocols, e.g. to WebSocket','websocket'],
+    ['User-Agent','req','Client software identification','Mozilla/5.0 (Macintosh…)'],
+    ['WWW-Authenticate','res','Auth scheme to use after a 401','Bearer realm="api", error="invalid_token"'],
+    ['X-Forwarded-For','req','Original client IP through proxies (de-facto)','203.0.113.7, 70.41.3.18'],
+    ['X-Forwarded-Proto','req','Original scheme through proxies (de-facto)','https'],
+    ['Forwarded','req','Standard form of X-Forwarded-*','for=203.0.113.7;proto=https'],
+    ['X-Request-Id','both','Correlation id for tracing a request (de-facto)','f058ebd6-02f7-4d3f-942e-904344e8cde5'],
+    ['Idempotency-Key','req','Make a retried POST safe to repeat','8e03978e-40d5-43e8-bc93-6894a57f9324'],
+    ['Link','res','Related resources: preload, pagination, canonical','</style.css>; rel=preload; as=style'],
+    ['Server-Timing','res','Backend timing metrics shown in DevTools','db;dur=53, app;dur=47.2'],
+    ['Content-Language','res','Language of the body','en-GB'],
+    ['Allow','res','Methods the resource supports (with 405)','GET, HEAD'],
+    ['Alt-Svc','res','Advertise HTTP/3 or another endpoint','h3=":443"; ma=86400'],
+    ['Sec-Fetch-Site','req','Relationship between initiator and target (fetch metadata)','same-origin'],
+    ['Sec-Fetch-Mode','req','Request mode: navigate, cors, no-cors… (fetch metadata)','cors'],
+    ['Sec-Fetch-Dest','req','Where the response will be used (fetch metadata)','image'],
+  ] });
+refTool({ id:'gitref', name:'Git cheat sheet', group:'Reference', prefix:'gr',
+  blurb:'The git commands for everyday tasks and the scary ones — undo a commit, rescue a branch, rewrite history safely — searchable by what you’re trying to do.',
+  placeholder:'undo, branch, stash, remote…', cols:['Command','Task','Notes'],
+  rows:[
+    ['git init','start a repo','Creates .git in the current folder'],
+    ['git clone <url> [dir]','copy a remote repo','--depth 1 for a shallow clone'],
+    ['git status -sb','see what changed','Short format with branch info'],
+    ['git add -p','stage part of a file','Interactive hunk-by-hunk staging'],
+    ['git restore --staged <file>','unstage a file','Keeps the working-tree change'],
+    ['git restore <file>','discard local changes to a file','Destructive — the edit is lost'],
+    ['git commit -m "msg"','commit staged changes','Add -a to stage tracked files first'],
+    ['git commit --amend --no-edit','add to the last commit','Only before pushing — it rewrites the commit'],
+    ['git log --oneline --graph --all','history at a glance','Add --decorate for refs'],
+    ['git log -p -- <file>','history of one file','Use --follow to track renames'],
+    ['git blame -w <file>','who changed each line','-w ignores whitespace changes'],
+    ['git diff','unstaged changes','git diff --staged for what will commit'],
+    ['git diff main...feature','what a branch adds','Three dots: since the merge base'],
+    ['git switch -c <branch>','create and switch branch','Older: git checkout -b'],
+    ['git switch <branch>','change branch','git switch - goes back'],
+    ['git branch -d <branch>','delete a merged branch','-D forces deletion'],
+    ['git branch -m <new>','rename current branch',''],
+    ['git push -u origin <branch>','publish a branch','Sets upstream for later git push'],
+    ['git push --force-with-lease','force-push safely','Refuses if someone else pushed meanwhile'],
+    ['git fetch --prune','update remote refs','Removes deleted remote branches'],
+    ['git pull --rebase','update without a merge commit','Set pull.rebase=true to make it default'],
+    ['git merge --no-ff <branch>','merge keeping a merge commit',''],
+    ['git rebase main','replay your branch on main','Resolve, git add, git rebase --continue'],
+    ['git rebase -i HEAD~5','squash / reorder / edit commits','Rewrites history — avoid on shared branches'],
+    ['git cherry-pick <sha>','copy one commit here','-x records the source sha'],
+    ['git stash push -m "wip"','shelve uncommitted work','-u includes untracked files'],
+    ['git stash pop','restore shelved work','git stash list to see them'],
+    ['git reset --soft HEAD~1','undo last commit, keep changes staged','Safe for local commits'],
+    ['git reset --hard HEAD~1','undo last commit and its changes','Destructive; recover via reflog'],
+    ['git revert <sha>','undo a pushed commit','Adds a new inverse commit — safe for shared history'],
+    ['git reflog','find “lost” commits','Every HEAD movement for ~90 days'],
+    ['git reset --hard <sha-from-reflog>','rescue a deleted branch or bad reset',''],
+    ['git clean -fdn','preview deleting untracked files','Drop n to actually delete'],
+    ['git tag -a v1.2.0 -m "msg"','create an annotated tag','git push --tags to publish'],
+    ['git remote -v','list remotes','git remote set-url origin <url> to change'],
+    ['git bisect start; git bisect bad; git bisect good <sha>','find the commit that broke something','git bisect reset when done'],
+    ['git worktree add ../hotfix main','second checkout of the same repo','Work on two branches at once'],
+    ['git show <sha>:<path>','view a file at a commit',''],
+    ['git checkout <sha> -- <path>','restore a file from a commit',''],
+    ['git config --global user.email "you@example.com"','set identity',''],
+    ['git config --global alias.lg "log --oneline --graph"','create an alias','Then: git lg'],
+    ['git rm --cached <file>','stop tracking a file','Then add it to .gitignore'],
+    ['git mv <old> <new>','rename a tracked file',''],
+    ['git shortlog -sn','commit counts by author',''],
+    ['git grep -n "TODO"','search tracked files','Faster than grep -r; respects .gitignore'],
+    ['git submodule update --init --recursive','fetch submodules',''],
+    ['git commit --fixup <sha>; git rebase -i --autosquash main','fix an older commit','The fixup is squashed in automatically'],
+    ['git restore --source=HEAD~2 <file>','get an older version of a file',''],
+  ] });
+
+/* ── extract patterns ──────────────────────────────────────── */
+const EXTRACT = {
+  url:   ['URLs', /\bhttps?:\/\/[^\s<>"'`)\]]+[^\s<>"'`)\].,;:!?]/gi],
+  email: ['Emails', /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g],
+  phone: ['Phone numbers', /(?<!\d[ .-]?)(?:\+\d{1,3}[\s.-]?)?(?:\(\d{1,4}\)[\s.-]?)?\d{2,4}[\s.-]\d{3,4}(?:[\s.-]\d{2,4})?\b(?![ .-]?\d)/g],
+  ipv4:  ['IPv4 addresses', /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g],
+  num:   ['Numbers', /-?\b\d[\d,]*(?:\.\d+)?\b/g],
+  hash:  ['Hashtags', /(?:^|[^\w&])#([\p{L}\p{N}_]+)/gu],
+  at:    ['@mentions', /(?:^|[^\w.])@([A-Za-z0-9_](?:[A-Za-z0-9_.]*[A-Za-z0-9_])?)/g],
+  color: ['Hex colours', /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g],
+  date:  ['ISO dates', /\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b/g],
+  uuid:  ['UUIDs', /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi],
+};
+tool({
+  id:'extract', name:'Extract from text', group:'Text',
+  blurb:'Pull every URL, email, phone number, IP, number, hashtag, @mention, hex colour, date or UUID out of a wall of text — deduplicated, sortable, one per line.',
+  html: `
+    <div class="row">
+      <label class="check">find <select id="ex-k">${Object.entries(EXTRACT).map(([k, [n]]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
+      <label class="check"><input type="checkbox" id="ex-u" checked> unique</label>
+      <label class="check"><input type="checkbox" id="ex-s"> sort</label>
+      <label class="check"><input type="checkbox" id="ex-l"> lowercase</label>
+    </div>
+    <label class="lbl">Text</label>
+    <textarea id="ex-in" spellcheck="false" style="min-height:150px">Ping ada@example.com or Grace.Hopper@navy.mil — docs at https://powertoy.dev/docs?x=1 and http://example.org/a_(b).
+Server 10.0.0.12 replied at 2026-12-03T09:15:00Z. Call +44 20 7946 0958. #release #v2 thanks @ada_l! Brand: #5a5fd4.</textarea>
+    <label class="lbl" for="ex-out">Found <span class="hint" id="ex-n"></span> ${cpyBtn('#ex-out')}</label>
+    <textarea id="ex-out" readonly style="min-height:130px"></textarea>`,
+  wire(){
+    const run = () => {
+      const k = $('#ex-k').value, re = EXTRACT[k][1]; re.lastIndex = 0;
+      let xs = [...$('#ex-in').value.matchAll(re)].map(m => (k === 'hash' ? '#' + m[1] : k === 'at' ? '@' + m[1] : m[0]).trim());
+      if (k === 'phone') xs = xs.filter(x => x.replace(/\D/g, '').length >= 7);
+      if ($('#ex-l').checked) xs = xs.map(x => x.toLowerCase());
+      if ($('#ex-u').checked) xs = [...new Set(xs)];
+      if ($('#ex-s').checked) xs.sort((a, b) => k === 'num' ? parseFloat(a.replace(/,/g, '')) - parseFloat(b.replace(/,/g, '')) : a.localeCompare(b));
+      $('#ex-out').value = xs.join('\n'); $('#ex-n').textContent = `(${xs.length})`;
+    };
+    onAny(['ex-k','ex-u','ex-s','ex-l','ex-in'], run);
+  }
+});
+
+/* ── text redactor ─────────────────────────────────────────── */
+const luhn = d => { let s = 0; for (let i = 0; i < d.length; i++){ let n = +d[d.length - 1 - i]; if (i % 2){ n *= 2; if (n > 9) n -= 9; } s += n; } return s % 10 === 0; };
+const REDACT = [
+  ['email', 'Emails', /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g],
+  ['card', 'Card numbers (Luhn-checked)', /\b(?:\d[ -]?){12,18}\d\b/g, m => luhn(m.replace(/\D/g, ''))],
+  ['iban', 'IBANs', /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b/g],
+  ['ssn', 'US SSNs', /\b\d{3}-\d{2}-\d{4}\b/g],
+  ['phone', 'Phone numbers', /(?<!\d[ .-]?)(?:\+\d{1,3}[\s.-]?)?(?:\(\d{1,4}\)[\s.-]?)?\d{2,4}[\s.-]\d{3,4}(?:[\s.-]\d{2,4})?\b(?![ .-]?\d)/g, m => m.replace(/\D/g, '').length >= 7],
+  ['ip', 'IP addresses', /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b|\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b/gi],
+  ['url', 'URLs', /\bhttps?:\/\/[^\s<>"']+/gi],
+  ['secret', 'Tokens & keys (JWTs, sk_/ghp_/AKIA…, long hex)', /\beyJ[\w-]+\.[\w-]+\.[\w-]*|\b(?:sk|pk|rk)_(?:live|test)_[\w]{10,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[\w-]{10,}|\b[0-9a-f]{32,}\b/gi],
+];
+tool({
+  id:'redact', name:'Text redactor', group:'Text',
+  blurb:'Black out emails, card numbers (Luhn-checked), IBANs, phone numbers, IPs, URLs, API keys and tokens — plus any custom words — before you paste a log or document somewhere public.',
+  html: `
+    <div class="chips" id="rd-k">${REDACT.map(([k, n]) => `<label class="check"><input type="checkbox" value="${k}" checked> ${esc(n)}</label>`).join('')}</div>
+    <div class="row">
+      <label class="check">replace with <select id="rd-st"><option value="block">█████</option><option value="tag">[EMAIL], [CARD]…</option><option value="star">keep last 4 (••••1234)</option></select></label>
+      <label class="check">also redact <input id="rd-w" placeholder="Acme, Project Falcon" style="width:14rem"></label>
+    </div>
+    <label class="lbl">Text</label>
+    <textarea id="rd-in" spellcheck="false" style="min-height:150px">2026-12-03 ERROR payment failed for jane.doe@acme.com card=4242 4242 4242 4242 ip=192.168.1.20
+Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc123def456
+Call Jane on +1 415-555-0199 about Project Falcon. AWS key AKIAIOSFODNN7EXAMPLE</textarea>
+    <label class="lbl" for="rd-out">Redacted <span class="hint" id="rd-n"></span> ${cpyBtn('#rd-out')}</label>
+    <textarea id="rd-out" readonly style="min-height:150px"></textarea>`,
+  wire(){
+    const run = () => {
+      const on = new Set($$('#rd-k input:checked').map(i => i.value)), st = $('#rd-st').value; let s = $('#rd-in').value, n = 0;
+      const rep = (tag, m) => { n++; return st === 'tag' ? `[${tag.toUpperCase()}]` : st === 'star' ? '•'.repeat(Math.max(0, Math.min(8, m.length - 4))) + m.replace(/\W/g, '').slice(-4) : '█'.repeat(Math.min(m.length, 24)); };
+      const words = $('#rd-w').value.split(',').map(w => w.trim()).filter(Boolean);
+      if (words.length) s = s.replace(new RegExp(words.map(reEscape).join('|'), 'gi'), m => rep('redacted', m));
+      for (const [k, , re, ok] of REDACT) if (on.has(k)) s = s.replace(re, m => !ok || ok(m) ? rep(k, m) : m);
+      $('#rd-out').value = s; $('#rd-n').textContent = `(${n} redaction${n === 1 ? '' : 's'})`;
+    };
+    $('#rd-k').addEventListener('change', run); onAny(['rd-st','rd-w','rd-in'], run);
+  }
+});
+
+/* ── fancy Unicode text ────────────────────────────────────── */
+/* Mathematical Alphanumeric Symbols, with the holes Unicode filled from the
+   Letterlike block (ℎ, ℬ, ℭ…) patched in so no letter comes out as a box. */
+const FANCY_HOLES = { 0x1D455:'ℎ', 0x1D49D:'ℬ', 0x1D4A0:'ℰ', 0x1D4A1:'ℱ', 0x1D4A3:'ℋ', 0x1D4A4:'ℐ', 0x1D4A7:'ℒ', 0x1D4A8:'ℳ', 0x1D4AD:'ℛ', 0x1D4BA:'ℯ', 0x1D4BC:'ℊ', 0x1D4C4:'ℴ',
+  0x1D506:'ℭ', 0x1D50B:'ℌ', 0x1D50C:'ℑ', 0x1D515:'ℜ', 0x1D51D:'ℨ', 0x1D53A:'ℂ', 0x1D53F:'ℍ', 0x1D545:'ℕ', 0x1D547:'ℙ', 0x1D548:'ℚ', 0x1D549:'ℝ', 0x1D551:'ℤ' };
+const mathAlpha = (A, a, d) => ch => { const c = ch.codePointAt(0); let cp = null;
+  if (c >= 65 && c <= 90) cp = A + c - 65; else if (c >= 97 && c <= 122) cp = a + c - 97; else if (d && c >= 48 && c <= 57) cp = d + c - 48;
+  return cp === null ? ch : FANCY_HOLES[cp] || String.fromCodePoint(cp); };
+const SMALLCAPS = 'ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ';
+const UPSIDE = { a:'ɐ', b:'q', c:'ɔ', d:'p', e:'ǝ', f:'ɟ', g:'ƃ', h:'ɥ', i:'ᴉ', j:'ɾ', k:'ʞ', l:'l', m:'ɯ', n:'u', o:'o', p:'d', q:'b', r:'ɹ', s:'s', t:'ʇ', u:'n', v:'ʌ', w:'ʍ', x:'x', y:'ʎ', z:'z',
+  A:'∀', B:'ꓭ', C:'Ɔ', D:'ꓷ', E:'Ǝ', F:'Ⅎ', G:'⅁', H:'H', I:'I', J:'ſ', K:'ꓘ', L:'˥', M:'W', N:'N', O:'O', P:'Ԁ', Q:'Ò', R:'ꓤ', S:'S', T:'⊥', U:'∩', V:'Λ', W:'M', X:'X', Y:'⅄', Z:'Z',
+  '1':'Ɩ', '2':'ᄅ', '3':'Ɛ', '4':'ㄣ', '5':'ϛ', '6':'9', '7':'ㄥ', '8':'8', '9':'6', '0':'0', '.':'˙', ',':'\'', '\'':',', '"':'„', '?':'¿', '!':'¡', '(':')', ')':'(', '[':']', ']':'[', '{':'}', '}':'{', '<':'>', '>':'<', '&':'⅋', '_':'‾' };
+const FANCY = [
+  ['Bold', mathAlpha(0x1D400, 0x1D41A, 0x1D7CE)], ['Italic', mathAlpha(0x1D434, 0x1D44E)], ['Bold italic', mathAlpha(0x1D468, 0x1D482)],
+  ['Script', mathAlpha(0x1D49C, 0x1D4B6)], ['Bold script', mathAlpha(0x1D4D0, 0x1D4EA)], ['Fraktur', mathAlpha(0x1D504, 0x1D51E)],
+  ['Double-struck', mathAlpha(0x1D538, 0x1D552, 0x1D7D8)], ['Sans', mathAlpha(0x1D5A0, 0x1D5BA, 0x1D7E2)], ['Sans bold', mathAlpha(0x1D5D4, 0x1D5EE, 0x1D7EC)],
+  ['Sans italic', mathAlpha(0x1D608, 0x1D622)], ['Monospace', mathAlpha(0x1D670, 0x1D68A, 0x1D7F6)],
+  ['Fullwidth', ch => { const c = ch.codePointAt(0); return c >= 33 && c <= 126 ? String.fromCodePoint(c + 0xFEE0) : ch === ' ' ? '　' : ch; }],
+  ['Circled', ch => { const c = ch.codePointAt(0); return c >= 65 && c <= 90 ? String.fromCodePoint(0x24B6 + c - 65) : c >= 97 && c <= 122 ? String.fromCodePoint(0x24D0 + c - 97) : c === 48 ? '⓪' : c >= 49 && c <= 57 ? String.fromCodePoint(0x2460 + c - 49) : ch; }],
+  ['Squared', ch => { const c = ch.toUpperCase().codePointAt(0); return c >= 65 && c <= 90 ? String.fromCodePoint(0x1F130 + c - 65) : ch; }],
+  ['Small caps', ch => { const c = ch.toLowerCase().codePointAt(0); return c >= 97 && c <= 122 ? SMALLCAPS[c - 97] : ch; }],
+  ['Strikethrough', ch => ch === ' ' ? ch : ch + '̶'], ['Underline', ch => ch + '̲'],
+  ['Upside down', null],
+];
+function fancyToPlain(s){
+  /* Only non-ASCII glyphs map back: "q" is upside-down "b", but plain q must stay q. */
+  const rev = {}; for (const [k, v] of Object.entries(UPSIDE)) if (/[^\x00-\x7f]/.test(v) && !(v in rev)) rev[v] = k;
+  [...SMALLCAPS].forEach((c, i) => { if (c !== 'x') rev[c] = String.fromCharCode(97 + i); });
+  let t = s.normalize('NFKC').replace(/[̶̲]/g, '').replace(/[\u{1F130}-\u{1F149}]/gu, c => String.fromCharCode(65 + c.codePointAt(0) - 0x1F130));
+  const flipped = [...t].some(c => c in rev && Object.values(UPSIDE).includes(c));
+  if (!flipped) return [...t].map(c => rev[c] || c).join('');
+  /* Upside-down text: every glyph maps back, ASCII look-alikes included, and order reverses. */
+  const all = {}; for (const [k, v] of Object.entries(UPSIDE)) if (!(v in all)) all[v] = k;
+  return [...t].reverse().map(c => all[c] || rev[c] || c).join('');
+}
+tool({
+  id:'fancy', name:'Fancy text', group:'Text',
+  blurb:'Write in 𝐛𝐨𝐥𝐝, 𝘪𝘵𝘢𝘭𝘪𝘤, 𝓈𝒸𝓇𝒾𝓅𝓉, 𝔣𝔯𝔞𝔨𝔱𝔲𝔯, ⓒⓘⓡⓒⓛⓔⓓ, ꜱᴍᴀʟʟ ᴄᴀᴘꜱ and more for bios and posts — or turn fancy text back into plain letters. Note: screen readers struggle with these.',
+  html: `
+    <div class="row"><div class="seg" id="fy-mode"><button class="on" data-m="to">Plain → fancy</button><button data-m="from">Fancy → plain</button></div></div>
+    <label class="lbl">Text</label>
+    <input id="fy-in" type="text" value="Hello World 2026">
+    <div class="outs" id="fy-out"></div>`,
+  wire(){
+    const run = () => {
+      const v = $('#fy-in').value, box = $('#fy-out');
+      if (segVal('#fy-mode', 'm') === 'from'){ box.innerHTML = `<div class="out"><span class="k">Plain</span><span class="v" id="fy-p">${esc(fancyToPlain(v))}</span>${cpyBtn('#fy-p')}</div>`; return; }
+      box.innerHTML = FANCY.map(([n, f], i) => { const s = f ? [...v].map(f).join('') : [...v].reverse().map(c => UPSIDE[c] || c).join('');
+        return `<div class="out"><span class="k">${n}</span><span class="v" id="fy-${i}" style="font-family:var(--sans)">${esc(s)}</span>${cpyBtn('#fy-' + i)}</div>`; }).join('');
+    };
+    wireSeg('#fy-mode', 'm', run); onAny(['fy-in'], run);
+  }
+});
+
+/* ── smart punctuation ─────────────────────────────────────── */
+function smartPunct(s, o){
+  if (o.quotes) s = s.replace(/(^|[\s(\[{—–-])"/g, '$1“').replace(/"/g, '”').replace(/(\w)'(\w)/g, '$1’$2').replace(/(^|[\s(\[{—–-])'/g, '$1‘').replace(/'/g, '’');
+  if (o.dashes) s = s.replace(/---/g, '—').replace(/(\S) -- (\S)/g, '$1 — $2').replace(/--/g, '–').replace(/(\d)-(\d)/g, '$1–$2');
+  if (o.ellipsis) s = s.replace(/\.\.\./g, '…');
+  if (o.symbols) s = s.replace(/\(c\)/gi, '©').replace(/\(r\)/gi, '®').replace(/\(tm\)/gi, '™').replace(/(\d)\s?x\s?(\d)/g, '$1×$2').replace(/->/g, '→').replace(/<-/g, '←').replace(/\+-/g, '±').replace(/!=/g, '≠').replace(/<=/g, '≤').replace(/>=/g, '≥');
+  return s;
+}
+const dumbPunct = s => s.replace(/[“”„‟″]/g, '"').replace(/[‘’‚‛′]/g, "'").replace(/—/g, '--').replace(/–/g, '-').replace(/…/g, '...').replace(/ /g, ' ').replace(/[×]/g, 'x').replace(/→/g, '->').replace(/←/g, '<-');
+tool({
+  id:'smartq', name:'Smart punctuation', group:'Text',
+  blurb:'Typographer’s quotes, en and em dashes, ellipses and symbols (© ™ × →) from plain ASCII — or the reverse, flattening curly quotes that break code, CSV and shell commands.',
+  html: `
+    <div class="row">
+      <div class="seg" id="spq-mode"><button class="on" data-m="smart">Make smart</button><button data-m="dumb">Make plain ASCII</button></div>
+      <label class="check"><input type="checkbox" id="spq-q" checked> quotes</label>
+      <label class="check"><input type="checkbox" id="spq-d" checked> dashes</label>
+      <label class="check"><input type="checkbox" id="spq-e" checked> ellipses</label>
+      <label class="check"><input type="checkbox" id="spq-s"> symbols</label>
+    </div>
+    <label class="lbl">Text</label>
+    <textarea id="spq-in" style="min-height:120px">"It's a 'quick' test," she said -- pages 10-20... (c) 2026 --- the end.</textarea>
+    <label class="lbl" for="spq-out">Output ${cpyBtn('#spq-out')}</label>
+    <textarea id="spq-out" readonly style="min-height:120px"></textarea>`,
+  wire(){
+    const run = () => { const v = $('#spq-in').value;
+      $('#spq-out').value = segVal('#spq-mode', 'm') === 'dumb' ? dumbPunct(v) : smartPunct(v, { quotes:$('#spq-q').checked, dashes:$('#spq-d').checked, ellipsis:$('#spq-e').checked, symbols:$('#spq-s').checked }); };
+    wireSeg('#spq-mode', 'm', run); onAny(['spq-q','spq-d','spq-e','spq-s','spq-in'], run);
+  }
+});
+
+/* ── repetition finder ─────────────────────────────────────── */
+tool({
+  id:'repeats', name:'Repetition finder', group:'Text',
+  blurb:'Catch “the the” typos, overused words and phrases you repeat across a draft. Shows doubled words with their line, then the most frequent words and 2–4 word phrases.',
+  html: `
+    <div class="row">
+      <label class="check">min phrase count <input id="rp-min" type="number" min="2" value="2" style="width:4rem"></label>
+      <label class="check"><input type="checkbox" id="rp-stop" checked> ignore common words</label>
+    </div>
+    <label class="lbl">Text</label>
+    <textarea id="rp-in" style="min-height:150px">We need to ship the the release this week. The release needs testing, and the release notes need a review.
+In order to ship, we need to make sure that the release is stable. Make sure the docs are ready.</textarea>
+    <label class="lbl" for="rp-out">Report ${cpyBtn('#rp-out')}</label>
+    <textarea id="rp-out" readonly style="min-height:180px"></textarea>`,
+  wire(){
+    const STOP = new Set('a an the and or but if of to in on at by for with as is are was were be been it its this that these those i you he she we they me him her us them my your our their not no so do does did have has had will would can could should from into than then there here what which who whom when where why how all any each more most some such only own same too very just also'.split(' '));
+    const run = () => {
+      const txt = $('#rp-in').value, min = Math.max(2, +$('#rp-min').value || 2), out = [];
+      const dbl = [];
+      txt.split('\n').forEach((l, i) => { for (const m of l.matchAll(/\b([\p{L}'’]+)\s+\1\b/giu)) dbl.push(`line ${i + 1}: “${m[0]}”`); });
+      out.push(dbl.length ? `Doubled words (${dbl.length})\n` + dbl.join('\n') : 'Doubled words: none');
+      const words = (txt.toLowerCase().match(/[\p{L}\p{N}'’]+/gu) || []);
+      const freq = new Map(); words.forEach(w => { if (!($('#rp-stop').checked && STOP.has(w)) && w.length > 2) freq.set(w, (freq.get(w) || 0) + 1); });
+      const top = [...freq].filter(([, n]) => n >= min).sort((a, b) => b[1] - a[1]).slice(0, 15);
+      out.push(top.length ? 'Most repeated words\n' + top.map(([w, n]) => `${String(n).padStart(4)}×  ${w}`).join('\n') : 'Most repeated words: none');
+      const ph = new Map();
+      for (let n = 4; n >= 2; n--) for (let i = 0; i + n <= words.length; i++){
+        const g = words.slice(i, i + n); if ($('#rp-stop').checked && g.every(w => STOP.has(w))) continue;
+        if (STOP.has(g[0]) && STOP.has(g[n - 1]) && $('#rp-stop').checked) continue;
+        const k = g.join(' '); ph.set(k, (ph.get(k) || 0) + 1);
+      }
+      let pp = [...ph].filter(([, n]) => n >= min).sort((a, b) => b[1] - a[1] || b[0].split(' ').length - a[0].split(' ').length);
+      pp = pp.filter(([k, n]) => !pp.some(([k2, n2]) => k2 !== k && n2 === n && k2.includes(k))).slice(0, 15);
+      out.push(pp.length ? 'Repeated phrases\n' + pp.map(([w, n]) => `${String(n).padStart(4)}×  “${w}”`).join('\n') : 'Repeated phrases: none');
+      $('#rp-out').value = out.join('\n\n');
+    };
+    onAny(['rp-min','rp-stop','rp-in'], run);
+  }
+});
+
+/* ── IPv6 ──────────────────────────────────────────────────── */
+/* Returns 8 hextets as numbers, or null. Accepts ::, embedded IPv4 and a %zone. */
+function ipv6Parse(s){
+  s = s.trim().replace(/^\[|\]$/g, '').replace(/%.*$/, '');
+  const v4 = s.match(/^(.*:)(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (v4){ const b = v4.slice(2).map(Number); if (b.some(x => x > 255)) return null;
+    s = v4[1] + ((b[0] << 8) | b[1]).toString(16) + ':' + ((b[2] << 8) | b[3]).toString(16); }
+  if (!/^[0-9a-fA-F:]+$/.test(s) || (s.match(/::/g) || []).length > 1) return null;
+  const [l, r] = s.includes('::') ? s.split('::') : [s, null];
+  const part = x => x ? x.split(':').map(h => /^[0-9a-fA-F]{1,4}$/.test(h) ? parseInt(h, 16) : NaN) : [];
+  const L = part(l), R = part(r);
+  if ([...L, ...R].some(isNaN)) return null;
+  const fill = 8 - L.length - R.length;
+  if (r === null ? fill !== 0 : fill < 1) return null;
+  return [...L, ...Array(r === null ? 0 : fill).fill(0), ...R];
+}
+function ipv6Compress(h){
+  let best = [-1, 0], cur = [-1, 0];
+  h.forEach((x, i) => { if (x === 0){ if (cur[0] < 0) cur = [i, 0]; cur[1]++; if (cur[1] > best[1]) best = [...cur]; } else cur = [-1, 0]; });
+  const hex = h.map(x => x.toString(16));
+  if (best[1] < 2) return hex.join(':');
+  return hex.slice(0, best[0]).join(':') + '::' + hex.slice(best[0] + best[1]).join(':');
+}
+const v6Big = h => h.reduce((a, x) => (a << 16n) | BigInt(x), 0n);
+const bigV6 = n => Array.from({ length:8 }, (_, i) => Number((n >> BigInt((7 - i) * 16)) & 0xffffn));
+function ipv6Type(h){
+  const n = v6Big(h), top = h[0];
+  if (n === 0n) return 'unspecified (::)'; if (n === 1n) return 'loopback (::1)';
+  if (h.slice(0, 5).every(x => !x) && h[5] === 0xffff) return 'IPv4-mapped';
+  if (h[0] === 0x64 && h[1] === 0xff9b) return 'NAT64 (64:ff9b::/96)';
+  if ((top & 0xffc0) === 0xfe80) return 'link-local (fe80::/10)';
+  if ((top & 0xfe00) === 0xfc00) return 'unique local / private (fc00::/7)';
+  if ((top & 0xff00) === 0xff00) return 'multicast (ff00::/8)';
+  if (top === 0x2001 && h[1] === 0x0db8) return 'documentation (2001:db8::/32)';
+  if (top === 0x2002) return '6to4 (2002::/16)';
+  if (top === 0x2001 && h[1] === 0) return 'Teredo (2001::/32)';
+  if ((top & 0xe000) === 0x2000) return 'global unicast (2000::/3)';
+  return 'reserved';
+}
+tool({
+  id:'ipv6', name:'IPv6 calculator', group:'Ops',
+  blurb:'Expand or compress any IPv6 address, classify it (link-local, ULA, multicast, documentation…), and work out a prefix’s network, range, size and reverse-DNS zone.',
+  html: `
+    <label class="lbl">Address / prefix</label>
+    <input id="v6-in" type="text" value="2001:db8:85a3::8a2e:370:7334/64">
+    <div class="err" id="v6-err"></div>
+    <div class="outs">
+      ${outRow('Compressed','v6-c')}${outRow('Expanded','v6-e')}${outRow('Type','v6-t')}
+      ${outRow('Network','v6-n')}${outRow('First','v6-f')}${outRow('Last','v6-l')}${outRow('Addresses','v6-cnt')}
+      ${outRow('/64 subnets','v6-64')}${outRow('Reverse DNS','v6-r')}${outRow('As IPv4','v6-4')}
+    </div>`,
+  wire(){
+    const run = () => {
+      const [a, p] = $('#v6-in').value.trim().split('/'), set = (id, v) => $('#' + id).textContent = v;
+      const ids = ['v6-c','v6-e','v6-t','v6-n','v6-f','v6-l','v6-cnt','v6-64','v6-r','v6-4'];
+      const h = a ? ipv6Parse(a) : null; $('#v6-err').textContent = '';
+      if (!h){ ids.forEach(id => set(id, '—')); if (a) $('#v6-err').textContent = 'Not a valid IPv6 address'; return; }
+      const pre = p === undefined || p === '' ? 128 : +p;
+      if (!(pre >= 0 && pre <= 128)){ $('#v6-err').textContent = 'Prefix must be 0–128'; return; }
+      const n = v6Big(h), mask = pre ? ((1n << 128n) - 1n) ^ ((1n << BigInt(128 - pre)) - 1n) : 0n;
+      const net = n & mask, last = net | (((1n << 128n) - 1n) ^ mask);
+      set('v6-c', ipv6Compress(h)); set('v6-e', h.map(x => x.toString(16).padStart(4, '0')).join(':')); set('v6-t', ipv6Type(h));
+      set('v6-n', ipv6Compress(bigV6(net)) + '/' + pre); set('v6-f', ipv6Compress(bigV6(net))); set('v6-l', ipv6Compress(bigV6(last)));
+      const cnt = 1n << BigInt(128 - pre); set('v6-cnt', pre >= 64 ? cnt.toLocaleString('en-US') : `2^${128 - pre} (${cnt.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')})`);
+      set('v6-64', pre <= 64 ? (1n << BigInt(64 - pre)).toLocaleString('en-US') : 'smaller than a /64');
+      const nib = h.map(x => x.toString(16).padStart(4, '0')).join('');
+      const keep = pre === 128 ? 32 : Math.floor(pre / 4);
+      set('v6-r', [...nib.slice(0, keep)].reverse().join('.') + (keep ? '.' : '') + 'ip6.arpa');
+      set('v6-4', ipv6Type(h) === 'IPv4-mapped' || h[0] === 0x64 && h[1] === 0xff9b ? [h[6] >> 8, h[6] & 255, h[7] >> 8, h[7] & 255].join('.') : '—');
+    };
+    onAny(['v6-in'], run);
+  }
+});
+
+/* ── IPv4 representations ──────────────────────────────────── */
+function ipv4Any(s){
+  s = s.trim();
+  if (/^\d+$/.test(s) && +s <= 0xffffffff) return +s;
+  if (/^0x[0-9a-f]{1,8}$/i.test(s)) return parseInt(s, 16);
+  if (/^[01]{32}$/.test(s.replace(/[ .]/g, ''))) return parseInt(s.replace(/[ .]/g, ''), 2);
+  const p = s.split('.'); if (p.length !== 4) return null;
+  const v = p.map(x => /^0x[0-9a-f]+$/i.test(x) ? parseInt(x, 16) : /^0\d+$/.test(x) ? parseInt(x, 8) : /^\d+$/.test(x) ? +x : NaN);
+  if (v.some(x => isNaN(x) || x > 255)) return null;
+  return ((v[0] << 24) >>> 0) + (v[1] << 16) + (v[2] << 8) + v[3];
+}
+const ipv4Str = n => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+function ipv4Class(n){
+  const a = n >>> 24, b = (n >>> 16) & 255;
+  if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return 'private (RFC 1918)';
+  if (a === 127) return 'loopback'; if (a === 169 && b === 254) return 'link-local (APIPA)';
+  if (a === 100 && b >= 64 && b <= 127) return 'carrier-grade NAT (100.64/10)';
+  if (a >= 224 && a <= 239) return 'multicast'; if (n === 0xffffffff) return 'broadcast'; if (a === 0) return '“this network”';
+  if ((a === 192 && b === 0 && ((n >>> 8) & 255) === 2) || (a === 198 && b === 51 && ((n >>> 8) & 255) === 100) || (a === 203 && b === 0 && ((n >>> 8) & 255) === 113)) return 'documentation (TEST-NET)';
+  if (a >= 240) return 'reserved';
+  return 'public';
+}
+tool({
+  id:'ipconv', name:'IP converter', group:'Ops',
+  blurb:'One IPv4 address in every form — dotted, integer, hex, binary, octal — plus its IPv4-mapped IPv6, reverse-DNS name and whether it is private, public, loopback or reserved.',
+  html: `
+    <label class="lbl">IPv4 (dotted, integer, hex or binary)</label>
+    <input id="ic-in" type="text" value="192.168.1.20">
+    <div class="err" id="ic-err"></div>
+    <div class="outs">
+      ${outRow('Dotted','ic-d')}${outRow('Integer','ic-i')}${outRow('Hex','ic-h')}${outRow('Binary','ic-b')}${outRow('Octal dotted','ic-o')}
+      ${outRow('IPv4-mapped IPv6','ic-6')}${outRow('Reverse DNS','ic-r')}${outRow('Kind','ic-k')}
+    </div>`,
+  wire(){
+    const run = () => {
+      const n = ipv4Any($('#ic-in').value), ids = ['ic-d','ic-i','ic-h','ic-b','ic-o','ic-6','ic-r','ic-k'], set = (id, v) => $('#' + id).textContent = v;
+      $('#ic-err').textContent = '';
+      if (n === null){ ids.forEach(id => set(id, '—')); if ($('#ic-in').value.trim()) $('#ic-err').textContent = 'Not an IPv4 address'; return; }
+      const o = [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+      set('ic-d', ipv4Str(n)); set('ic-i', String(n)); set('ic-h', '0x' + n.toString(16).padStart(8, '0'));
+      set('ic-b', o.map(x => x.toString(2).padStart(8, '0')).join('.')); set('ic-o', o.map(x => '0' + x.toString(8)).join('.'));
+      set('ic-6', '::ffff:' + ipv4Str(n)); set('ic-r', [...o].reverse().join('.') + '.in-addr.arpa'); set('ic-k', ipv4Class(n));
+    };
+    onAny(['ic-in'], run);
+  }
+});
+
+/* ── IP range ↔ CIDR, and subnet splitting ─────────────────── */
+function rangeToCidrs(a, b){
+  const out = []; let s = a;
+  while (s <= b){
+    let bits = 32; while (bits > 0){ const size = 2 ** (32 - (bits - 1)); if (s % size !== 0 || s + size - 1 > b) break; bits--; }
+    out.push(`${ipv4Str(s)}/${bits}`); s += 2 ** (32 - bits);
+  }
+  return out;
+}
+tool({
+  id:'iprange', name:'IP range → CIDR', group:'Ops',
+  blurb:'Turn a start–end IPv4 range into the smallest list of CIDR blocks (for firewalls and allow-lists), or split one CIDR into equal smaller subnets.',
+  html: `
+    <div class="row"><div class="seg" id="ir-mode"><button class="on" data-m="range">Range → CIDRs</button><button data-m="split">Split a CIDR</button></div></div>
+    <div id="ir-r"><div class="row">
+      <label class="check">from <input id="ir-a" value="10.0.0.5" style="width:9rem"></label>
+      <label class="check">to <input id="ir-b" value="10.0.1.130" style="width:9rem"></label></div></div>
+    <div id="ir-s" style="display:none"><div class="row">
+      <label class="check">network <input id="ir-c" value="10.20.0.0/22" style="width:10rem"></label>
+      <label class="check">into /<input id="ir-p" type="number" min="1" max="32" value="24" style="width:4rem"></label></div></div>
+    <div class="err" id="ir-err"></div>
+    <label class="lbl" for="ir-out">Blocks <span class="hint" id="ir-n"></span> ${cpyBtn('#ir-out')}</label>
+    <textarea id="ir-out" readonly style="min-height:150px"></textarea>`,
+  wire(){
+    const run = () => {
+      const mode = segVal('#ir-mode', 'm'); $('#ir-r').style.display = mode === 'range' ? '' : 'none'; $('#ir-s').style.display = mode === 'split' ? '' : 'none';
+      $('#ir-err').textContent = ''; $('#ir-out').value = ''; $('#ir-n').textContent = '';
+      if (mode === 'range'){
+        const a = ipv4Any($('#ir-a').value), b = ipv4Any($('#ir-b').value);
+        if (a === null || b === null){ $('#ir-err').textContent = 'Enter two IPv4 addresses'; return; }
+        const xs = rangeToCidrs(Math.min(a, b), Math.max(a, b)); $('#ir-out').value = xs.join('\n'); $('#ir-n').textContent = `(${xs.length}, ${(Math.abs(b - a) + 1).toLocaleString('en-US')} addresses)`;
+      } else {
+        const [ip, pl] = $('#ir-c').value.trim().split('/'); const n = ipv4Any(ip || ''), p = +pl, q = +$('#ir-p').value;
+        if (n === null || !(p >= 0 && p <= 32)){ $('#ir-err').textContent = 'Enter a CIDR like 10.0.0.0/16'; return; }
+        if (!(q >= p && q <= 32)){ $('#ir-err').textContent = `New prefix must be between /${p} and /32`; return; }
+        const count = 2 ** (q - p); if (count > 4096){ $('#ir-err').textContent = `That is ${count.toLocaleString('en-US')} subnets — pick a prefix closer to /${p}`; return; }
+        const base = Math.floor(n / 2 ** (32 - p)) * 2 ** (32 - p), size = 2 ** (32 - q);
+        const xs = Array.from({ length:count }, (_, i) => { const s = base + i * size; return `${ipv4Str(s)}/${q}  (${ipv4Str(s)} – ${ipv4Str(s + size - 1)})`; });
+        $('#ir-out').value = xs.join('\n'); $('#ir-n').textContent = `(${count} × ${size.toLocaleString('en-US')} addresses)`;
+      }
+    };
+    wireSeg('#ir-mode', 'm', run); onAny(['ir-a','ir-b','ir-c','ir-p'], run);
+  }
+});
+
+/* ── URL cleaner + UTM builder ─────────────────────────────── */
+const TRACKING = /^(utm_\w+|fbclid|gclid|gclsrc|dclid|gbraid|wbraid|msclkid|mc_cid|mc_eid|igshid|igsh|yclid|twclid|ttclid|li_fat_id|_hsenc|_hsmi|__hssc|__hstc|__hsfp|hsCtaTracking|mkt_tok|vero_id|vero_conv|oly_anon_id|oly_enc_id|wickedid|s_cid|spm|scm|_ga|_gl|ref_src|ref_url|si|feature|pp|trk|trkCampaign|sc_campaign|sc_channel|cmpid|ncid|soc_src|soc_trk|rb_clickid|epik|srsltid|share_id|smid|sr_share)$/i;
+tool({
+  id:'urlclean', name:'URL cleaner', group:'Encode',
+  blurb:'Strip tracking junk (utm_*, fbclid, gclid, mc_eid, igshid, si and 50 more) from one URL or a whole list — or go the other way and build a correctly encoded UTM campaign link.',
+  html: `
+    <div class="row"><div class="seg" id="uc-mode"><button class="on" data-m="clean">Clean</button><button data-m="utm">Build UTM link</button></div></div>
+    <div id="uc-c">
+      <label class="lbl">URLs (one per line)</label>
+      <textarea id="uc-in" spellcheck="false" style="min-height:110px">https://example.com/article?id=42&utm_source=newsletter&utm_medium=email&fbclid=IwAR0abc
+https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=AbCdEf123&t=42</textarea>
+      <label class="check"><input type="checkbox" id="uc-hash"> also drop #fragment</label>
+    </div>
+    <div id="uc-u" style="display:none">
+      <label class="lbl">Page URL</label><input id="uc-base" type="text" value="https://powertoy.dev/">
+      <div class="row">
+        <label class="check">source* <input id="uc-src" value="newsletter" style="width:8rem"></label>
+        <label class="check">medium <input id="uc-med" value="email" style="width:7rem"></label>
+        <label class="check">campaign <input id="uc-cmp" value="winter launch" style="width:9rem"></label>
+        <label class="check">term <input id="uc-term" style="width:6rem"></label>
+        <label class="check">content <input id="uc-cnt" style="width:6rem"></label>
+      </div>
+    </div>
+    <label class="lbl" for="uc-out">Result ${cpyBtn('#uc-out')}</label>
+    <textarea id="uc-out" readonly style="min-height:90px"></textarea>
+    <p class="hint" id="uc-note"></p>`,
+  wire(){
+    const run = () => {
+      const mode = segVal('#uc-mode', 'm'); $('#uc-c').style.display = mode === 'clean' ? '' : 'none'; $('#uc-u').style.display = mode === 'utm' ? '' : 'none';
+      if (mode === 'clean'){
+        const removed = new Set();
+        $('#uc-out').value = $('#uc-in').value.split('\n').map(l => { const s = l.trim(); if (!s) return '';
+          let u; try { u = new URL(s); } catch { return s; }
+          [...u.searchParams.keys()].forEach(k => { if (TRACKING.test(k)){ removed.add(k); u.searchParams.delete(k); } });
+          if ($('#uc-hash').checked) u.hash = '';
+          return u.toString().replace(/\?$/, ''); }).join('\n');
+        $('#uc-note').textContent = removed.size ? 'Removed: ' + [...removed].join(', ') : 'Nothing to remove.';
+      } else {
+        let u; try { u = new URL($('#uc-base').value.trim()); } catch { $('#uc-out').value = ''; $('#uc-note').textContent = 'Enter a full URL starting with https://'; return; }
+        [['utm_source','uc-src'],['utm_medium','uc-med'],['utm_campaign','uc-cmp'],['utm_term','uc-term'],['utm_content','uc-cnt']].forEach(([k, id]) => {
+          const v = $('#' + id).value.trim(); if (v) u.searchParams.set(k, v); else u.searchParams.delete(k); });
+        $('#uc-out').value = u.toString();
+        $('#uc-note').textContent = $('#uc-src').value.trim() ? 'Tip: keep values lowercase — utm_source=Email and email count as different sources.' : 'utm_source is required by most analytics tools.';
+      }
+    };
+    wireSeg('#uc-mode', 'm', run); onAny(['uc-in','uc-hash','uc-base','uc-src','uc-med','uc-cmp','uc-term','uc-cnt'], run);
+  }
+});
+
 /* ═══════════════════════ shell: nav, routing, search ═══════════════════════ */
-const GROUPS = ['Encode','Convert','Time','Units','Ops','Crypto','Text','Reference','Toys'];
+const GROUPS = ['Encode','Code','Convert','Time','Units','Ops','Crypto','Text','Reference','Toys'];
 const nav = $('#nav'), main = $('#main');
 
 /* pinned favorites */
@@ -10939,6 +12670,7 @@ window.addEventListener('hashchange', () => activate(location.hash.slice(1), fal
 /* The header field only opens the command bar; the bar owns the query. Kept as
    a real <input> so it reads as one to a screen reader and to the keyboard. */
 const q = $('#q');
+q.placeholder = `Search ${TOOLS.length} tools, or run a command`;
 q.addEventListener('click', () => palOpen());
 q.addEventListener('keydown', e => {
   if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); palOpen(); }
