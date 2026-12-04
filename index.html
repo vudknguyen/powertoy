@@ -314,6 +314,27 @@ header.top{
 .thumbs figcaption{font-size:.72rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .thumbs figure span{display:flex;gap:.25rem}
 .thumbs figure button{padding:.05rem .45rem}
+.wave{border:1px solid var(--border);border-radius:var(--radius);background:var(--inset);margin:.4rem 0;overflow:hidden}
+.wave canvas{width:100%;height:160px;display:block;cursor:crosshair;touch-action:none}
+.bigtime.sm{font-size:1.3rem;margin:0;text-align:left}
+.meter{flex:1;min-width:8rem;height:.6rem;background:var(--inset);border-radius:99px;overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--good) 0 70%,#e0a030 70% 88%,var(--bad) 88%);transition:width .06s linear}
+button.rec{background:var(--bad) !important;border-color:var(--bad) !important}
+.takes{display:flex;flex-direction:column;gap:.4rem;margin-top:.5rem}
+.take{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;padding:.5rem .6rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+.take audio{height:2.2rem;flex:1;min-width:14rem}
+.tuner{text-align:center;padding:1.2rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);margin:.5rem 0}
+.tuner .tn{font-size:4.2rem;font-weight:700;line-height:1;color:var(--ink)}
+.tuner .tn sub{font-size:1.4rem;color:var(--muted)}
+.tuner .tf,.tuner .tc{color:var(--muted);font-size:.9rem;margin:.3rem 0;font-variant-numeric:tabular-nums}
+.tbar2{position:relative;height:.6rem;background:var(--inset);border-radius:99px;margin:.8rem auto;max-width:26rem}
+.tbar2 span{position:absolute;left:50%;top:-.25rem;bottom:-.25rem;width:2px;background:var(--muted)}
+.tbar2 i{position:absolute;top:-.35rem;width:1.3rem;height:1.3rem;margin-left:-.65rem;border-radius:50%;background:var(--bad);left:50%;transition:left .1s}
+.tbar2 i.ok{background:var(--good)}
+.tappad{display:block;width:100%;padding:2.4rem 1rem;font-size:1.3rem;font-weight:600;border:2px dashed var(--border-2);border-radius:var(--radius);background:var(--surface);color:var(--ink);cursor:pointer;margin:.4rem 0;user-select:none}
+.tappad small{font-size:.8rem;color:var(--muted);font-weight:400}
+.tappad.hit{animation:tapflash .18s ease-out}
+@keyframes tapflash{from{background:var(--tint);border-color:var(--accent)}}
 .navhome{font-weight:600 !important}
 .brand{cursor:pointer}
 .navtoggle{display:none;background:none;border:1px solid var(--border-2);border-radius:var(--ctl-r);
@@ -16504,8 +16525,389 @@ Everything in this document was generated in the browser.</textarea>
   }
 });
 
+/* ═══════════════════════ audio & video ═══════════════════════ */
+let mediaCtx = null;
+const actxGet = () => mediaCtx || (mediaCtx = new (window.AudioContext || window.webkitAudioContext)());
+/* 16-bit PCM WAV from per-channel Float32Arrays. */
+function encodeWav(channels, sampleRate){
+  const n = channels[0].length, ch = channels.length, buf = new ArrayBuffer(44 + n * ch * 2), v = new DataView(buf);
+  const str = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, ch, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * ch * 2, true); v.setUint16(32, ch * 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * ch * 2, true);
+  for (let i = 0, o = 44; i < n; i++) for (let c = 0; c < ch; c++, o += 2){ const s = Math.max(-1, Math.min(1, channels[c][i])); v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
+  return new Uint8Array(buf);
+}
+const bufChannels = ab => Array.from({ length: ab.numberOfChannels }, (_, c) => ab.getChannelData(c));
+const dbfs = x => x > 0 ? 20 * Math.log10(x) : -Infinity;
+function audioStats(chs){
+  let peak = 0, sum = 0, n = 0;
+  for (const c of chs) for (let i = 0; i < c.length; i++){ const a = Math.abs(c[i]); if (a > peak) peak = a; sum += c[i] * c[i]; n++; }
+  return { peak, rms: Math.sqrt(sum / Math.max(1, n)) };
+}
+/* Min/max per pixel column, for drawing a waveform. */
+function wavePeaks(data, cols){
+  const out = new Float32Array(cols * 2), step = data.length / cols;
+  for (let c = 0; c < cols; c++){ let lo = 1, hi = -1; const a = Math.floor(c * step), b = Math.max(a + 1, Math.floor((c + 1) * step)); for (let i = a; i < b && i < data.length; i++){ const v = data[i]; if (v < lo) lo = v; if (v > hi) hi = v; } out[c * 2] = lo > hi ? 0 : lo; out[c * 2 + 1] = lo > hi ? 0 : hi; }
+  return out;
+}
+/* Trim, fade, gain/normalise and optional mono mix, all on raw samples. */
+function processAudio(chs, rate, { start = 0, end = Infinity, fadeIn = 0, fadeOut = 0, gainDb = 0, normalize = false, mono = false }){
+  const a = Math.max(0, Math.floor(start * rate)), b = Math.min(chs[0].length, Math.floor(Math.min(end, chs[0].length / rate) * rate));
+  let out = chs.map(c => c.slice(a, Math.max(a, b)));
+  if (mono && out.length > 1){ const m = new Float32Array(out[0].length); for (const c of out) for (let i = 0; i < m.length; i++) m[i] += c[i] / out.length; out = [m]; }
+  let g = Math.pow(10, gainDb / 20);
+  if (normalize){ const { peak } = audioStats(out); if (peak > 0) g = Math.pow(10, -1 / 20) / peak; }   // to −1 dBFS
+  const n = out[0].length, fi = Math.floor(fadeIn * rate), fo = Math.floor(fadeOut * rate);
+  for (const c of out) for (let i = 0; i < n; i++){ let k = g; if (i < fi) k *= i / fi; if (i >= n - fo) k *= (n - 1 - i) / fo; c[i] *= k; }
+  return out;
+}
+const fmtSec = s => { if (!isFinite(s)) return '—'; const m = Math.floor(s / 60), x = s - m * 60; return `${m}:${x.toFixed(2).padStart(5, '0')}`; };
+const recMime = kind => ['video/mp4;codecs=avc1', 'video/webm;codecs=vp9,opus', 'video/webm', 'audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm']
+  .filter(m => m.startsWith(kind)).find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
+const extOf = mime => mime.includes('mp4') ? (mime.startsWith('audio') ? 'm4a' : 'mp4') : mime.includes('ogg') ? 'ogg' : 'webm';
+
+/* ── Audio trim & convert ───────────────────────────────────── */
+tool({
+  id:'audioedit', name:'Audio trim & convert', group:'Media',
+  blurb:'Open any audio — or the soundtrack of a video — see its waveform and levels, drag to select, then trim, fade, normalise or mix to mono and save as WAV. Decoded by your browser; nothing is uploaded.',
+  html: `
+    <div class="drop slim" id="ae-drop">Drop an audio or video file, or click to choose</div><input type="file" id="ae-file" accept="audio/*,video/*" style="display:none">
+    <div class="wave"><canvas id="ae-cv" height="160"></canvas></div>
+    <div class="row"><button class="ghost" id="ae-play">▶ Play selection</button><button class="ghost" id="ae-all">Select all</button><span class="hint" id="ae-sel"></span></div>
+    <div class="fields">${fld('ae-s','Start',0,'s')}${fld('ae-e','End',0,'s')}${fld('ae-fi','Fade in',0,'s')}${fld('ae-fo','Fade out',0,'s')}${fld('ae-g','Gain',0,'dB')}</div>
+    <div class="row"><label class="check"><input type="checkbox" id="ae-n"> normalise to −1 dBFS</label><label class="check"><input type="checkbox" id="ae-m"> mix to mono</label></div>
+    <div class="outs">${outRow('File','ae-fn')}${outRow('Duration','ae-d')}${outRow('Sample rate · channels','ae-sr')}${outRow('Peak · RMS','ae-lv')}</div>
+    <p id="ae-err" class="err"></p>
+    <div class="row"><button class="act" id="ae-save">Save WAV</button><span class="hint" id="ae-info"></span></div>`,
+  wire(){
+    let buf = null, name = 'tone', src = null; const cv = $('#ae-cv');
+    const demo = () => { const r = 44100, n = r * 3, l = new Float32Array(n), rr = new Float32Array(n); for (let i = 0; i < n; i++){ const t = i / r, env = Math.min(1, t * 4) * Math.min(1, (3 - t) * 2); l[i] = .5 * Math.sin(2 * Math.PI * 440 * t) * env * (.6 + .4 * Math.sin(t * 5)); rr[i] = .4 * Math.sin(2 * Math.PI * 660 * t) * env; } return { sampleRate: r, numberOfChannels: 2, duration: 3, length: n, getChannelData: c => c ? rr : l }; };
+    const draw = () => {
+      if (!buf) return; const w = cv.width = cv.clientWidth * devicePixelRatio || 800, h = cv.height = 160 * devicePixelRatio, x = cv.getContext('2d'), peaks = wavePeaks(buf.getChannelData(0), w);
+      const s = numIn('#ae-s') || 0, e = numIn('#ae-e') || buf.duration, css = getComputedStyle(document.documentElement);
+      x.clearRect(0, 0, w, h); x.fillStyle = css.getPropertyValue('--tint'); x.fillRect(s / buf.duration * w, 0, (e - s) / buf.duration * w, h);
+      x.fillStyle = css.getPropertyValue('--accent'); for (let i = 0; i < w; i++){ const lo = peaks[i * 2], hi = peaks[i * 2 + 1]; x.fillRect(i, (1 - hi) * h / 2, 1, Math.max(1, (hi - lo) * h / 2)); }
+      $('#ae-sel').textContent = `${fmtSec(s)} → ${fmtSec(e)} (${(e - s).toFixed(2)} s)`;
+    };
+    const load = (b, n) => {
+      buf = b; name = n; const st = audioStats(bufChannels(b));
+      $('#ae-fn').textContent = n; $('#ae-d').textContent = fmtSec(b.duration); $('#ae-sr').textContent = `${b.sampleRate} Hz · ${b.numberOfChannels === 1 ? 'mono' : b.numberOfChannels === 2 ? 'stereo' : b.numberOfChannels + ' channels'}`;
+      $('#ae-lv').textContent = `${dbfs(st.peak).toFixed(1)} dBFS · ${dbfs(st.rms).toFixed(1)} dBFS`;
+      $('#ae-s').value = 0; $('#ae-e').value = +b.duration.toFixed(3); draw();
+    };
+    let drag = null;
+    const tAt = e => { const r = cv.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * buf.duration; };
+    cv.addEventListener('pointerdown', e => { if (!buf) return; drag = tAt(e); cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointermove', e => { if (drag == null) return; const t = tAt(e); $('#ae-s').value = +Math.min(drag, t).toFixed(3); $('#ae-e').value = +Math.max(drag, t).toFixed(3); draw(); });
+    cv.addEventListener('pointerup', () => { drag = null; });
+    onAny(['ae-s','ae-e'], draw); window.addEventListener('resize', draw); document.addEventListener('pt-tool-change', e => { if (e.detail.id === 'audioedit') requestAnimationFrame(draw); else if (src){ try { src.stop(); } catch {} } });
+    $('#ae-all').addEventListener('click', () => { if (!buf) return; $('#ae-s').value = 0; $('#ae-e').value = +buf.duration.toFixed(3); draw(); });
+    const opts = () => ({ start: numIn('#ae-s') || 0, end: numIn('#ae-e') || Infinity, fadeIn: numIn('#ae-fi') || 0, fadeOut: numIn('#ae-fo') || 0, gainDb: numIn('#ae-g') || 0, normalize: $('#ae-n').checked, mono: $('#ae-m').checked });
+    $('#ae-play').addEventListener('click', () => {
+      if (!buf) return; const ctx = actxGet(); if (src){ try { src.stop(); } catch {} src = null; $('#ae-play').textContent = '▶ Play selection'; return; }
+      const chs = processAudio(bufChannels(buf), buf.sampleRate, opts()); if (!chs[0].length) return;
+      const ab = ctx.createBuffer(chs.length, chs[0].length, buf.sampleRate); chs.forEach((c, i) => ab.copyToChannel(c, i));
+      src = ctx.createBufferSource(); src.buffer = ab; src.connect(ctx.destination); src.onended = () => { src = null; $('#ae-play').textContent = '▶ Play selection'; }; src.start(); $('#ae-play').textContent = '■ Stop';
+    });
+    wireDrop('#ae-drop', '#ae-file', async ([f]) => {
+      $('#ae-err').textContent = '';
+      try { load(await actxGet().decodeAudioData(await f.arrayBuffer()), f.name); } catch { $('#ae-err').textContent = `Your browser can’t decode ${f.name}. WAV, MP3, AAC/M4A, OGG/Opus and FLAC usually work; for video, the audio track has to be in one of those.`; }
+    });
+    $('#ae-save').addEventListener('click', () => {
+      if (!buf) return; const chs = processAudio(bufChannels(buf), buf.sampleRate, opts()); if (!chs[0].length) return void ($('#ae-err').textContent = 'The selection is empty.');
+      const wav = encodeWav(chs, buf.sampleRate); saveBlob(new Blob([wav], { type:'audio/wav' }), baseName({ name }) + '-edit.wav'); $('#ae-info').textContent = `${fmtSec(chs[0].length / buf.sampleRate)} · ${humanBytes(wav.length)}`;
+    });
+    load(demo(), 'demo-tone.wav');
+  }
+});
+
+/* ── Voice recorder ─────────────────────────────────────────── */
+tool({
+  id:'recorder', name:'Voice recorder', group:'Media',
+  blurb:'Record from your microphone with a live level meter, play takes back, and download them (WebM/Opus or M4A, or WAV). Recordings stay in this tab only.',
+  html: `
+    <div class="row"><button class="act" id="vr-go">● Record</button><span class="bigtime sm" id="vr-t">00:00</span><div class="meter"><i id="vr-lv"></i></div></div>
+    <label class="check"><input type="checkbox" id="vr-ec" checked> echo cancellation &amp; noise suppression</label>
+    <p id="vr-err" class="err"></p>
+    <div id="vr-list" class="takes"></div>`,
+  wire(){
+    let rec = null, stream = null, t0 = 0, raf = 0, n = 0;
+    const stop = () => { if (rec && rec.state !== 'inactive') rec.stop(); };
+    $('#vr-go').addEventListener('click', async () => {
+      if (rec && rec.state === 'recording') return stop();
+      $('#vr-err').textContent = '';
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return void ($('#vr-err').textContent = 'Recording isn’t supported in this browser.');
+      try { const ec = $('#vr-ec').checked; stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: ec, noiseSuppression: ec, autoGainControl: ec } }); }
+      catch { return void ($('#vr-err').textContent = 'Microphone permission was denied or no microphone was found.'); }
+      const mime = recMime('audio'), chunks = []; rec = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
+      const an = actxGet().createAnalyser(); an.fftSize = 1024; actxGet().createMediaStreamSource(stream).connect(an); const d = new Float32Array(an.fftSize);
+      const tick = () => { an.getFloatTimeDomainData(d); let p = 0; for (const v of d) p = Math.max(p, Math.abs(v)); $('#vr-lv').style.width = Math.min(100, Math.max(0, (dbfs(p) + 60) / 60 * 100)) + '%'; $('#vr-t').textContent = fmtClock(Date.now() - t0, false); raf = requestAnimationFrame(tick); };
+      rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+      rec.onstop = () => {
+        cancelAnimationFrame(raf); stream.getTracks().forEach(t => t.stop()); $('#vr-lv').style.width = '0'; $('#vr-go').textContent = '● Record'; $('#vr-go').classList.remove('rec');
+        const blob = new Blob(chunks, { type: rec.mimeType || mime || 'audio/webm' }), url = URL.createObjectURL(blob), id = ++n, ext = extOf(blob.type), dur = (Date.now() - t0) / 1000;
+        const row = document.createElement('div'); row.className = 'take';
+        row.innerHTML = `<b>Take ${id}</b><span class="hint">${fmtSec(dur)} · ${humanBytes(blob.size)}</span><audio controls src="${url}"></audio><button class="ghost" data-a="dl">Download .${ext}</button><button class="ghost" data-a="wav">WAV</button><button class="ghost" data-a="del" aria-label="Delete">×</button>`;
+        row.addEventListener('click', async e => { const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
+          if (a === 'dl') saveBlob(blob, `recording-${id}.${ext}`);
+          else if (a === 'wav'){ try { const ab = await actxGet().decodeAudioData(await blob.arrayBuffer()); saveBlob(new Blob([encodeWav(bufChannels(ab), ab.sampleRate)], { type:'audio/wav' }), `recording-${id}.wav`); } catch { $('#vr-err').textContent = 'Could not convert that take to WAV.'; } }
+          else { URL.revokeObjectURL(url); row.remove(); } });
+        $('#vr-list').prepend(row);
+      };
+      t0 = Date.now(); rec.start(250); tick(); $('#vr-go').textContent = '■ Stop'; $('#vr-go').classList.add('rec');
+    });
+    document.addEventListener('pt-tool-change', e => { if (e.detail.id !== 'recorder') stop(); });
+  }
+});
+
+/* ── Tone & noise generator ─────────────────────────────────── */
+function synthTone({ type = 'sine', freq = 440, freq2 = 0, dur = 2, rate = 44100, vol = .5, pan = 0 }){
+  const n = Math.round(dur * rate), L = new Float32Array(n), R = new Float32Array(n); let ph = 0, b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, br = 0;
+  const gl = vol * Math.min(1, 1 - pan), gr = vol * Math.min(1, 1 + pan), fade = Math.min(n / 2, rate * .01);
+  for (let i = 0; i < n; i++){
+    const f = freq2 > 0 ? freq * Math.pow(freq2 / freq, i / n) : freq; ph = (ph + f / rate) % 1; let s;
+    if (type === 'sine') s = Math.sin(2 * Math.PI * ph); else if (type === 'square') s = ph < .5 ? 1 : -1; else if (type === 'sawtooth') s = 2 * ph - 1; else if (type === 'triangle') s = 1 - 4 * Math.abs(ph - .5);
+    else { const w = Math.random() * 2 - 1;
+      if (type === 'white') s = w;
+      else if (type === 'pink'){ b0 = .99886 * b0 + w * .0555179; b1 = .99332 * b1 + w * .0750759; b2 = .969 * b2 + w * .153852; b3 = .8665 * b3 + w * .3104856; b4 = .55 * b4 + w * .5329522; b5 = -.7616 * b5 - w * .016898; s = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * .5362) * .11; b6 = w * .115926; }
+      else { br = (br + .02 * w) / 1.02; s = br * 3.5; } }
+    const env = Math.min(1, i / fade, (n - 1 - i) / fade); L[i] = s * gl * env; R[i] = s * gr * env;
+  }
+  return [L, R];
+}
+tool({
+  id:'tonegen', name:'Tone & noise generator', group:'Media',
+  blurb:'Sine, square, sawtooth or triangle tones, frequency sweeps, and white, pink or brown noise — play them live to test speakers, hearing or left/right wiring, or save as WAV.',
+  html: `
+    <div class="row"><select id="tg-w" style="width:auto" aria-label="Waveform"><option>sine</option><option>square</option><option>sawtooth</option><option>triangle</option><option value="white">white noise</option><option value="pink">pink noise</option><option value="brown">brown noise</option></select>
+      <label class="check"><input type="checkbox" id="tg-sw"> sweep to</label><input id="tg-f2" type="text" value="8000" style="width:6rem" aria-label="Sweep end frequency"></div>
+    <div class="rngs">${rng('tg-f','Frequency',20,20000,440,1,' Hz')}${rng('tg-v','Volume',0,100,30,1,'%')}${rng('tg-p','Balance L/R',-100,100,0,1)}${rng('tg-d','Length (WAV)',1,60,5,1,' s')}</div>
+    <div class="row"><button class="act" id="tg-go">▶ Play</button><button class="ghost" id="tg-save">Save WAV</button>${['A4 440','C4 261.63','1 kHz 1000','50 Hz 50','15 kHz 15000'].map(p => { const [l, f] = [p.slice(0, p.lastIndexOf(' ')), p.slice(p.lastIndexOf(' ') + 1)]; return `<button class="chip" data-f="${f}">${l}</button>`; }).join('')}</div>
+    <p class="hint">Start quiet — high volumes at high frequencies can damage hearing and small speakers.</p>`,
+  wire(){
+    let node = null, gain = null, pan = null, timer = 0;
+    const fLog = v => Math.round(20 * Math.pow(1000, (v - 20) / (20000 - 20)) * 100) / 100;   // slider is log-scaled
+    const fSet = f => { $('#tg-f').value = 20 + (Math.log(f / 20) / Math.log(1000)) * (20000 - 20); $('#tg-f-o').textContent = f + ' Hz'; };
+    const freq = () => fLog(+$('#tg-f').value);
+    const stop = () => { clearTimeout(timer); if (node){ try { node.stop(); } catch {} node.disconnect(); node = null; } $('#tg-go').textContent = '▶ Play'; };
+    const live = () => {
+      if (!node) return; const ctx = actxGet(), t = ctx.currentTime;
+      gain.gain.setTargetAtTime(rv('tg-v') / 100 * .5, t, .02); pan.pan.setTargetAtTime(rv('tg-p') / 100, t, .02);
+      if (node.frequency){ node.frequency.cancelScheduledValues(t); node.frequency.setTargetAtTime(freq(), t, .01); if ($('#tg-sw').checked){ const f2 = numIn('#tg-f2'); if (f2 > 0) node.frequency.exponentialRampToValueAtTime(f2, t + rv('tg-d')); } }
+    };
+    $('#tg-go').addEventListener('click', () => {
+      if (node) return stop(); const ctx = actxGet(); ctx.resume?.(); const type = $('#tg-w').value;
+      gain = ctx.createGain(); gain.gain.value = 0; pan = ctx.createStereoPanner(); gain.connect(pan); pan.connect(ctx.destination);
+      if (['white','pink','brown'].includes(type)){ const [L] = synthTone({ type, dur: 4, rate: ctx.sampleRate, vol: 1 }); const ab = ctx.createBuffer(1, L.length, ctx.sampleRate); ab.copyToChannel(L, 0); node = ctx.createBufferSource(); node.buffer = ab; node.loop = true; }
+      else { node = ctx.createOscillator(); node.type = type; node.frequency.value = freq(); }
+      node.connect(gain); node.start(); live(); $('#tg-go').textContent = '■ Stop';
+      if ($('#tg-sw').checked) timer = setTimeout(stop, rv('tg-d') * 1000);
+    });
+    wireRng(['tg-v','tg-p','tg-d'], live);
+    $('#tg-f').addEventListener('input', () => { $('#tg-f-o').textContent = freq() + ' Hz'; live(); });
+    $$('#tool-tonegen [data-f]').forEach(b => b.addEventListener('click', () => { fSet(+b.dataset.f); live(); }));
+    $('#tg-w').addEventListener('change', () => { if (node){ stop(); $('#tg-go').click(); } });
+    $('#tg-save').addEventListener('click', () => {
+      const ch = synthTone({ type: $('#tg-w').value, freq: freq(), freq2: $('#tg-sw').checked ? numIn('#tg-f2') || 0 : 0, dur: rv('tg-d'), vol: rv('tg-v') / 100, pan: rv('tg-p') / 100 });
+      saveBlob(new Blob([encodeWav(ch, 44100)], { type:'audio/wav' }), `${$('#tg-w').value}-${freq()}hz.wav`);
+    });
+    document.addEventListener('pt-tool-change', e => { if (e.detail.id !== 'tonegen') stop(); });
+    fSet(440);
+  }
+});
+
+/* ── Tuner / pitch detector ─────────────────────────────────── */
+const NOTE_NAMES = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+/* Normalised autocorrelation with parabolic interpolation (McLeod-style
+   first-peak picking). Returns Hz, or 0 when there's no clear pitch. */
+function detectPitch(buf, rate){
+  const n = buf.length; let rms = 0; for (const v of buf) rms += v * v; if (Math.sqrt(rms / n) < .01) return 0;
+  const minLag = Math.floor(rate / 2000), maxLag = Math.min(n >> 1, Math.floor(rate / 40)), nsdf = new Float32Array(maxLag + 1);
+  for (let lag = minLag; lag <= maxLag; lag++){ let ac = 0, m = 0; for (let i = 0; i + lag < n; i++){ ac += buf[i] * buf[i + lag]; m += buf[i] * buf[i] + buf[i + lag] * buf[i + lag]; } nsdf[lag] = m ? 2 * ac / m : 0; }
+  let best = -1, bestV = 0; const gmax = Math.max(...nsdf.subarray(minLag));
+  for (let lag = minLag + 1; lag < maxLag; lag++) if (nsdf[lag] > nsdf[lag - 1] && nsdf[lag] >= nsdf[lag + 1] && nsdf[lag] > .9 * gmax){ best = lag; bestV = nsdf[lag]; break; }
+  if (best < 0 || bestV < .5) return 0;
+  const a = nsdf[best - 1], b = nsdf[best], c = nsdf[best + 1], shift = (a - c) / (2 * (a - 2 * b + c) || 1);
+  return rate / (best + shift);
+}
+const noteOf = (f, a4 = 440) => { const m = 69 + 12 * Math.log2(f / a4), r = Math.round(m); return { name: NOTE_NAMES[((r % 12) + 12) % 12], oct: Math.floor(r / 12) - 1, cents: Math.round((m - r) * 100), midi: r }; };
+tool({
+  id:'tuner', name:'Tuner & pitch detector', group:'Media',
+  blurb:'A chromatic tuner from your microphone: the note, octave and how many cents sharp or flat — for guitar, voice or anything with a clear pitch. Reference A4 is adjustable.',
+  html: `
+    <div class="row"><button class="act" id="tu-go">🎤 Start</button><label class="check">A4 = <input id="tu-a" type="number" min="400" max="480" value="440" style="width:5rem"> Hz</label></div>
+    <div class="tuner"><div class="tn" id="tu-n">—</div><div class="tf" id="tu-f">listening for a steady note…</div><div class="tbar2"><i id="tu-i"></i><span></span></div><div class="tc" id="tu-c"></div></div>
+    <p id="tu-err" class="err"></p>`,
+  wire(){
+    let stream = null, raf = 0, hist = [];
+    const stop = () => { cancelAnimationFrame(raf); stream?.getTracks().forEach(t => t.stop()); stream = null; $('#tu-go').textContent = '🎤 Start'; };
+    $('#tu-go').addEventListener('click', async () => {
+      if (stream) return stop();
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); } catch { return void ($('#tu-err').textContent = 'Microphone permission was denied or no microphone was found.'); }
+      $('#tu-err').textContent = ''; $('#tu-go').textContent = '■ Stop';
+      const ctx = actxGet(), an = ctx.createAnalyser(); an.fftSize = 4096; ctx.createMediaStreamSource(stream).connect(an); const d = new Float32Array(an.fftSize);
+      const tick = () => {
+        an.getFloatTimeDomainData(d); const f = detectPitch(d, ctx.sampleRate);
+        if (f){ hist.push(f); if (hist.length > 5) hist.shift(); const med = [...hist].sort((a, b) => a - b)[hist.length >> 1], n = noteOf(med, numIn('#tu-a') || 440);
+          $('#tu-n').innerHTML = `${n.name}<sub>${n.oct}</sub>`; $('#tu-f').textContent = `${med.toFixed(1)} Hz`; $('#tu-c').textContent = n.cents === 0 ? 'in tune' : `${n.cents > 0 ? '+' : ''}${n.cents} cents ${n.cents > 0 ? 'sharp' : 'flat'}`;
+          $('#tu-i').style.left = `${50 + n.cents}%`; $('#tu-i').className = Math.abs(n.cents) <= 5 ? 'ok' : ''; }
+        raf = requestAnimationFrame(tick);
+      };
+      tick();
+    });
+    document.addEventListener('pt-tool-change', e => { if (e.detail.id !== 'tuner') stop(); });
+  }
+});
+
+/* ── Tap tempo ──────────────────────────────────────────────── */
+/* BPM from tap times: average interval over the recent taps, restarting
+   after a pause longer than two seconds. */
+function tapBpm(times){ if (times.length < 2) return 0; const iv = times.slice(1).map((t, i) => t - times[i]); return 60000 / (iv.reduce((a, b) => a + b, 0) / iv.length); }
+tool({
+  id:'tapbpm', name:'Tap tempo (BPM)', group:'Media',
+  blurb:'Tap a key or the pad along with a song to find its BPM, then get delay and reverb times for every note length — or type a BPM to skip the tapping.',
+  html: `
+    <button class="tappad" id="tb-pad">Tap here<br><small>or press any key</small></button>
+    <div class="row"><label class="check">BPM <input id="tb-b" type="text" value="120" style="width:6rem"></label><button class="ghost" id="tb-r">Reset</button><span class="hint" id="tb-n"></span></div>
+    <table class="reftable" id="tb-t"></table>`,
+  wire(){
+    let taps = [];
+    const table = () => { const b = numIn('#tb-b'); if (!(b > 0)) return void ($('#tb-t').innerHTML = ''); const q = 60000 / b;
+      $('#tb-t').innerHTML = `<thead><tr><th>Note</th><th>Straight</th><th>Dotted</th><th>Triplet</th><th>Hz (LFO)</th></tr></thead><tbody>${[['1/1', 4], ['1/2', 2], ['1/4', 1], ['1/8', .5], ['1/16', .25], ['1/32', .125]].map(([l, k]) => `<tr><td>${l}</td><td>${fmtN(q * k, 1)} ms</td><td>${fmtN(q * k * 1.5, 1)} ms</td><td>${fmtN(q * k * 2 / 3, 1)} ms</td><td>${fmtN(1000 / (q * k), 3)}</td></tr>`).join('')}</tbody>`; };
+    const tap = () => { const t = performance.now(); if (taps.length && t - taps[taps.length - 1] > 2000) taps = []; taps.push(t); if (taps.length > 12) taps.shift();
+      const b = tapBpm(taps); if (b){ $('#tb-b').value = b.toFixed(1); table(); } $('#tb-n').textContent = `${taps.length} tap${taps.length > 1 ? 's' : ''}`; $('#tb-pad').classList.remove('hit'); void $('#tb-pad').offsetWidth; $('#tb-pad').classList.add('hit'); };
+    $('#tb-pad').addEventListener('pointerdown', e => { e.preventDefault(); tap(); });
+    document.addEventListener('keydown', e => { if (currentTool !== 'tapbpm' || e.target.closest('input,textarea,select') || e.metaKey || e.ctrlKey || e.repeat) return; e.preventDefault(); tap(); });
+    $('#tb-r').addEventListener('click', () => { taps = []; $('#tb-n').textContent = ''; });
+    onAny(['tb-b'], table);
+  }
+});
+
+/* ── Screen recorder & webcam ───────────────────────────────── */
+function recorderTool({ id, p, name, blurb, getStream, photo }){
+  tool({ id, name, group:'Media', blurb,
+    html: `
+      <div class="row">${photo ? `<button class="ghost" id="${p}-cam">Start camera</button><button class="ghost" id="${p}-snap" disabled>📸 Photo</button>` : ''}<button class="act" id="${p}-go">● Record</button>
+        <label class="check"><input type="checkbox" id="${p}-mic"${photo ? ' checked' : ''}> microphone</label><span class="bigtime sm" id="${p}-t">00:00</span></div>
+      <video id="${p}-v" playsinline muted style="width:100%;max-height:420px;background:#000;border-radius:var(--radius);display:none"></video>
+      <p id="${p}-err" class="err"></p>
+      <div id="${p}-list" class="takes"></div>`,
+    wire(){
+      let stream = null, rec = null, t0 = 0, timer = 0, n = 0; const v = $(`#${p}-v`);
+      const ensure = async () => { if (stream) return stream; stream = await getStream($(`#${p}-mic`).checked); v.srcObject = stream; v.style.display = ''; await v.play().catch(() => {}); stream.getVideoTracks()[0]?.addEventListener('ended', stopAll); if ($(`#${p}-snap`)) $(`#${p}-snap`).disabled = false; if ($(`#${p}-cam`)) $(`#${p}-cam`).textContent = 'Stop camera'; return stream; };
+      const stopAll = () => { if (rec && rec.state !== 'inactive') rec.stop(); stream?.getTracks().forEach(t => t.stop()); stream = null; v.style.display = 'none'; clearInterval(timer); if ($(`#${p}-snap`)) $(`#${p}-snap`).disabled = true; if ($(`#${p}-cam`)) $(`#${p}-cam`).textContent = 'Start camera'; };
+      const addTake = (blob, label, ext) => { const url = URL.createObjectURL(blob), k = ++n, row = document.createElement('div'); row.className = 'take';
+        row.innerHTML = `<b>${label} ${k}</b><span class="hint">${humanBytes(blob.size)}</span>${blob.type.startsWith('image') ? `<img src="${url}" alt="" style="max-height:90px;border-radius:6px">` : `<video controls src="${url}" style="max-height:120px;border-radius:6px"></video>`}<button class="ghost" data-a="dl">Download .${ext}</button><button class="ghost" data-a="del" aria-label="Delete">×</button>`;
+        row.addEventListener('click', e => { const a = e.target.closest('[data-a]')?.dataset.a; if (a === 'dl') saveBlob(blob, `${id}-${k}.${ext}`); else if (a === 'del'){ URL.revokeObjectURL(url); row.remove(); } }); $(`#${p}-list`).prepend(row); };
+      $(`#${p}-go`).addEventListener('click', async () => {
+        if (rec && rec.state === 'recording'){ rec.stop(); return; }
+        $(`#${p}-err`).textContent = '';
+        if (!window.MediaRecorder) return void ($(`#${p}-err`).textContent = 'Recording isn’t supported in this browser.');
+        try { await ensure(); } catch (e){ return void ($(`#${p}-err`).textContent = e.name === 'NotAllowedError' ? 'Permission was denied.' : 'Could not start capture: ' + e.message); }
+        const mime = recMime('video'), chunks = []; rec = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
+        rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+        rec.onstop = () => { clearInterval(timer); $(`#${p}-go`).textContent = '● Record'; $(`#${p}-go`).classList.remove('rec'); const blob = new Blob(chunks, { type: rec.mimeType || 'video/webm' }); addTake(blob, 'Clip', extOf(blob.type)); if (!photo) stopAll(); };
+        rec.start(500); t0 = Date.now(); timer = setInterval(() => { $(`#${p}-t`).textContent = fmtClock(Date.now() - t0, false); }, 250); $(`#${p}-go`).textContent = '■ Stop'; $(`#${p}-go`).classList.add('rec');
+      });
+      if (photo){
+        $(`#${p}-cam`).addEventListener('click', async () => { if (stream) return stopAll(); try { await ensure(); } catch { $(`#${p}-err`).textContent = 'Camera permission was denied or no camera was found.'; } });
+        $(`#${p}-snap`).addEventListener('click', () => { const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0); c.toBlob(b => addTake(b, 'Photo', 'png'), 'image/png'); });
+      }
+      document.addEventListener('pt-tool-change', e => { if (e.detail.id !== id) stopAll(); });
+    } });
+}
+recorderTool({ id:'screenrec', p:'scr', name:'Screen recorder',
+  blurb:'Record your screen, a window or a browser tab — with your microphone if you like — and download the video. Runs in the browser; the recording never leaves your machine.',
+  getStream: async mic => {
+    if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('screen capture isn’t available here');
+    const s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true });
+    if (mic){ try { const m = await navigator.mediaDevices.getUserMedia({ audio: true }); m.getAudioTracks().forEach(t => s.addTrack(t)); } catch {} }
+    return s;
+  } });
+recorderTool({ id:'webcam', p:'wcm', name:'Webcam photo & video', photo: true,
+  blurb:'Take photos and record video from your webcam, then download them — a mirror and camera check that keeps everything on your computer.',
+  getStream: mic => navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: mic }) });
+
+/* ── Video → GIF & frame grabber ────────────────────────────── */
+const seekTo = (v, t) => new Promise(r => { if (Math.abs(v.currentTime - t) < 1e-3 && v.readyState >= 2) return r(); const h = () => { v.removeEventListener('seeked', h); r(); }; v.addEventListener('seeked', h); v.currentTime = t; });
+function videoTool({ id, p, name, blurb, gif }){
+  tool({ id, name, group:'Media', blurb,
+    html: `
+      <div class="drop slim" id="${p}-drop">Drop a video (MP4, WebM, MOV…), or click to choose</div><input type="file" id="${p}-file" accept="video/*" style="display:none">
+      <video id="${p}-v" controls playsinline muted style="width:100%;max-height:380px;background:#000;border-radius:var(--radius);display:none"></video>
+      ${gif ? `<div class="fields">${fld(p + '-s','Start',0,'s')}${fld(p + '-e','End',3,'s')}${fld(p + '-fps','Frame rate',10,'fps')}${fld(p + '-w','Width',480,'px')}${fld(p + '-k','Colours',128)}</div>
+        <div class="row"><button class="ghost" id="${p}-here">Start = current time</button><label class="check"><input type="checkbox" id="${p}-d"> dither</label><button class="act" id="${p}-go" disabled>Make GIF</button><span class="hint" id="${p}-info"></span></div>
+        <div class="pv checker imgpv"><img id="${p}-img" alt="GIF preview" style="max-width:100%"></div><div class="row"><button class="ghost" id="${p}-save" disabled>Download GIF</button></div>`
+      : `<div class="row"><button class="act" id="${p}-snap" disabled>📸 Grab this frame</button>${fmtSel(p)}<label class="check">or every <input id="${p}-n" type="number" min=".1" step=".1" value="1" style="width:5rem"> s</label><button class="ghost" id="${p}-all" disabled>Extract to ZIP</button><span class="hint" id="${p}-info"></span></div>
+        <div id="${p}-list" class="thumbs"></div>`}
+      <p id="${p}-err" class="err"></p>`,
+    wire(){
+      const v = $(`#${p}-v`); let name = 'video', url = '';
+      wireDrop(`#${p}-drop`, `#${p}-file`, ([f]) => { if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(f); name = baseName(f); v.src = url; v.style.display = ''; $(`#${p}-err`).textContent = ''; });
+      v.addEventListener('loadedmetadata', async () => {
+        // WebM from MediaRecorder often has no duration in its header: seek past the end to make the browser find it.
+        if (!isFinite(v.duration)){ v.currentTime = 1e9; await new Promise(r => v.addEventListener('durationchange', r, { once: true })); v.currentTime = 0; }
+        $(`#${p}-info`).textContent = `${v.videoWidth} × ${v.videoHeight} · ${fmtSec(v.duration)}`;
+        if (gif){ $(`#${p}-e`).value = +Math.min(v.duration, 3).toFixed(2); $(`#${p}-w`).value = Math.min(480, v.videoWidth); $(`#${p}-go`).disabled = false; } else { $(`#${p}-snap`).disabled = $(`#${p}-all`).disabled = false; }
+      });
+      v.addEventListener('error', () => { $(`#${p}-err`).textContent = 'Your browser can’t play this video format (MP4/H.264 and WebM are safest).'; });
+      const frameAt = async (t, w) => { await seekTo(v, t); const W = w || v.videoWidth, H = Math.round(W * v.videoHeight / v.videoWidth), c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').drawImage(v, 0, 0, W, H); return c; };
+      if (gif){
+        let blob = null, out = '';
+        $(`#${p}-here`).addEventListener('click', () => { $(`#${p}-s`).value = +v.currentTime.toFixed(2); });
+        $(`#${p}-go`).addEventListener('click', async () => {
+          const s = Math.max(0, numIn(`#${p}-s`) || 0), e = Math.min(v.duration, numIn(`#${p}-e`) || 0), fps = Math.max(1, Math.min(30, numIn(`#${p}-fps`) || 10)), W = Math.max(16, Math.min(1200, Math.round(numIn(`#${p}-w`)) || 480));
+          if (!(e > s)) return void ($(`#${p}-err`).textContent = 'End must be after start.');
+          const n = Math.min(300, Math.ceil((e - s) * fps)); if (n === 300) $(`#${p}-err`).textContent = 'Capped at 300 frames — shorten the clip or lower the frame rate.'; else $(`#${p}-err`).textContent = '';
+          $(`#${p}-go`).disabled = true; v.pause(); const frames = []; let H = 0;
+          for (let i = 0; i < n; i++){ const c = await frameAt(s + i / fps, W); H = c.height; frames.push(c.getContext('2d').getImageData(0, 0, W, H).data); $(`#${p}-info`).textContent = `capturing ${i + 1}/${n}…`; }
+          $(`#${p}-info`).textContent = 'encoding…'; await new Promise(r => setTimeout(r, 20));
+          const bytes = gifEncode(frames, W, H, { delay: 1000 / fps, dither: $(`#${p}-d`).checked, colors: Math.max(2, Math.min(256, Math.round(numIn(`#${p}-k`)) || 128)) });
+          blob = new Blob([bytes], { type:'image/gif' }); if (out) URL.revokeObjectURL(out); out = URL.createObjectURL(blob); $(`#${p}-img`).src = out; $(`#${p}-save`).disabled = false; $(`#${p}-go`).disabled = false;
+          $(`#${p}-info`).textContent = `${n} frames · ${W} × ${H} · ${humanBytes(bytes.length)}`;
+        });
+        $(`#${p}-save`).addEventListener('click', () => blob && saveBlob(blob, name + '.gif'));
+      } else {
+        const add = (c, t) => { const fig = document.createElement('figure'), u = c.toDataURL(); fig.innerHTML = `<img src="${u}" alt=""><figcaption>${fmtSec(t)}</figcaption><span><button class="ghost" data-a="dl">Save</button></span>`;
+          fig.querySelector('[data-a]').addEventListener('click', () => saveCanvas(c, $(`#${p}-fmt`).value, `${name}-${t.toFixed(2)}s`)); $(`#${p}-list`).prepend(fig); };
+        $(`#${p}-snap`).addEventListener('click', async () => { v.pause(); const t = v.currentTime; add(await frameAt(t), t); });
+        $(`#${p}-all`).addEventListener('click', async () => {
+          const step = Math.max(.1, numIn(`#${p}-n`) || 1), fmt = $(`#${p}-fmt`).value, ext = fmt === 'jpeg' ? 'jpg' : fmt, entries = [], n = Math.min(500, Math.floor(v.duration / step) + 1); v.pause();
+          for (let i = 0; i < n; i++){ const t = Math.min(v.duration - .001, i * step), c = await frameAt(t); const b = await new Promise(r => c.toBlob(r, 'image/' + fmt, .92)); entries.push({ name: `${name}-${String(i + 1).padStart(String(n).length, '0')}-${t.toFixed(2)}s.${ext}`, data: new Uint8Array(await b.arrayBuffer()) }); $(`#${p}-info`).textContent = `frame ${i + 1}/${n}…`; }
+          saveBlob(await zipBuild(entries, false), `${name}-frames.zip`); $(`#${p}-info`).textContent = `${n} frames saved`;
+        });
+      }
+    } });
+}
+videoTool({ id:'video2gif', p:'vg', name:'Video to GIF', gif: true, blurb:'Turn a clip from any video your browser can play into an animated GIF — pick the start, end, frame rate, width and colours. Frames are captured and encoded right here.' });
+videoTool({ id:'vframes', p:'vf', name:'Video frame grabber', blurb:'Scrub to the exact frame and save it as PNG, JPEG or WebP — or pull a frame every N seconds into a ZIP for thumbnails and storyboards.' });
+
+/* ── Text to speech ─────────────────────────────────────────── */
+tool({
+  id:'tts', name:'Text to speech', group:'Media',
+  blurb:'Read text aloud with your system’s voices — pick voice, speed and pitch, pause and resume. Uses the speech engine built into your OS, so it works offline with local voices.',
+  html: `
+    <label class="lbl" for="ts2-in">Text</label>
+    <textarea id="ts2-in" style="min-height:140px">The quick brown fox jumps over the lazy dog. Everything here runs on your own computer.</textarea>
+    <div class="row"><select id="ts2-v" style="width:auto;max-width:22rem" aria-label="Voice"></select><label class="check"><input type="checkbox" id="ts2-local" checked> offline voices only</label></div>
+    <div class="rngs">${rng('ts2-r','Speed',.5,2,1,.05,'×')}${rng('ts2-p','Pitch',0,2,1,.05)}</div>
+    <div class="row"><button class="act" id="ts2-go">▶ Speak</button><button class="ghost" id="ts2-pause">Pause</button><button class="ghost" id="ts2-stop">Stop</button><span class="hint" id="ts2-info"></span></div>`,
+  wire(){
+    const ss = window.speechSynthesis; if (!ss){ $('#ts2-info').textContent = 'Speech synthesis isn’t available in this browser.'; return; }
+    const fill = () => { const vs = ss.getVoices().filter(v => !$('#ts2-local').checked || v.localService), cur = $('#ts2-v').value;
+      $('#ts2-v').innerHTML = vs.map(v => `<option value="${esc(v.name)}"${v.default ? ' selected' : ''}>${esc(v.name)} — ${esc(v.lang)}${v.localService ? '' : ' (online)'}</option>`).join('') || '<option value="">default voice</option>'; if (cur && vs.some(v => v.name === cur)) $('#ts2-v').value = cur; };
+    ss.addEventListener?.('voiceschanged', fill); fill(); $('#ts2-local').addEventListener('change', fill);
+    wireRng(['ts2-r','ts2-p'], () => {});
+    $('#ts2-go').addEventListener('click', () => { ss.cancel(); const u = new SpeechSynthesisUtterance($('#ts2-in').value); const v = ss.getVoices().find(x => x.name === $('#ts2-v').value); if (v){ u.voice = v; u.lang = v.lang; }
+      u.rate = rv('ts2-r'); u.pitch = rv('ts2-p'); u.onstart = () => $('#ts2-info').textContent = 'speaking…'; u.onend = () => $('#ts2-info').textContent = ''; ss.speak(u); });
+    $('#ts2-pause').addEventListener('click', () => { if (ss.paused){ ss.resume(); $('#ts2-pause').textContent = 'Pause'; } else { ss.pause(); $('#ts2-pause').textContent = 'Resume'; } });
+    $('#ts2-stop').addEventListener('click', () => { ss.cancel(); $('#ts2-info').textContent = ''; });
+    document.addEventListener('pt-tool-change', e => { if (e.detail.id !== 'tts') ss.cancel(); });
+  }
+});
+
 /* ═══════════════════════ shell: nav, routing, search ═══════════════════════ */
-const GROUPS = ['Encode','Code','Convert','Design','Image','Time','Units','Math','Money','Ops','Crypto','Files','PDF','Text','Reference','Toys'];
+const GROUPS = ['Encode','Code','Convert','Design','Image','Time','Units','Math','Money','Ops','Crypto','Files','PDF','Media','Text','Reference','Toys'];
 const nav = $('#nav'), main = $('#main');
 
 /* pinned favorites */

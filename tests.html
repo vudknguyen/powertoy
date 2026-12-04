@@ -1291,6 +1291,40 @@ t('PDF tools load their samples and react', async () => {
   await go('pdfnumbers'); await wait(120); inc(txt('#pn2-info'), 'Page 1 of 3');
 });
 
+/* ---------- batch 9: media ---------- */
+t('WAV encoder writes valid 16-bit PCM that decodes back', async () => {
+  const ch = W().synthTone({ type:'sine', freq:1000, dur:.25, vol:.5 }), u = W().encodeWav(ch, 44100);
+  eq(String.fromCharCode(...u.slice(0, 4)) + String.fromCharCode(...u.slice(8, 12)), 'RIFFWAVE'); eq(u.length, 44 + 11025 * 2 * 2);
+  const ab = await W().eval('actxGet()').decodeAudioData(u.buffer.slice(0)); eq(ab.numberOfChannels, 2); assert(Math.abs(ab.duration - .25) < .002, 'duration ' + ab.duration);
+});
+t('audio processing trims, fades, normalises and mixes', async () => {
+  const L = new Float32Array(100).fill(.25), R = new Float32Array(100).fill(-.25);
+  const o = W().processAudio([L, R], 100, { start:.1, end:.6, normalize:true, mono:false }); eq(o[0].length, 50); assert(Math.abs(o[0][25] - .891) < .001, 'normalised to -1 dBFS: ' + o[0][25]);
+  const m = W().processAudio([L, R], 100, { mono:true }); eq(m.length, 1); eq(m[0][10], 0);
+  const f = W().processAudio([new Float32Array(10).fill(1)], 10, { fadeIn:.5 }); eq(f[0][0], 0); eq(+f[0][2].toFixed(2), .4);
+  const pk = W().wavePeaks(new Float32Array([0, .5, -1, .2]), 2); eq([...pk].join(), '0,0.5,-1,0.20000000298023224');
+  eq(W().eval('fmtSec(75.5)'), '1:15.50'); eq(W().eval('dbfs(0.5)').toFixed(2), '-6.02');
+});
+t('pitch detection finds notes and ignores silence', async () => {
+  for (const f of [110, 261.63, 440, 880]){ const r = 48000, d = new Float32Array(4096); for (let i = 0; i < d.length; i++) d[i] = .4 * Math.sin(2 * Math.PI * f * i / r) + .1 * Math.sin(4 * Math.PI * f * i / r);
+    const g = W().detectPitch(d, r); assert(Math.abs(g - f) / f < .002, `${f} Hz detected as ${g}`); }
+  eq(W().detectPitch(new Float32Array(4096), 48000), 0);
+  const n = W().eval('noteOf(445)'); eq(`${n.name}${n.oct} ${n.cents}`, 'A4 20'); eq(W().eval('noteOf(261.63)').name, 'C');
+});
+t('tap tempo and the tone generator', async () => {
+  eq(W().tapBpm([0, 500, 1000, 1500]), 120); eq(W().tapBpm([0]), 0);
+  await go('tapbpm'); set('#tb-b', '100'); inc(txt('#tb-t'), '600.0 ms'); inc(txt('#tb-t'), '900.0 ms');
+  const [Lw, Rw] = W().synthTone({ type:'white', dur:.1, vol:1, pan:1 }); eq(Lw.every(x => x === 0), true); assert(Rw.some(x => x !== 0), 'right channel has noise');
+  await go('tonegen'); $$('#tool-tonegen [data-f]')[2].click(); eq(txt('#tg-f-o'), '1000 Hz');
+});
+t('audio editor loads its demo and tracks the selection', async () => {
+  await go('audioedit'); await wait(50); eq(txt('#ae-d'), '0:03.00'); inc(txt('#ae-sr'), 'stereo'); set('#ae-s', '1'); set('#ae-e', '2.5'); inc(txt('#ae-sel'), '(1.50 s)');
+});
+t('media tools explain missing capabilities instead of failing', async () => {
+  for (const id of ['recorder', 'tuner', 'screenrec', 'webcam', 'video2gif', 'vframes', 'tts']){ await go(id); assert($('#tool-' + id + ' button'), id + ' has controls'); }
+  eq(W().eval("extOf('audio/webm;codecs=opus')"), 'webm'); eq(W().eval("extOf('video/mp4')"), 'mp4'); eq(W().eval("extOf('audio/mp4')"), 'm4a');
+});
+
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */
