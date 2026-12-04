@@ -1766,6 +1766,66 @@ t('Markdown → PDF: blocks, inline styles, links, bookmarks, pages', async () =
   const t0 = (await W().pdfExtractText(d)); inc(t0[0], 'Title'); inc(t0[t0.length - 1], 'Café'); eq(W().pdfText(d.get(d.trailer.Info).get('Title')), 'Title');
   await go('md2pdf'); inc(txt('#mdp-info'), '1 page'); inc(txt('#mdp-info'), '4 bookmarks');
 });
+t('Review fixes: signature ink keeps transparency', () => {
+  const si = W().signatureInk, px = a => new Uint8ClampedArray(a.flat()), ink = [17, 17, 17];
+  const tr = si(px([[0, 0, 0, 0], [0, 0, 0, 255], [0, 0, 0, 0], [0, 0, 0, 128]]), ink); eq([tr[3], tr[7], tr[11], tr[15]].join(), '0,255,0,128');
+  const wh = si(px([[0, 0, 0, 0], [255, 255, 255, 255]]), ink); eq([wh[3], wh[7]].join(), '0,255');
+  const ph = si(px([[250, 250, 250, 255], [20, 20, 20, 255], [245, 245, 245, 255]]), ink); eq([ph[3], ph[7], ph[11]].join(), '0,255,0'); eq(ph[4], 17);
+});
+async function imgPdf(extra){
+  const [PW, Dct, St, pN, lat, sb] = W().eval('[PdfWriter, PdfDict, PdfStream, pN, latin1Bytes, streamBytes]'), z = u => sb(u, new (W().CompressionStream)('deflate'));
+  const n = 200, rgb = new Uint8Array(n * n * 3); let s = 7; for (let i = 0; i < rgb.length; i++){ s = (s * 1103515245 + 12345) >>> 0; rgb[i] = 90 + (i % 600) / 10 + (s >>> 27); }
+  const w = new PW(), pages = w.alloc(), base = { Type: pN('XObject'), Subtype: pN('Image'), Width: n, Height: n, BitsPerComponent: 8, Filter: pN('FlateDecode') };
+  const ex = await extra(w, base, z, n), img = w.add(new St(new Dct({ ...base, ColorSpace: pN('DeviceRGB'), ...ex }), await z(rgb)));
+  const pg = w.add(new Dct({ Type: pN('Page'), Parent: pages, MediaBox: [0, 0, 300, 300], Resources: new Dct({ XObject: new Dct({ I: img }) }), Contents: w.add(new St(new Dct(), lat('q 300 0 0 300 0 0 cm /I Do Q'))) }));
+  w.set(pages, new Dct({ Type: pN('Pages'), Kids: [pg], Count: 1 }));
+  return { bytes: w.bytes(w.add(new Dct({ Type: pN('Catalog'), Pages: pages })), null), mean: rgb.reduce((a, b) => a + b, 0) / rgb.length };
+}
+const meanOf = c => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let t = 0; for (let i = 0; i < d.length; i += 4) t += d[i] + d[i + 1] + d[i + 2]; return t / (d.length / 4 * 3); };
+t('Review fixes: compress keeps soft-masked colours and colour-key masks', async () => {
+  const [pN, St, Dct] = W().eval('[pN, PdfStream, PdfDict]');
+  const sm = await imgPdf(async (w, base, z, n) => ({ SMask: w.add(new St(new Dct({ ...base, ColorSpace: pN('DeviceGray') }), await z(new Uint8Array(n * n).fill(128)))) }));
+  const r = await W().pdfCompress(await W().pdfLoad(sm.bytes), { level: 'balanced' }); eq(r.images, 1);
+  const out = await W().pdfLoad(r.bytes), im = W().pdfAllImages(out)[0].st; eq(W().eval('filtersOf')(im).join(), 'DCTDecode'); assert(out.get(im.dict.get('SMask')), 'soft mask kept');
+  const m = meanOf(await W().pdfImageCanvas(out, im, { smask: false })); assert(Math.abs(m - sm.mean) < 6, `colours not darkened: ${m.toFixed(1)} vs ${sm.mean.toFixed(1)}`);
+  const ck = await imgPdf(async () => ({ Mask: [0, 10, 0, 10, 0, 10] })), r2 = await W().pdfCompress(await W().pdfLoad(ck.bytes), { level: 'balanced' }); eq(r2.images, 0);
+  const o2 = await W().pdfLoad(r2.bytes), im2 = W().pdfAllImages(o2)[0].st; eq(o2.get(im2.dict.get('Mask')).length, 6);
+});
+t('Review fixes: flatten counts annotations with a broken Rect', async () => {
+  const [PW, Dct, St, pN, lat] = W().eval('[PdfWriter, PdfDict, PdfStream, pN, latin1Bytes]'), w = new PW(), pages = w.alloc();
+  const ap = w.add(new St(new Dct({ Type: pN('XObject'), Subtype: pN('Form'), BBox: [0, 0, 10, 10] }), lat('0 0 10 10 re f')));
+  const an = [[0, 0, 10], [10, 10, 40, 40]].map(R => w.add(new Dct({ Type: pN('Annot'), Subtype: pN('Square'), Rect: R, AP: new Dct({ N: ap }) })));
+  const pg = w.add(new Dct({ Type: pN('Page'), Parent: pages, MediaBox: [0, 0, 100, 100], Annots: an, Contents: w.add(new St(new Dct(), lat(''))) }));
+  w.set(pages, new Dct({ Type: pN('Pages'), Kids: [pg], Count: 1 }));
+  const r = await W().pdfFlatten(await W().pdfLoad(w.bytes(w.add(new Dct({ Type: pN('Catalog'), Pages: pages })), null)));
+  eq(r.flattened, 1); eq(r.removed, 1);
+});
+t('Review fixes: Markdown → PDF tables, # headings, lists from 0', async () => {
+  const cols = 14, md = `| ${Array.from({ length: cols }, (_, i) => 'c' + i).join(' | ')} |\n|${'--|'.repeat(cols)}\n| ${Array.from({ length: cols }, (_, i) => i * 1111).join(' | ')} |\n`;
+  for (const m of [md, md.replace(/c(\d+)/g, 'col$1x')]){ const r = W().mdToPdf(m); assert(!/NaN|Infinity/.test(new TextDecoder('latin1').decode(r.bytes)), 'no NaN in content'); inc((await W().pdfExtractText(await W().pdfLoad(r.bytes)))[0], '14443'); }
+  eq(W().mdBlocks('## Learning C#')[0].plain, 'Learning C#'); eq(W().mdBlocks('# F#')[0].plain, 'F#'); eq(W().mdBlocks('## Title ##')[0].plain, 'Title');
+  const t0 = (await W().pdfExtractText(await W().pdfLoad(W().mdToPdf('0. Setup\n1. Build').bytes)))[0]; inc(t0, '0.'); inc(t0, '1.'); assert(!/2\./.test(t0), 'no 2.');
+  inc((await W().pdfExtractText(await W().pdfLoad(W().mdToPdf('3. c\n4. d').bytes)))[0], '4.');
+});
+t('Review fixes: signature placement per page size', async () => {
+  const c = D().createElement('canvas'); c.width = 30; c.height = 10; c.getContext('2d').fillRect(0, 0, 30, 10);
+  const seen = [], place = ([pw, ph], i) => { seen.push([Math.round(pw), Math.round(ph), i].join('x')); return { x: pw - 160, y: 40, w: 150, h: 50 }; };
+  const d = await W().pdfLoad(W().textToPdf('a', { size: 'A4', land: true })), out = await W().pdfLoad(await W().pdfStampImage(d, { pages: [0], canvas: c, place }));
+  eq(seen.join(), '842x595x0'); const m = (await W().pdfPageScan(out, out.pages[0])).images[0].ctm; eq(Math.round(m[4]), 682);
+});
+t('Review fixes: relative days follow the calendar across clock changes', () => {
+  const pr = W().parseRelative; let bad = '';
+  for (let k = 0; k < 366 && !bad; k++){ const b = new Date(2026, 0, 1 + k, 9, 30); for (const [p, dd] of [['tomorrow', 1], ['in 1 week', 7], ['2 days ago', -2]]){ const r = pr(p, b); if (r.getHours() !== 9 || r.getMinutes() !== 30 || r.getDate() !== new Date(2026, 0, 1 + k + dd).getDate()) bad = `${p} from ${b.toDateString()} → ${r}`; } }
+  eq(bad, '');
+});
+t('Review fixes: newest PDF drop wins in Compare', async () => {
+  await go('pdfcompare'); for (let i = 0; i < 60 && !$('#pcp-out .pcl'); i++) await wait(50);
+  const big = W().textToPdf(Array.from({ length: 150 }, (_, i) => 'Long page ' + i).join('\f')), small = W().textToPdf('Tiny one');
+  const drop = (bytes, name) => { const dt = new DataTransfer(); dt.items.add(new File([bytes], name, { type: 'application/pdf' })); const f = $('#pcA-file'); Object.defineProperty(f, 'files', { value: dt.files, configurable: true }); f.dispatchEvent(new Event('change')); };
+  drop(big, 'big.pdf'); await wait(0); drop(small, 'small.pdf');
+  for (let i = 0; i < 120 && !/small/.test(txt('#pcp-sum')); i++) await wait(50); await wait(600);
+  inc(txt('#pcp-sum'), 'small: 1 page'); assert(!/big/.test(txt('#pcp-sum')), 'older drop ignored'); eq(txt('#pcA-drop'), 'small.pdf');
+});
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */

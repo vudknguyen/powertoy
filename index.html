@@ -16384,10 +16384,11 @@ const PDF_SAMPLE = n => textToPdf(Array.from({ length: n }, (_, i) => `Sample pa
 
 /* ── shared UI bits ── */
 const pdfDropHtml = (p, label, multi = false) => `<div class="drop slim" id="${p}-drop">${label}</div><input type="file" id="${p}-file" accept="application/pdf,.pdf"${multi ? ' multiple' : ''} style="display:none">`;
-function wirePdfIn(p, fn){
+function wirePdfIn(p, fn, { latest = true } = {}){
+  let gen = 0;   /* the newest drop wins, even if an older, bigger file finishes parsing later (tools that collect files opt out) */
   wireDrop(`#${p}-drop`, `#${p}-file`, async fs => {
-    const out = [], errs = [];
-    for (const f of fs){ try { out.push({ name: baseName(f), doc: await pdfFromFile(f), size: f.size }); } catch (e){ errs.push(`${f.name}: ${e.message}`); } }
+    const my = ++gen, out = [], errs = [];
+    for (const f of fs){ try { out.push({ name: baseName(f), doc: await pdfFromFile(f), size: f.size }); } catch (e){ errs.push(`${f.name}: ${e.message}`); } if (latest && my !== gen) return; }
     fn(out, errs);
   });
 }
@@ -16425,7 +16426,7 @@ tool({
     };
     $('#pm2-list').addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b) return; const i = +b.closest('[data-i]').dataset.i, a = b.dataset.a;
       if (a === 'del') files.splice(i, 1); else { const j = a === 'up' ? i - 1 : i + 1; [files[i], files[j]] = [files[j], files[i]]; } draw(); });
-    wirePdfIn('pm2', (list, errs) => { files = [...files.filter(f => !f.sample), ...list]; $('#pm2-err').textContent = errs.join('\n'); draw(); });
+    wirePdfIn('pm2', (list, errs) => { files = [...files.filter(f => !f.sample), ...list]; $('#pm2-err').textContent = errs.join('\n'); draw(); }, { latest: false });
     $('#pm2-go').addEventListener('click', () => {
       $('#pm2-err').textContent = '';
       try { const bytes = pdfBuild(files.flatMap(f => f.doc.pages.map(page => ({ doc: f.doc, page }))), { info: { Title: $('#pm2-name').value, Producer: 'powertoy', CreationDate: pdfDate() } }); pdfSave(bytes, $('#pm2-name').value || 'merged'); $('#pm2-info').textContent = `Merged ${files.length} files → ${humanBytes(bytes.length)}`; }
@@ -17838,7 +17839,7 @@ function pdfColorInfo(doc, cs){
   return { n: 3, name: nm || 'RGB' };
 }
 const filtersOf = st => { const f = st.dict.get('Filter'); return (Array.isArray(f) ? f : f ? [f] : []).map(x => x.n); };
-async function pdfImageCanvas(doc, st){
+async function pdfImageCanvas(doc, st, { smask = true } = {}){
   const d = st.dict, w = +doc.get(d.get('Width')), h = +doc.get(d.get('Height')), fl = filtersOf(st), last = fl[fl.length - 1];
   const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d');
   if (last === 'DCTDecode'){ let data = st.data; if (fl.length > 1) data = await pdfDecode(new PdfStream(new PdfDict({ ...d.m, Filter: fl.slice(0, -1).map(pN) }), data)); const bm = await createImageBitmap(new Blob([data], { type: 'image/jpeg' })); x.drawImage(bm, 0, 0, w, h); }
@@ -17857,7 +17858,7 @@ async function pdfImageCanvas(doc, st){
       o[q] = r; o[q + 1] = g; o[q + 2] = b; o[q + 3] = a; }
     x.putImageData(id, 0, 0);
   } else throw new Error(`${fl.join('+')} images aren't supported`);
-  const sm = doc.get(d.get('SMask'));
+  const sm = smask ? doc.get(d.get('SMask')) : null;
   if (sm instanceof PdfStream){ try { const m = await pdfImageCanvas(doc, sm), mc = document.createElement('canvas'); mc.width = w; mc.height = h; const mx = mc.getContext('2d'); mx.drawImage(m, 0, 0, w, h); const md = mx.getImageData(0, 0, w, h).data, id = x.getImageData(0, 0, w, h); for (let i = 0; i < md.length; i += 4) id.data[i + 3] = md[i]; x.putImageData(id, 0, 0); } catch {} }
   return c;
 }
@@ -19702,7 +19703,7 @@ const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'frida
 /* "in 3 days", "2 hours ago", "next friday", "tomorrow" → Date (relative to base). */
 function parseRelative(text, base = new Date()){
   const t = String(text).trim().toLowerCase().replace(/\s+/g, ' '), d = new Date(base);
-  const add = (n, u) => { u = u.replace(/s$/, ''); if (u === 'year') d.setFullYear(d.getFullYear() + n); else if (u === 'month') d.setMonth(d.getMonth() + n); else d.setTime(d.getTime() + n * { second:1e3, minute:6e4, hour:36e5, day:864e5, week:6048e5 }[u]); return d; };
+  const add = (n, u) => { u = u.replace(/s$/, ''); if (u === 'year') d.setFullYear(d.getFullYear() + n); else if (u === 'month') d.setMonth(d.getMonth() + n); else if (u === 'day' || u === 'week') d.setDate(d.getDate() + n * (u === 'week' ? 7 : 1)); else d.setTime(d.getTime() + n * { second:1e3, minute:6e4, hour:36e5, day:864e5, week:6048e5 }[u]); return d; };
   if (t === 'now' || t === 'today') return d;
   if (t === 'yesterday') return add(-1, 'day'); if (t === 'tomorrow') return add(1, 'day');
   let m = t.match(/^(?:in )?((?:\d+(?:\.\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|couple(?: of)?|a couple(?: of)?|few|a few)) (second|minute|hour|day|week|month|year)s?(?: (ago|from now|later|before|after|hence))?$/);
@@ -20054,10 +20055,10 @@ async function pdfCompress(doc, { level = 'balanced', onProgress } = {}){
     if (!(v instanceof PdfStream)) continue;
     const d = v.dict, fl = filtersOf(v), img = d.get('Subtype')?.n === 'Image';
     if (img){
-      if (!opt || masks.has(i) || D.get(d.get('ImageMask')) === true || d.has('Decode') || (+D.get(d.get('BitsPerComponent')) || 8) !== 8 || v.data.length < 12000) continue;
+      if (!opt || masks.has(i) || D.get(d.get('ImageMask')) === true || d.has('Decode') || Array.isArray(D.get(d.get('Mask'))) || (+D.get(d.get('BitsPerComponent')) || 8) !== 8 || v.data.length < 12000) continue;
       if (!fl.every(f => ['FlateDecode', 'Fl', 'DCTDecode'].includes(f))) continue;
       try {
-        const c = await pdfImageCanvas(D, v), lim = Math.round(maxIn * opt.dpi), s = Math.min(1, lim / Math.max(c.width, c.height)); let cv = c;
+        const c = await pdfImageCanvas(D, v, { smask: false }), lim = Math.round(maxIn * opt.dpi), s = Math.min(1, lim / Math.max(c.width, c.height)); let cv = c;
         if (s < 1){ cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(c.width * s)); cv.height = Math.max(1, Math.round(c.height * s)); const g = cv.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, cv.width, cv.height); }
         const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', opt.q)), jpg = new Uint8Array(await blob.arrayBuffer());
         if (jpg.length < v.data.length * .9){
@@ -20096,12 +20097,12 @@ async function pdfFlatten(doc, { keepLinks = true } = {}){
     const annots = R(pg.get('Annots')); if (!Array.isArray(annots) || !annots.length) return;
     const keep = [], xo = {}; let body = '';
     annots.forEach((a, k) => {
-      const ad = R(a); if (!(ad instanceof PdfDict)) return; const sub = ad.get('Subtype')?.n, flags = +R(ad.get('F')) || 0;
+      const ad = R(a); if (!(ad instanceof PdfDict)){ st.removed++; return; } const sub = ad.get('Subtype')?.n, flags = +R(ad.get('F')) || 0;
       if (sub === 'Link' && keepLinks){ keep.push(a); st.kept++; return; }
       if (sub === 'Popup' || flags & 2 || flags & 32){ st.removed++; return; }
       let nRef = R(ad.get('AP'))?.get?.('N'), n = R(nRef); if (n instanceof PdfDict && !(n instanceof PdfStream)){ const as = R(ad.get('AS')); nRef = as instanceof PdfName ? n.get(as.n) : null; n = R(nRef); }
       if (!(n instanceof PdfStream)){ if (sub !== 'Link') st.noAppearance++; st.removed++; return; }
-      const rect = (R(ad.get('Rect')) || []).map(x => +R(x)); if (rect.length !== 4) return;
+      const rect = (R(ad.get('Rect')) || []).map(x => +R(x)); if (rect.length !== 4 || !rect.every(Number.isFinite)){ st.removed++; return; }
       const [rx0, rx1] = [Math.min(rect[0], rect[2]), Math.max(rect[0], rect[2])], [ry0, ry1] = [Math.min(rect[1], rect[3]), Math.max(rect[1], rect[3])];
       const bb = (R(n.dict.get('BBox')) || [0, 0, rx1 - rx0, ry1 - ry0]).map(x => +R(x)), m = (R(n.dict.get('Matrix')) || [1, 0, 0, 1, 0, 0]).map(x => +R(x));
       const pts = [[bb[0], bb[1]], [bb[2], bb[1]], [bb[0], bb[3]], [bb[2], bb[3]]].map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
@@ -20315,11 +20316,15 @@ tool({
       }
       $('#pcp-out').innerHTML = html || '<p class="hint">No differences in the text.</p>';
     };
-    const load = (k, doc, name) => { $('#pcp-info').textContent = 'reading text…'; pdfExtractText(doc).then(pages => { T[k] = { pages, name }; $('#pcp-info').textContent = ''; render(); }).catch(e => $('#pcp-err').textContent = e.message); };
+    const seq = { A: 0, B: 0 }, user = { A: false, B: false };
+    const load = (k, doc, name, sample = false) => { if (sample && (user.A || user.B)) return; if (!sample) user[k] = true; const my = ++seq[k];
+      $('#pcp-info').textContent = 'reading text…';
+      pdfExtractText(doc).then(pages => { if (my !== seq[k]) return; T[k] = { pages, name }; $('#pcp-info').textContent = ''; render(); })
+        .catch(e => { if (my === seq[k]) $('#pcp-err').textContent = e.message; }); };
     ['A', 'B'].forEach(k => wirePdfIn('pc' + k, (l, e) => { $('#pcp-err').textContent = e.join('\n'); if (l[0]){ $(`#pc${k}-drop`).textContent = `${l[0].name}.pdf`; load(k, l[0].doc, l[0].name); } }));
     ['#pcp-ws', '#pcp-case', '#pcp-all'].forEach(s => $(s).addEventListener('change', render));
     Promise.all([pdfLoad(textToPdf('Service agreement\n\n1. The supplier delivers 100 units per month.\n2. Payment is due within 30 days.\n3. Either party may end this agreement with notice.\n\fSigned in London.')), pdfLoad(textToPdf('Service agreement\n\n1. The supplier delivers 120 units per month.\n2. Payment is due within 30 days.\n3. Either party may end this agreement with 60 days notice.\n4. Prices are fixed for 12 months.\n\fSigned in London.'))])
-      .then(([a, b]) => { if (!T.A && !T.B){ load('A', a, 'v1'); load('B', b, 'v2'); } });
+      .then(([a, b]) => { if (!user.A && !user.B){ load('A', a, 'v1', true); load('B', b, 'v2', true); } });
   }
 });
 
@@ -20331,6 +20336,18 @@ function trimCanvas(c, pad = 4){
   if (x1 < 0) return null;
   x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(w - 1, x1 + pad); y1 = Math.min(h - 1, y1 + pad);
   const o = document.createElement('canvas'); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1; o.getContext('2d').drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height); return o;
+}
+/* Turn a photo/scan of a signature into ink-coloured pixels on transparency.
+   Paper brightness comes from the visible pixels only, and any existing
+   transparency (a PNG signature) is used as-is instead of keying, and the
+   result is never more opaque than the source. */
+function signatureInk(d, ink){
+  const o = new Uint8ClampedArray(d.length); let bg = 0, see = 0;
+  for (let i = 0; i < d.length; i += 4){ if (d[i + 3] < 250) see++; if (d[i + 3] > 8) bg = Math.max(bg, (d[i] + d[i + 1] + d[i + 2]) / 3); }
+  const hi = bg * .92, lo = bg * .55, keyed = see < d.length / 400 && bg >= 64;   /* already transparent (>1% see-through) → trust its alpha */
+  for (let i = 0; i < d.length; i += 4){ const l = (d[i] + d[i + 1] + d[i + 2]) / 3, al = !keyed ? 255 : l >= hi ? 0 : l <= lo ? 255 : Math.round((hi - l) / (hi - lo) * 255);
+    o[i] = ink[0]; o[i + 1] = ink[1]; o[i + 2] = ink[2]; o[i + 3] = Math.round(al * d[i + 3] / 255); }
+  return o;
 }
 /* Place an RGBA canvas (and an optional caption) on pages, in visible-page
    points from the bottom-left. Everything else in the file is kept. */
@@ -20344,13 +20361,13 @@ async function pdfStampImage(doc, { pages, canvas, place, caption = '' }){
   const font = caption ? W.add(new PdfDict({ Type: pN('Font'), Subtype: pN('Type1'), BaseFont: pN('Helvetica'), Encoding: pN('WinAnsiEncoding') })) : null;
   for (const i of pages){
     const page = doc.pages[i], pg = R(memo.get(page.ref.num)); if (!(pg instanceof PdfDict)) continue;
-    const m = pdfVisibleMatrix(pdfPageBox(doc, page));
+    const box = pdfPageBox(doc, page), m = pdfVisibleMatrix(box), vis = box.rot % 180 ? [box.h, box.w] : [box.w, box.h], pl = typeof place === 'function' ? place(vis, i) : place;
     const res0 = pg.get('Resources') !== undefined ? R(pg.get('Resources')) : R(cp(page.inh.Resources ?? new PdfDict())), res = new PdfDict({ ...(res0 instanceof PdfDict ? res0.m : {}) });
     const xo0 = R(res.get('XObject')); res.m.XObject = new PdfDict({ ...(xo0 instanceof PdfDict ? xo0.m : {}), PTSig: img });
     if (font){ const f0 = R(res.get('Font')); res.m.Font = new PdfDict({ ...(f0 instanceof PdfDict ? f0.m : {}), PTSigF: font }); }
     pg.m.Resources = res;
-    let body = `q ${m.map(pdfNum).join(' ')} cm q ${pdfNum(place.w)} 0 0 ${pdfNum(place.h)} ${pdfNum(place.x)} ${pdfNum(place.y)} cm /PTSig Do Q`;
-    if (caption){ const fs = 8; body += ` BT /PTSigF ${fs} Tf 0.3 g ${pdfNum(place.x)} ${pdfNum(place.y - fs * 1.15)} Td ${pdfLitStr(caption)} Tj ET`; }
+    let body = `q ${m.map(pdfNum).join(' ')} cm q ${pdfNum(pl.w)} 0 0 ${pdfNum(pl.h)} ${pdfNum(pl.x)} ${pdfNum(pl.y)} cm /PTSig Do Q`;
+    if (caption){ const fs = 8; body += ` BT /PTSigF ${fs} Tf 0.3 g ${pdfNum(pl.x)} ${pdfNum(pl.y - fs * 1.15)} Td ${pdfLitStr(caption)} Tj ET`; }
     let cs = pg.get('Contents'); cs = cs == null ? [] : Array.isArray(R(cs)) ? R(cs) : [cs];
     pg.m.Contents = [W.add(new PdfStream(new PdfDict(), latin1Bytes('q\n'))), ...cs, W.add(new PdfStream(new PdfDict(), latin1Bytes(`Q\n${body} Q\n`)))];
   }
@@ -20392,8 +20409,7 @@ tool({
     const fromImage = () => { if (!upImg) return null; const s = Math.min(1, 1500 / Math.max(upImg.width, upImg.height)), c = document.createElement('canvas'); c.width = Math.round(upImg.width * s); c.height = Math.round(upImg.height * s);
       const g = c.getContext('2d'); g.drawImage(upImg, 0, 0, c.width, c.height);
       if ($('#psg-white').checked){ const id = g.getImageData(0, 0, c.width, c.height), d = id.data, ink = hexRgb($('#psg-ink').value);
-        let bg = 0; for (let i = 0; i < d.length; i += 4) bg = Math.max(bg, (d[i] + d[i + 1] + d[i + 2]) / 3); const hi = bg * .92, lo = bg * .55;
-        for (let i = 0; i < d.length; i += 4){ const l = (d[i] + d[i + 1] + d[i + 2]) / 3, al = l >= hi ? 0 : l <= lo ? 255 : Math.round((hi - l) / (hi - lo) * 255); d[i] = ink[0]; d[i + 1] = ink[1]; d[i + 2] = ink[2]; d[i + 3] = al; }
+        d.set(signatureInk(d, ink));
         g.putImageData(id, 0, 0); }
       return c; };
     const refreshSig = () => { const src = segVal('#psg-src', 's'); if (src === 'type') typed(); sig = trimCanvas(src === 'draw' ? pad : src === 'type' ? $('#psg-typed') : fromImage() || document.createElement('canvas'), 12); drawPage(); };
@@ -20428,7 +20444,10 @@ tool({
     $('#psg-go').addEventListener('click', async () => {
       $('#psg-err').textContent = ''; if (!doc){ $('#psg-err').textContent = 'Choose a PDF first.'; return; } const b = sigBox(); if (!b){ $('#psg-err').textContent = 'Draw, type or add your signature first.'; return; }
       const pages = $('#psg-every').checked ? doc.pages.map((_, i) => i) : [+$('#psg-pg').value || 0];
-      try { pdfSave(await pdfStampImage(doc, { pages, canvas: sig, place: b, caption: $('#psg-date').checked ? `Signed ${today}` : '' }), name + '-signed'); } catch (e){ $('#psg-err').textContent = e.message; }
+      /* keep the same relative spot on pages of other sizes: same distance ratio to the edges, same physical size (shrunk only if the page is too small) */
+      const [vw, vh] = geo(), fx = vw > b.w ? b.x / (vw - b.w) : 0, fy = vh > b.h ? b.y / (vh - b.h) : 0;
+      const place = ([pw, ph]) => { const k = Math.min(1, pw / b.w, ph / b.h), w = b.w * k, hh = b.h * k; return { w, h: hh, x: fx * (pw - w), y: fy * (ph - hh) }; };
+      try { pdfSave(await pdfStampImage(doc, { pages, canvas: sig, place, caption: $('#psg-date').checked ? `Signed ${today}` : '' }), name + '-signed'); } catch (e){ $('#psg-err').textContent = e.message; }
     });
     document.fonts?.ready.then(() => { if (segVal('#psg-src', 's') === 'type') refreshSig(); });
     strokes = [[[120, 300], [180, 160], [230, 120], [260, 200], [240, 320], [300, 250], [380, 180], [420, 260], [470, 230], [540, 200], [600, 240], [700, 210]], [[760, 150], [800, 300]], [[880, 160], [900, 230], [960, 260], [1060, 220], [1180, 240]]];
@@ -20465,7 +20484,7 @@ function mdBlocks(src){
     const ln = L[i]; let m;
     if (m = ln.match(/^\s*(```|~~~)(.*)$/)){ flush(); const fence = m[1], code = []; i++; while (i < L.length && !L[i].trim().startsWith(fence)) code.push(L[i++]); i++; out.push({ t: 'code', text: code.join('\n') }); continue; }
     if (!ln.trim()){ flush(); i++; continue; }
-    if (m = ln.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/)){ flush(); out.push({ t: 'h', level: m[1].length, inl: mdInline(m[2]), plain: m[2].replace(/[*_`~]/g, '') }); i++; continue; }
+    if (m = ln.match(/^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/)){ flush(); out.push({ t: 'h', level: m[1].length, inl: mdInline(m[2]), plain: m[2].replace(/[*_`~]/g, '') }); i++; continue; }
     if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(ln)){ flush(); out.push({ t: 'hr' }); i++; continue; }
     if (/^\s*>/.test(ln)){ flush(); const q = []; while (i < L.length && /^\s*>/.test(L[i])) q.push(L[i++].replace(/^\s*>\s?/, '')); out.push({ t: 'quote', blocks: mdBlocks(q.join('\n')) }); continue; }
     if (/^\s*\|.*\|\s*$/.test(ln) && /^\s*\|?\s*:?-{2,}/.test(L[i + 1] || '')){
@@ -20548,7 +20567,7 @@ function mdToPdf(md, { size = 'A4', fontSize = 10.5, margin = 60, numbers = true
         if (pages.length === pageAt) ops.push(`0.8 0.81 0.86 rg ${pdfNum(x)} ${pdfNum(y + sz * .5)} 2.5 ${pdfNum(top - y - sz * .5)} re f`); }
       else if (bl.t === 'list'){
         const counters = [];
-        for (const it of bl.items){ counters.length = it.depth + 1; counters[it.depth] = (counters[it.depth] ?? (it.n || 1) - 1) + 1;
+        for (const it of bl.items){ counters.length = it.depth + 1; counters[it.depth] = (counters[it.depth] ?? (it.ordered ? it.n : 1) - 1) + 1;
           const ind = x + 16 * it.depth, tx = ind + 16, marker = it.task !== null ? (it.task ? '[x]' : '[ ]') : it.ordered ? `${counters[it.depth]}.` : ['•', '–', '·'][it.depth % 3];
           const lines = lineBreak(it.inl, x + w - tx, sz);
           lines.forEach((line, j) => { need(sz * 1.45); y -= sz * 1.45; const base = y + sz * .45 / 2 + sz * .22;
@@ -20560,7 +20579,7 @@ function mdToPdf(md, { size = 'A4', fontSize = 10.5, margin = 60, numbers = true
         const n = bl.head.length, sz2 = sz * .92, padX = 5, plain = r => r.map(x => x.text).join('');
         const nat = bl.head.map((h, k) => Math.max(widthOf(plain(h), 'F2', sz2), ...bl.rows.map(r => widthOf(plain(r[k]), 'F1', sz2))) + padX * 2);
         const minW = nat.map(v => Math.min(v, 48)), tot = nat.reduce((a, b) => a + b, 0); let cw = tot <= w ? nat.map(v => v * w / tot) : nat.map(v => v);
-        if (tot > w){ const fixed = minW.reduce((a, b) => a + b, 0), flex = tot - fixed; cw = nat.map((v, k) => minW[k] + (v - minW[k]) * (w - fixed) / flex); }
+        if (tot > w){ const fixed = minW.reduce((a, b) => a + b, 0), flex = tot - fixed; cw = flex > 0 && fixed < w ? nat.map((v, k) => minW[k] + (v - minW[k]) * (w - fixed) / flex) : nat.map(v => v * w / tot); }
         const rowOf = (cells, bold) => { const ls = cells.map((c, k) => lineBreak(bold ? c.map(r => ({ ...r, b: true })) : c, cw[k] - padX * 2, sz2)); return { ls, h: Math.max(...ls.map(l => l.length)) * sz2 * 1.35 + 7 }; };
         const drawRow = (R, head) => { need(R.h); const top = y; if (head) ops.push(`0.93 0.94 0.96 rg ${pdfNum(x)} ${pdfNum(top - R.h)} ${pdfNum(w)} ${pdfNum(R.h)} re f`);
           let cx = x; R.ls.forEach((ls, k) => { ls.forEach((line, j) => { const lw = line.reduce((a, wd) => a + widthOf(wd.text, fontOf(wd), wd.code ? sz2 * .92 : sz2), 0), al = bl.align[k] || 'left', lx = al === 'right' ? cx + cw[k] - padX - lw : al === 'center' ? cx + (cw[k] - lw) / 2 : cx + padX; drawLine(line, lx, top - 4 - (j + 1) * sz2 * 1.35 + sz2 * .35, sz2); }); cx += cw[k]; });
