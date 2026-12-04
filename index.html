@@ -240,6 +240,46 @@ header.top{
 .swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(6.5rem,1fr));gap:.4rem;margin:.4rem 0}
 .swatches button{height:4.5rem;border-radius:var(--radius);border:1px solid var(--border);display:flex;align-items:flex-end;padding:.3rem;cursor:pointer}
 .swatches span{font-family:var(--mono);font-size:.72rem;background:rgba(255,255,255,.85);color:#111;border-radius:4px;padding:.05rem .3rem}
+.inv-items{border:1px solid var(--border);border-radius:var(--radius);padding:.4rem;background:var(--surface)}
+.inv-items table{width:100%;border-collapse:collapse}
+.inv-items th{font-size:.72rem;color:var(--muted);text-align:left;font-weight:600;padding:.2rem .3rem}
+.inv-items td{padding:.15rem .2rem}
+.inv-items .n{text-align:right;width:7rem}
+.inv-items td.n input{text-align:right}
+.inv-items .amt{font-family:var(--mono);font-size:.8rem;color:var(--muted);white-space:nowrap}
+.inv-items .del{padding:.1rem .45rem}
+.paper-wrap{overflow:auto;background:var(--inset);border-radius:var(--radius);padding:1rem}
+.paper{--pp-acc:#4f46e5;background:#fff;color:#1c1d21;width:100%;max-width:800px;min-height:1000px;margin:0 auto;padding:48px 52px;box-sizing:border-box;box-shadow:0 2px 14px rgba(0,0,0,.12);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;position:relative}
+.paper h1{margin:0 0 .4rem;font-size:26px;letter-spacing:-.01em;color:var(--pp-acc);text-align:right}
+.paper h4{margin:0 0 .25rem;font-size:10.5px;text-transform:uppercase;letter-spacing:.1em;color:#6b6f7b}
+.paper p{margin:0}
+.pp-head{display:flex;justify-content:space-between;gap:2rem;border-bottom:3px solid var(--pp-acc);padding-bottom:18px;margin-bottom:22px}
+.pp-logo{max-height:64px;max-width:200px;display:block;margin-bottom:10px}
+.pp-from{color:#3a3d45}
+.pp-meta table{border-collapse:collapse;margin-left:auto}
+.pp-meta td{padding:1px 0 1px 18px;color:#555}
+.pp-meta td.n{color:#1c1d21;font-weight:600;text-align:right}
+.pp-parties{display:flex;gap:3rem;margin-bottom:26px}
+.pp-items{width:100%;border-collapse:collapse;margin-bottom:16px}
+.pp-items th{background:var(--pp-acc);color:#fff;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.06em;padding:8px 10px}
+.pp-items td{padding:9px 10px;border-bottom:1px solid #e6e7eb;vertical-align:top}
+.pp-items .n,.pp-tot .n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pp-items tbody tr:nth-child(even) td{background:#f8f8fa}
+.pp-empty{color:#999;text-align:center}
+.pp-tot{margin-left:auto;border-collapse:collapse;min-width:260px}
+.pp-tot td{padding:5px 10px}
+.pp-tot tr.grand td{font-weight:700;font-size:15px;border-top:2px solid var(--pp-acc);color:#111}
+.pp-count{text-align:right;color:#555}
+.pp-notes{margin-top:34px;padding-top:12px;border-top:1px solid #e6e7eb;color:#444}
+.pp-stamp{position:absolute;top:150px;right:60px;transform:rotate(-14deg);border:4px solid #1a8f55;color:#1a8f55;font-weight:800;font-size:34px;letter-spacing:.12em;padding:2px 16px;border-radius:8px;opacity:.75}
+#print-root{display:none}
+@media print{
+  html:has(body.print-paper),body.print-paper{background:#fff !important}
+  body.print-paper > :not(#print-root){display:none !important}
+  body.print-paper #print-root{display:block}
+  #print-root .paper{margin:0;box-shadow:none;max-width:none;min-height:0;width:100%;padding:12mm 14mm}
+  @page{margin:0}
+}
 .navhome{font-weight:600 !important}
 .brand{cursor:pointer}
 .navtoggle{display:none;background:none;border:1px solid var(--border-2);border-radius:var(--ctl-r);
@@ -14898,6 +14938,138 @@ tool({
     $('#rc-go').addEventListener('click', run); $('#rc-m').addEventListener('change', run); $('#rc-n').addEventListener('change', run);
     $('#rc-sw').addEventListener('click', async e => { const b = e.target.closest('[data-c]'); if (b) flashCopy(b, b.dataset.c); });
     run();
+  }
+});
+
+/* ═══════════════════════ business documents ═══════════════════════
+   One generator, nine document types. Each type only changes labels,
+   numbering and which money columns show; the line items, totals and
+   printing are shared. The items table writes its rows to a hidden
+   textarea as JSON, so they persist like any other field. */
+const DOC_TYPES = {
+  invoice:  { title:'Invoice',          pre:'INV-', to:'Bill to',    d2:'Due date',       prices:true,  paid:true,  terms:'Payment due within 14 days. Thank you for your business.' },
+  receipt:  { title:'Receipt',          pre:'RCT-', to:'Received from', d2:'',            prices:true,  paid:false, stamp:'PAID', terms:'Thank you for your payment.' },
+  quote:    { title:'Quote',            pre:'QUO-', to:'Prepared for', d2:'Valid until',  prices:true,  paid:false, terms:'This quote is valid for 30 days. Prices exclude anything not listed.' },
+  po:       { title:'Purchase order',   pre:'PO-',  to:'Vendor',     d2:'Delivery date',  prices:true,  paid:false, ship:true, terms:'Please quote the PO number on your invoice and delivery note.' },
+  proforma: { title:'Proforma invoice', pre:'PRO-', to:'Bill to',    d2:'Valid until',    prices:true,  paid:false, terms:'This is not a tax invoice. Goods ship on receipt of payment.' },
+  credit:   { title:'Credit note',      pre:'CN-',  to:'Credit to',  d2:'Original invoice date', prices:true, paid:false, neg:true, terms:'This credit will be applied to your account.' },
+  packing:  { title:'Packing slip',     pre:'PS-',  to:'Ship to',    d2:'Ship date',      prices:false, paid:false, terms:'Please check the contents and report any discrepancy within 48 hours.' },
+  expense:  { title:'Expense report',   pre:'EXP-', to:'Submitted to', d2:'Period end',   prices:true,  paid:true,  paidLabel:'Advance received', terms:'I confirm these expenses were incurred on company business.' },
+  bill:     { title:'Bill',             pre:'BILL-',to:'Billed to',  d2:'Due date',       prices:true,  paid:true,  terms:'Please pay by the due date.' },
+};
+const CURRENCIES = [['USD','$'],['EUR','€'],['GBP','£'],['JPY','¥'],['VND','₫'],['AUD','A$'],['CAD','C$'],['SGD','S$'],['INR','₹'],['CHF','CHF '],['CNY','¥'],['HKD','HK$'],['NZD','NZ$'],['SEK','kr '],['ZAR','R '],['BRL','R$'],['MXN','MX$'],['KRW','₩'],['THB','฿'],['PHP','₱'],['IDR','Rp '],['MYR','RM ']];
+const ZERO_DEC = new Set(['JPY','VND','KRW','IDR']);
+const DOC_ITEMS = [{ d:'Design and build of the landing page', q:1, p:2400 }, { d:'Copywriting (per page)', q:3, p:180 }, { d:'Hosting setup', q:1, p:120 }];
+/* All money in minor units is overkill here; rounding each line to the
+   currency's decimals before summing keeps totals matching the lines. */
+function docTotals(items, { taxPct = 0, discPct = 0, shipping = 0, paid = 0, dec = 2 }){
+  const r = x => Math.round(x * 10 ** dec) / 10 ** dec;
+  const lines = items.map(it => r((+it.q || 0) * (+it.p || 0)));
+  const sub = r(lines.reduce((a, b) => a + b, 0)), disc = r(sub * discPct / 100), taxable = sub - disc, tax = r(taxable * taxPct / 100);
+  const total = r(taxable + tax + (+shipping || 0));
+  return { lines, sub, disc, tax, total, paid: r(+paid || 0), due: r(total - (+paid || 0)) };
+}
+/* Print one element alone: clone it into a top-level container so no app
+   layout (scroll containers, animated transforms) can clip or move it. */
+function printPaper(el){
+  document.getElementById('print-root')?.remove();
+  const root = document.createElement('div'); root.id = 'print-root'; root.appendChild(el.cloneNode(true)); root.firstChild.removeAttribute('id');
+  document.body.appendChild(root); document.body.classList.add('print-paper');
+  const done = () => { document.body.classList.remove('print-paper'); root.remove(); window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done); window.print(); setTimeout(done, 1000);
+}
+tool({
+  id:'invoice', name:'Invoice & business documents', group:'Money',
+  blurb:'Invoices, receipts, quotes, purchase orders, proforma invoices, credit notes, packing slips, expense reports and bills — with your logo, line items, discount, tax and shipping. Print or save as PDF; nothing is uploaded.',
+  html: `
+    <div class="row"><select id="inv-t" style="width:auto">${Object.entries(DOC_TYPES).map(([k, v]) => `<option value="${k}">${v.title}</option>`).join('')}</select>
+      <select id="inv-cur" style="width:auto" aria-label="Currency">${CURRENCIES.map(([c, s]) => `<option value="${c}">${c} ${s.trim()}</option>`).join('')}</select>
+      <label class="check">accent <input type="color" id="inv-acc" value="#4f46e5"></label>
+      <button class="ghost" id="inv-logob">Add logo</button><input type="file" id="inv-logo" accept="image/*" style="display:none"></div>
+    <div class="fields">${fld('inv-no','Number','INV-0001')}<label class="fld"><span>Date</span><input type="date" id="inv-d1"></label><label class="fld"><span id="inv-d2l">Due date</span><input type="date" id="inv-d2"></label>${fld('inv-ref','Reference / PO (optional)','')}</div>
+    <div class="split2">
+      <div><label class="lbl" for="inv-from">From</label><textarea id="inv-from" style="min-height:96px">Your Studio Ltd
+12 Example Street
+Springfield 01234
+hello@example.com</textarea></div>
+      <div><label class="lbl" for="inv-to" id="inv-tol">Bill to</label><textarea id="inv-to" style="min-height:96px">Client Company Inc.
+Attn: Accounts Payable
+99 Market Road
+Shelbyville 56789</textarea></div>
+    </div>
+    <div id="inv-shipw" style="display:none"><label class="lbl" for="inv-ship">Ship to</label><textarea id="inv-ship" style="min-height:70px"></textarea></div>
+    <label class="lbl">Items</label>
+    <div class="inv-items"><table><thead><tr><th>Description</th><th class="n">Qty</th><th class="n pcol">Unit price</th><th class="n pcol">Amount</th><th></th></tr></thead><tbody id="inv-rows"></tbody></table>
+      <button class="ghost" id="inv-add">+ Add line</button></div>
+    <textarea id="inv-items" hidden></textarea>
+    <div class="fields pcol">${fld('inv-disc','Discount',0,'%')}${fld('inv-tax','Tax / VAT',10,'%')}${fld('inv-taxn','Tax label','Tax')}${fld('inv-shipc','Shipping',0)}${fld('inv-paid','Amount paid',0)}</div>
+    <label class="lbl" for="inv-notes">Notes / payment terms</label>
+    <textarea id="inv-notes" style="min-height:70px"></textarea>
+    <div class="row"><button class="act" id="inv-print">Print / save as PDF</button><button class="ghost" id="inv-html">Download HTML</button><button class="ghost" id="inv-next">Next number</button></div>
+    <label class="lbl">Preview</label>
+    <div class="paper-wrap"><div id="inv-paper" class="paper"></div></div>`,
+  wire(){
+    let logo = '';
+    const today = new Date(), plus = n => ymd(new Date(today.getFullYear(), today.getMonth(), today.getDate() + n));
+    if (!$('#inv-d1').value) $('#inv-d1').value = ymd(today); if (!$('#inv-d2').value) $('#inv-d2').value = plus(14);
+    const items = () => { try { const v = JSON.parse($('#inv-items').value); return Array.isArray(v) ? v : DOC_ITEMS; } catch { return DOC_ITEMS; } };
+    const saveItems = list => { $('#inv-items').value = JSON.stringify(list); $('#inv-items').dispatchEvent(new Event('input', { bubbles:true })); };
+    const cur = () => { const c = $('#inv-cur').value; return { c, sym: (CURRENCIES.find(x => x[0] === c) || ['', ''])[1], dec: ZERO_DEC.has(c) ? 0 : 2 }; };
+    const fmtM = (n, k) => { const { sym, dec } = cur(); const s = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }); return (n < 0 ? '−' : '') + sym + s; };
+    const drawRows = () => {
+      const list = items(), { dec } = cur(), T = DOC_TYPES[$('#inv-t').value];
+      $('#inv-rows').innerHTML = list.map((it, i) => `<tr data-i="${i}"><td><input type="text" data-k="d" value="${esc(it.d || '')}" aria-label="Description"></td><td class="n"><input type="text" inputmode="decimal" data-k="q" value="${esc(String(it.q ?? ''))}" aria-label="Quantity"></td>` +
+        `<td class="n pcol"><input type="text" inputmode="decimal" data-k="p" value="${esc(String(it.p ?? ''))}" aria-label="Unit price"></td><td class="n pcol amt">${fmtM((+it.q || 0) * (+it.p || 0))}</td><td><button class="ghost del" title="Remove line" aria-label="Remove line">×</button></td></tr>`).join('');
+      $$('#tool-invoice .pcol').forEach(e => e.style.display = T.prices ? '' : 'none');
+    };
+    const render = () => {
+      const k = $('#inv-t').value, T = DOC_TYPES[k], list = items().filter(it => (it.d || '').trim() || +it.q || +it.p), { dec } = cur();
+      const sign = T.neg ? -1 : 1, tot = docTotals(list, { taxPct: numIn('#inv-tax') || 0, discPct: numIn('#inv-disc') || 0, shipping: numIn('#inv-shipc') || 0, paid: T.paid ? numIn('#inv-paid') || 0 : 0, dec });
+      $('#inv-d2l').textContent = T.d2 || 'Second date'; $('#inv-d2').closest('.fld').style.display = T.d2 ? '' : 'none';
+      $('#inv-tol').textContent = T.to; $('#inv-shipw').style.display = T.ship ? '' : 'none';
+      const dfmt = v => { const d = parseDateIn(v); return d ? d.toLocaleDateString('en-GB', { day:'numeric', month:'short', year:'numeric' }) : ''; };
+      const lines = s => esc(s).split('\n').join('<br>'), acc = $('#inv-acc').value, taxName = $('#inv-taxn').value.trim() || 'Tax';
+      const rowsHtml = list.map((it, i) => `<tr><td>${esc(it.d || '')}</td><td class="n">${esc(String(it.q ?? ''))}</td>${T.prices ? `<td class="n">${fmtM(+it.p || 0)}</td><td class="n">${fmtM(sign * tot.lines[i])}</td>` : ''}</tr>`).join('');
+      const tr = (l, v, cls = '') => `<tr class="${cls}"><td>${l}</td><td class="n">${v}</td></tr>`;
+      const totals = !T.prices ? `<p class="pp-count">${list.length} line${list.length === 1 ? '' : 's'} · ${fmtN(list.reduce((a, it) => a + (+it.q || 0), 0), 0)} items</p>` :
+        `<table class="pp-tot">${tr('Subtotal', fmtM(sign * tot.sub))}${tot.disc ? tr(`Discount (${numIn('#inv-disc')}%)`, fmtM(-sign * tot.disc)) : ''}${tot.tax ? tr(`${esc(taxName)} (${numIn('#inv-tax')}%)`, fmtM(sign * tot.tax)) : ''}${numIn('#inv-shipc') ? tr('Shipping', fmtM(sign * (numIn('#inv-shipc') || 0))) : ''}` +
+        tr(T.neg ? 'Total credit' : 'Total', fmtM(sign * tot.total), 'grand') + (T.paid && tot.paid ? tr(T.paidLabel || 'Paid', fmtM(-tot.paid)) + tr(k === 'expense' ? 'Reimbursement due' : 'Balance due', fmtM(tot.due), 'grand') : '') + `</table>`;
+      $('#inv-paper').style.setProperty('--pp-acc', acc);
+      $('#inv-paper').innerHTML = `
+        <div class="pp-head"><div>${logo ? `<img src="${logo}" alt="" class="pp-logo">` : ''}<div class="pp-from">${lines($('#inv-from').value)}</div></div>
+          <div class="pp-meta"><h1>${T.title}</h1><table>${tr('Number', esc($('#inv-no').value))}${tr('Date', dfmt($('#inv-d1').value))}${T.d2 && $('#inv-d2').value ? tr(T.d2, dfmt($('#inv-d2').value)) : ''}${$('#inv-ref').value.trim() ? tr('Reference', esc($('#inv-ref').value)) : ''}</table></div></div>
+        <div class="pp-parties"><div><h4>${T.to}</h4><p>${lines($('#inv-to').value)}</p></div>${T.ship && $('#inv-ship').value.trim() ? `<div><h4>Ship to</h4><p>${lines($('#inv-ship').value)}</p></div>` : ''}</div>
+        <table class="pp-items"><thead><tr><th>Description</th><th class="n">Qty</th>${T.prices ? '<th class="n">Unit price</th><th class="n">Amount</th>' : ''}</tr></thead><tbody>${rowsHtml || `<tr><td colspan="4" class="pp-empty">No items yet</td></tr>`}</tbody></table>
+        ${totals}${T.stamp ? `<div class="pp-stamp">${T.stamp}</div>` : ''}
+        ${$('#inv-notes').value.trim() ? `<div class="pp-notes"><h4>Notes</h4><p>${lines($('#inv-notes').value)}</p></div>` : ''}`;
+      $$('#inv-rows tr').forEach((r, i) => { const it = items()[i]; if (it) r.querySelector('.amt').textContent = fmtM((+it.q || 0) * (+it.p || 0)); });
+    };
+    $('#inv-rows').addEventListener('input', e => {
+      const tr = e.target.closest('tr'), k = e.target.dataset.k; if (!tr || !k) return;
+      const list = items(); list[+tr.dataset.i] = { ...list[+tr.dataset.i], [k]: e.target.value }; saveItems(list); render();
+    });
+    $('#inv-rows').addEventListener('click', e => { const b = e.target.closest('.del'); if (!b) return; const list = items(); list.splice(+b.closest('tr').dataset.i, 1); saveItems(list); drawRows(); render(); });
+    $('#inv-add').addEventListener('click', () => { const list = items(); list.push({ d:'', q:1, p:0 }); saveItems(list); drawRows(); render(); const ins = $$('#inv-rows input[data-k="d"]'); ins[ins.length - 1]?.focus(); });
+    $('#inv-t').addEventListener('change', () => {
+      const T = DOC_TYPES[$('#inv-t').value], no = $('#inv-no').value, m = no.match(/^([A-Z]+-)?(\d+)$/);
+      if (m) $('#inv-no').value = T.pre + m[2]; $('#inv-notes').value = T.terms;
+      ['inv-no','inv-notes'].forEach(i => $('#' + i).dispatchEvent(new Event('input', { bubbles:true }))); drawRows(); render();
+    });
+    $('#inv-cur').addEventListener('change', () => { drawRows(); render(); });
+    $('#inv-logo').addEventListener('change', async () => { const f = $('#inv-logo').files[0]; if (!f) return; logo = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); }); $('#inv-logo').value = ''; $('#inv-logob').textContent = 'Remove logo'; render(); });
+    $('#inv-logob').addEventListener('click', () => { if (logo){ logo = ''; $('#inv-logob').textContent = 'Add logo'; render(); } else $('#inv-logo').click(); });
+    $('#inv-next').addEventListener('click', () => { $('#inv-no').value = $('#inv-no').value.replace(/(\d+)(?!.*\d)/, d => String(+d + 1).padStart(d.length, '0')); $('#inv-no').dispatchEvent(new Event('input', { bubbles:true })); render(); });
+    $('#inv-print').addEventListener('click', () => printPaper($('#inv-paper')));
+    $('#inv-html').addEventListener('click', () => {
+      const css = [...document.styleSheets].flatMap(s => { try { return [...s.cssRules].map(r => r.cssText); } catch { return []; } }).filter(r => /\.(paper|pp-)/.test(r)).join('\n');
+      const doc = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(DOC_TYPES[$('#inv-t').value].title)} ${esc($('#inv-no').value)}</title><style>body{margin:0;background:#eee;font-family:system-ui,sans-serif}${css}.paper{margin:2rem auto}@media print{body{background:#fff}.paper{margin:0;box-shadow:none}}</style></head><body>${$('#inv-paper').outerHTML}</body></html>`;
+      saveBlob(new Blob([doc], { type:'text/html' }), `${$('#inv-no').value || 'document'}.html`);
+    });
+    if (!$('#inv-items').value) $('#inv-items').value = JSON.stringify(DOC_ITEMS);
+    if (!$('#inv-notes').value) $('#inv-notes').value = DOC_TYPES.invoice.terms;
+    $('#inv-items').addEventListener('input', () => { if (document.activeElement?.closest('#inv-rows')) return; drawRows(); render(); });
+    onAny(['inv-no','inv-d1','inv-d2','inv-ref','inv-from','inv-to','inv-ship','inv-disc','inv-tax','inv-taxn','inv-shipc','inv-paid','inv-notes','inv-acc'], render);
+    drawRows(); render();
   }
 });
 

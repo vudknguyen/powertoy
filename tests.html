@@ -1141,6 +1141,33 @@ t('scanner and random colours', async () => {
   eq(W().eval('hslHex(0, 100, 50)'), '#ff0000'); eq(W().eval('hslHex(120, 100, 25)'), '#008000');
 });
 
+/* ---------- batch 6: business documents ---------- */
+t('document totals round per line and apply discount before tax', async () => {
+  const r = W().eval(`JSON.stringify(docTotals([{ q:3, p:0.335 }, { q:1, p:10 }], { taxPct:10, discPct:10, shipping:5, paid:4, dec:2 }))`);
+  const o = JSON.parse(r); eq(o.lines.join(), '1.01,10'); eq(o.sub, 11.01); eq(o.disc, 1.1); eq(o.tax, .99); eq(o.total, 15.9); eq(o.due, 11.9);
+});
+t('invoice renders items, totals and switches document types', async () => {
+  await go('invoice'); set('#inv-items', JSON.stringify([{ d:'Widget', q:2, p:50 }, { d:'Gadget', q:1, p:100 }])); set('#inv-tax', '10'); set('#inv-disc', '0'); set('#inv-shipc', '0'); set('#inv-paid', '0'); set('#inv-cur', 'USD');
+  eq($$('#inv-rows tr').length, 2); inc(txt('#inv-paper .pp-tot'), '$220.00'); inc(txt('#inv-paper h1'), 'Invoice');
+  set('#inv-t', 'credit'); inc(txt('#inv-paper .pp-tot'), '−$220.00'); inc(txt('#inv-paper'), 'Credit to'); assert(val('#inv-no').startsWith('CN-'), 'number prefix should follow type');
+  set('#inv-t', 'packing'); assert(!$('#inv-paper .pp-tot'), 'packing slip shows no prices'); inc(txt('#inv-paper .pp-count'), '3 items');
+  set('#inv-t', 'receipt'); inc(txt('#inv-paper .pp-stamp'), 'PAID');
+  set('#inv-t', 'invoice'); set('#inv-cur', 'JPY'); inc(txt('#inv-paper .pp-tot'), '¥220'); set('#inv-cur', 'USD');
+});
+t('invoice line editor adds, edits and removes rows', async () => {
+  await go('invoice'); set('#inv-items', JSON.stringify([{ d:'A', q:1, p:10 }])); click('#inv-add'); eq($$('#inv-rows tr').length, 2);
+  const row = $$('#inv-rows tr')[1]; const d = row.querySelector('[data-k="d"]'), p = row.querySelector('[data-k="p"]');
+  d.value = 'B'; d.dispatchEvent(new (W().Event)('input', { bubbles:true })); p.value = '5'; p.dispatchEvent(new (W().Event)('input', { bubbles:true }));
+  eq(JSON.parse(val('#inv-items'))[1].d, 'B'); inc(txt('#inv-paper .pp-items'), 'B');
+  row.querySelector('.del').click(); eq($$('#inv-rows tr').length, 1); eq(JSON.parse(val('#inv-items')).length, 1);
+  set('#inv-no', 'INV-0099'); click('#inv-next'); eq(val('#inv-no'), 'INV-0100');
+});
+t('printing clones the paper to a top-level container', async () => {
+  await go('invoice'); const orig = W().print; W().print = () => { assert(D().querySelector('#print-root .paper'), 'no print root'); };
+  try { click('#inv-print'); } finally { W().print = orig; }
+  await wait(1100); assert(!D().querySelector('#print-root'), 'print root should be removed'); assert(!D().body.classList.contains('print-paper'), 'class should be removed');
+});
+
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */
