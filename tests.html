@@ -1239,6 +1239,58 @@ t('filters, redact and watermark tools wire up', async () => {
   await go('watermark'); set('#wm-p', 'b-r'); set('#wm-t', 'test'); assert($('#wm-cv').width > 0, 'watermark canvas');
 });
 
+/* ---------- batch 8: PDF ---------- */
+/* A hand-built PDF 1.5: catalog, page tree and pages inside a compressed
+   object stream, an xref stream, and an incremental update that retitles it. */
+const OBJSTM_PDF = 'JVBERi0xLjUKJeLjz9MKNSAwIG9iago8PCAvTGVuZ3RoIDQ0ID4+CnN0cmVhbQpCVCAvRjEgMjQgVGYgNzIgNzAwIFRkIChPYmpTdG0gcGFnZSAxKSBUaiBFVAplbmRzdHJlYW0KZW5kb2JqCjYgMCBvYmoKPDwgL0xlbmd0aCA0NCA+PgpzdHJlYW0KQlQgL0YxIDI0IFRmIDcyIDcwMCBUZCAoT2JqU3RtIHBhZ2UgMikgVGogRVQKZW5kc3RyZWFtCmVuZG9iago4IDAgb2JqCjw8IC9UeXBlIC9PYmpTdG0gL04gNiAvRmlyc3QgMzMgL0ZpbHRlciAvRmxhdGVEZWNvZGUgL0xlbmd0aCAyMjYgPj4Kc3RyZWFtCnicdU5NS8NAEL37K96xPc1+JA2B0kMDIohYorfSw5od2kDMSnYi+u9ls6IoCsMwb95780ZDwcAWsNBFiQK6tqhgSoMaVlXYbkGP7y8Mapy4IZxBB3fmCAOFFrvd1bciE3Tb+4ijXfgi9ROoCfMoMKA79r3bhzccFRQ22qCqzQnUcgzz1HFcEq/DKHnQqD6Dcv2KS33i5XRSURNG4VEiyr/f+1e/ybgN4oRRq5/W5R96mJ9kgWmpQXsXOTM3PLyy9J37svUyMFb3g4ekcQ06TMHPHU9YXdzon53ndVJ/AKs4ak0KZW5kc3RyZWFtCmVuZG9iagoxMCAwIG9iago8PCAvVHlwZSAvWFJlZiAvU2l6ZSAxMSAvVyBbMSA0IDFdIC9Sb290IDEgMCBSIC9JbmZvIDkgMCBSIC9GaWx0ZXIgL0ZsYXRlRGVjb2RlIC9MZW5ndGggNDggPj4Kc3RyZWFtCnicJclBCsAgDADBSargTfCffamPajFehoUFX2Ioo8zyCUzH9952et/uQS4/X5oCqgplbmRzdHJlYW0KZW5kb2JqCnN0YXJ0eHJlZgo1MzAKJSVFT0YKMTEgMCBvYmoKPDwgL1RpdGxlIChOZXcgdGl0bGUpIC9Qcm9kdWNlciAoaGFuZG1hZGUpID4+CmVuZG9iagp4cmVmCjExIDEKMDAwMDAwMDcyNiAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDEyIC9Sb290IDEgMCBSIC9JbmZvIDExIDAgUiAvUHJldiA1MzAgPj4Kc3RhcnR4cmVmCjc4OAolJUVPRgo=';
+const b64u8 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const pdfOf = async u => W().pdfLoad(u);
+t('PDF lexer reads every object type', async () => {
+  const L = new (W().eval('PdfLexer'))(new TextEncoder().encode('<< /A 1 /B [2 -3.5 (a\\(b\\)c\\101) <48 49>] /C 4 0 R /D true /E null /F#20x 5 /G << >> >>'));
+  const d = L.obj(); eq(d.get('A'), 1); eq(d.get('B')[1], -3.5); eq(W().pdfText(d.get('B')[2]), 'a(b)cA'); eq(W().pdfText(d.get('B')[3]), 'HI');
+  eq(d.get('C').num, 4); eq(d.get('D'), true); eq(d.get('E'), null); assert(d.has('F x'), 'name with #20 escape');
+});
+t('PDF loader handles object streams, xref streams and incremental updates', async () => {
+  const d = await pdfOf(b64u8(OBJSTM_PDF)); eq(d.pages.length, 2); eq(d.version, '1.5'); eq(W().pdfInfo(d).Title, 'New title');
+  eq(d.pages.map(p => W().pdfPageBox(d, p).rot).join(), '0,90'); eq(W().pdfPageBox(d, d.pages[0]).w, 612);
+  let e = ''; try { await pdfOf(new TextEncoder().encode('hello')); } catch (x){ e = x.message; } inc(e, 'Not a PDF');
+  const enc = new TextEncoder().encode('%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\ntrailer << /Root 1 0 R /Encrypt 5 0 R >>\n'); e = ''; try { await pdfOf(enc); } catch (x){ e = x.message; } inc(e, 'encrypted');
+});
+t('PDF build: merge, reorder, rotate and round-trip', async () => {
+  const a = await pdfOf(W().eval('PDF_SAMPLE(3)')), o = await pdfOf(b64u8(OBJSTM_PDF));
+  const m = await pdfOf(W().pdfBuild([...a.pages.map(page => ({ doc:a, page })), { doc:o, page:o.pages[1], rotate:90 }], { info:{ Title:'Mix ✓' } }));
+  eq(m.pages.length, 4); eq(W().pdfPageBox(m, m.pages[3]).rot, 180); eq(W().pdfInfo(m).Title, 'Mix ✓');
+  const txt = new TextDecoder('latin1').decode(W().pdfBuild([{ doc:o, page:o.pages[0] }])); inc(txt, 'ObjStm page 1'); assert(!txt.includes('ObjStm page 2'), 'unselected page content must not be copied');
+});
+t('page ranges parse like a print dialog', async () => {
+  const r = (s, n) => W().parseRanges(s, n).map(i => i + 1).join();
+  eq(r('1-3, 5', 10), '1,2,3,5'); eq(r('8-', 10), '8,9,10'); eq(r('3-1', 5), '3,2,1'); eq(r('last', 4), '4'); eq(r('2-end', 4), '2,3,4');
+  let e = ''; try { r('12', 10); } catch (x){ e = x.message; } inc(e, 'outside 1–10');
+});
+t('PDF stamping adds fonts and keeps text upright on rotated pages', async () => {
+  const o = await pdfOf(b64u8(OBJSTM_PDF)), ov = W().numberOverlay({ fmt:'Page {n} of {total}', start:1, total:2, size:12, pos:'b-c', margin:30, color:'#000000' });
+  const out = W().pdfBuild(o.pages.map((page, i) => ({ doc:o, page, overlay: ov(i) }))), s = new TextDecoder('latin1').decode(out);
+  inc(s, '(Page 2 of 2) Tj'); inc(s, '/BaseFont /Helvetica'); inc(s, '0 1 -1 0 612 0 cm');
+  eq(W().pdfVisibleMatrix({ x0:0, y0:0, w:100, h:200, rot:270 }).join(), '0,-1,1,0,0,200');
+  const wm = W().watermarkOverlay({ text:'DRAFT', size:40, color:'#ff0000', opacity:.3, angle:45, pos:'center' })(600, 800); inc(wm, '/PTa30 gs'); inc(wm, '(DRAFT) Tj');
+});
+t('text and images to PDF', async () => {
+  const t1 = await pdfOf(W().textToPdf('word '.repeat(3000), { numbers:true })); eq((await pdfOf(W().textToPdf('a\fb\fc'))).pages.length, 3); assert(t1.pages.length >= 3, 'long text paginates: ' + t1.pages.length);
+  const s = new TextDecoder('latin1').decode(W().textToPdf('€ “hi”')); inc(s, '(\\200 \\223hi\\224) Tj');
+  eq(W().eval("helvWidth('Hello', 10)"), 22.78);
+  const c = mkCanvas(30, 20, '#f00'), jpg = new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/jpeg', .9))).arrayBuffer());
+  eq(JSON.stringify(W().jpegInfo(jpg)), '{"h":20,"w":30,"c":3}');
+  const p = await pdfOf(await W().imagesToPdf([{ type:'image/jpeg', bytes:jpg, img:c }, { type:'image/png', img:c }], { size:'fit' })); eq(p.pages.length, 2); eq(W().pdfPageBox(p, p.pages[0]).w, 22.5);
+});
+t('PDF tools load their samples and react', async () => {
+  await go('pdfmerge'); await wait(120); eq($$('#pm2-list .pdfrow').length, 2); inc(txt('#pm2-info'), '5 pages');
+  $('#pm2-list [data-a="down"]').click(); inc(txt('#pm2-list .pdfrow b'), 'sample-b');
+  await go('pdforganize'); await wait(120); eq($$('#po2-grid .pcard').length, 6); $$('#po2-grid .pcard')[1].click(); click('#po2-r'); inc(txt('#po2-grid'), '+90°'); click('#po2-d'); eq($$('#po2-grid .pcard').length, 5); click('#po2-undo'); eq($$('#po2-grid .pcard').length, 6);
+  await go('pdfsplit'); await wait(120); set('#ps2-m', 'every'); set('#ps2-n', '2'); inc(txt('#ps2-info'), '3 files'); set('#ps2-m', 'extract'); set('#ps2-r', '9'); inc(txt('#ps2-err'), 'outside');
+  await go('pdfmeta'); await wait(120); eq(txt('#pmd-n'), '1'); eq(val('#pmd-Title'), 'Sample'); inc(txt('#pmd-sz'), 'A4');
+  await go('pdfnumbers'); await wait(120); inc(txt('#pn2-info'), 'Page 1 of 3');
+});
+
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */

@@ -296,6 +296,24 @@ header.top{
 .cmpwrap input[type=range]{width:100%;margin-top:.4rem}
 .iconrow{display:flex;flex-wrap:wrap;gap:1.2rem;align-items:flex-end;padding:1rem;background:var(--inset);border-radius:var(--radius);margin:.4rem 0}
 .iconcell{display:flex;flex-direction:column;align-items:center;gap:.35rem;font-size:.74rem;color:var(--muted)}
+.pdflist{display:flex;flex-direction:column;gap:.35rem;margin:.4rem 0}
+.pdfrow{display:flex;align-items:center;gap:.6rem;padding:.45rem .6rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);font-size:.86rem}
+.pdfrow span{color:var(--muted);font-size:.8rem}
+.pdfrow .grow{flex:1}
+.pdfrow button{padding:.15rem .5rem}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(5.6rem,1fr));gap:.5rem;margin:.5rem 0}
+.pcard{display:flex;flex-direction:column;align-items:center;gap:.25rem;padding:.6rem .3rem .45rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);cursor:pointer;font:inherit;color:var(--ink)}
+.pcard.on{border-color:var(--accent);background:var(--tint);box-shadow:0 0 0 1px var(--accent) inset}
+.pcard b{font-size:.85rem}
+.pcard small{font-size:.7rem;color:var(--muted)}
+.pthumb{display:flex;align-items:center;justify-content:center;background:#fff;border:1px solid var(--border-2);box-shadow:0 1px 3px rgba(0,0,0,.12);color:#8b91a0;font-size:.9rem}
+.pthumb i{font-style:normal;display:inline-block}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(8rem,1fr));gap:.5rem;margin:.5rem 0}
+.thumbs figure{margin:0;border:1px solid var(--border);border-radius:var(--radius);padding:.35rem;background:var(--surface);display:flex;flex-direction:column;gap:.25rem}
+.thumbs img{width:100%;height:6rem;object-fit:contain;background:var(--inset);border-radius:4px}
+.thumbs figcaption{font-size:.72rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.thumbs figure span{display:flex;gap:.25rem}
+.thumbs figure button{padding:.05rem .45rem}
 .navhome{font-weight:600 !important}
 .brand{cursor:pointer}
 .navtoggle{display:none;background:none;border:1px solid var(--border-2);border-radius:var(--ctl-r);
@@ -15832,8 +15850,662 @@ tool({
   }
 });
 
+/* ═══════════════════════ PDF engine ═══════════════════════
+   Enough of ISO 32000 to take documents apart and put pages back
+   together: a tokenizer/parser for the object syntax, a loader that
+   finds objects by scanning (so broken or chained xref tables don't
+   matter) and unpacks object streams, a page-tree walker that resolves
+   inherited attributes, and a writer that copies only what the chosen
+   pages reach. Content streams are copied byte for byte, never decoded.
+   Encrypted files are refused rather than half-handled. */
+class PdfName { constructor(n){ this.n = n; } }
+class PdfRef { constructor(num, gen = 0){ this.num = num; this.gen = gen; } }
+class PdfStr { constructor(b, hex = false){ this.b = b; this.hex = hex; } }
+class PdfDict { constructor(m = {}){ this.m = m; } get(k){ return this.m[k]; } set(k, v){ this.m[k] = v; return this; } has(k){ return k in this.m; } }
+class PdfStream { constructor(dict, data){ this.dict = dict; this.data = data; } }
+const pN = n => new PdfName(n);
+const PDF_WS = new Uint8Array(256); [0, 9, 10, 12, 13, 32].forEach(c => PDF_WS[c] = 1);
+const PDF_DL = new Uint8Array(256); [...'()<>[]{}/%'].forEach(c => PDF_DL[c.charCodeAt(0)] = 1);
+class PdfLexer {
+  constructor(b, p = 0){ this.b = b; this.p = p; }
+  ws(){ const b = this.b; for (;;){ while (this.p < b.length && PDF_WS[b[this.p]]) this.p++; if (b[this.p] === 37){ while (this.p < b.length && b[this.p] !== 10 && b[this.p] !== 13) this.p++; } else return; } }
+  word(){ const b = this.b, s = this.p; while (this.p < b.length && !PDF_WS[b[this.p]] && !PDF_DL[b[this.p]]) this.p++; return String.fromCharCode(...b.subarray(s, this.p)); }
+  obj(){
+    this.ws(); const b = this.b, c = b[this.p];
+    if (c === 47){ this.p++; return pN(this.word().replace(/#([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))); }
+    if (c === 40) return this.lit();
+    if (c === 60){
+      if (b[this.p + 1] === 60){ this.p += 2; const d = new PdfDict();
+        for (;;){ this.ws(); if (b[this.p] === 62 && b[this.p + 1] === 62){ this.p += 2; break; } if (this.p >= b.length) throw new Error('unterminated dictionary');
+          const k = this.obj(); if (!(k instanceof PdfName)) throw new Error('dictionary key is not a name'); d.m[k.n] = this.obj(); }
+        return this.maybeStream(d);
+      }
+      this.p++; const s = this.p; while (this.p < b.length && b[this.p] !== 62) this.p++;
+      const hx = String.fromCharCode(...b.subarray(s, this.p)).replace(/[^0-9a-fA-F]/g, ''); this.p++;
+      const h = hx.length % 2 ? hx + '0' : hx, out = new Uint8Array(h.length / 2); for (let i = 0; i < out.length; i++) out[i] = parseInt(h.substr(i * 2, 2), 16);
+      return new PdfStr(out, true);
+    }
+    if (c === 91){ this.p++; const a = []; for (;;){ this.ws(); if (b[this.p] === 93){ this.p++; return a; } if (this.p >= b.length) throw new Error('unterminated array'); a.push(this.obj()); } }
+    if ((c >= 48 && c <= 57) || c === 43 || c === 45 || c === 46){
+      const w = this.word(), n = +w; if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(w)) throw new Error(`bad number "${w}"`);
+      if (/^\d+$/.test(w)){ // maybe "num gen R"
+        const save = this.p; this.ws(); const g = this.word();
+        if (/^\d+$/.test(g)){ this.ws(); if (this.b[this.p] === 82 && (PDF_WS[this.b[this.p + 1]] || PDF_DL[this.b[this.p + 1]] || this.p + 1 >= this.b.length)){ this.p++; return new PdfRef(n, +g); } }
+        this.p = save;
+      }
+      return n;
+    }
+    const w = this.word(); if (w === 'true') return true; if (w === 'false') return false; if (w === 'null') return null;
+    if (!w){ this.p++; throw new Error(`unexpected "${String.fromCharCode(c)}" at ${this.p - 1}`); }
+    return { kw: w };
+  }
+  lit(){
+    const b = this.b, out = []; let depth = 1; this.p++;
+    while (this.p < b.length){
+      const c = b[this.p++];
+      if (c === 92){ const e = b[this.p++];
+        if (e >= 48 && e <= 55){ let v = e - 48; for (let k = 0; k < 2 && b[this.p] >= 48 && b[this.p] <= 55; k++) v = v * 8 + b[this.p++] - 48; out.push(v & 255); }
+        else if (e === 13){ if (b[this.p] === 10) this.p++; } else if (e !== 10) out.push({ 110:10, 114:13, 116:9, 98:8, 102:12 }[e] ?? e);
+      } else if (c === 40){ depth++; out.push(c); } else if (c === 41){ if (--depth === 0) break; out.push(c); } else out.push(c);
+    }
+    return new PdfStr(new Uint8Array(out));
+  }
+  maybeStream(d){
+    const b = this.b, save = this.p; this.ws();
+    if (!(b[this.p] === 115 && String.fromCharCode(...b.subarray(this.p, this.p + 6)) === 'stream')){ this.p = save; return d; }
+    this.p += 6; if (b[this.p] === 13) this.p++; if (b[this.p] === 10) this.p++;
+    const start = this.p, L = d.get('Length'); let end = -1;
+    const isEnd = at => { let q = at; while (q < b.length && PDF_WS[b[q]]) q++; return String.fromCharCode(...b.subarray(q, q + 9)) === 'endstream'; };
+    if (typeof L === 'number' && start + L <= b.length && isEnd(start + L)) end = start + L;
+    else { end = pdfIndexOf(b, 'endstream', start); if (end < 0) throw new Error('stream without endstream'); if (b[end - 1] === 10) end--; if (b[end - 1] === 13) end--; }
+    this.p = end; this.ws(); this.p += 9;
+    return new PdfStream(d, b.subarray(start, end));
+  }
+}
+function pdfIndexOf(b, s, from = 0){
+  const c0 = s.charCodeAt(0), n = s.length;
+  outer: for (let i = b.indexOf(c0, from); i >= 0 && i <= b.length - n; i = b.indexOf(c0, i + 1)){ for (let k = 1; k < n; k++) if (b[i + k] !== s.charCodeAt(k)) continue outer; return i; }
+  return -1;
+}
+/* FlateDecode with the PNG predictors xref and object streams sometimes use. */
+async function pdfDecode(st){
+  let f = st.dict.get('Filter'), parms = st.dict.get('DecodeParms'); f = Array.isArray(f) ? f : f ? [f] : []; parms = Array.isArray(parms) ? parms : [parms];
+  let data = st.data;
+  for (const [i, fl] of f.entries()){
+    const name = fl.n;
+    if (name !== 'FlateDecode' && name !== 'Fl') throw new Error(`unsupported filter ${name}`);
+    data = await streamBytes(data, new DecompressionStream('deflate'));
+    const p = parms[i]; const pred = p instanceof PdfDict ? p.get('Predictor') || 1 : 1;
+    if (pred >= 10){ const cols = p.get('Columns') || 1, colors = p.get('Colors') || 1, bpc = p.get('BitsPerComponent') || 8, bpp = Math.max(1, Math.ceil(colors * bpc / 8)), row = Math.ceil(cols * colors * bpc / 8);
+      const out = new Uint8Array(Math.floor(data.length / (row + 1)) * row); let prev = new Uint8Array(row);
+      for (let r = 0; r * (row + 1) < data.length && (r + 1) * row <= out.length; r++){
+        const t = data[r * (row + 1)], cur = out.subarray(r * row, (r + 1) * row), src = data.subarray(r * (row + 1) + 1, (r + 1) * (row + 1));
+        for (let k = 0; k < row; k++){ const a = k >= bpp ? cur[k - bpp] : 0, up = prev[k], c = k >= bpp ? prev[k - bpp] : 0;
+          cur[k] = (src[k] + (t === 0 ? 0 : t === 1 ? a : t === 2 ? up : t === 3 ? (a + up) >> 1 : (() => { const pp = a + up - c, pa = Math.abs(pp - a), pb = Math.abs(pp - up), pc = Math.abs(pp - c); return pa <= pb && pa <= pc ? a : pb <= pc ? up : c; })())) & 255; }
+        prev = cur;
+      }
+      data = out;
+    }
+  }
+  return data;
+}
+async function pdfLoad(bytes){
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const head = String.fromCharCode(...b.subarray(0, 1024)), hp = head.indexOf('%PDF-');
+  if (hp < 0) throw new Error('Not a PDF (no %PDF- header)');
+  const version = (head.slice(hp + 5).match(/^\d\.\d/) || ['?'])[0];
+  const text = new TextDecoder('latin1').decode(b), objs = new Map(), trailers = [];
+  const re = /(\d+)\s+(\d+)\s+obj\b/g; let m, skip = 0;
+  while ((m = re.exec(text))){
+    if (m.index < skip) continue;
+    const L = new PdfLexer(b, m.index + m[0].length);
+    try { const v = L.obj(); L.ws(); objs.set(+m[1], { pos: m.index, gen: +m[2], v }); skip = L.p;
+      if (v instanceof PdfStream && v.dict.get('Type')?.n === 'XRef') trailers.push({ pos: m.index, d: v.dict });
+    } catch {}
+  }
+  for (let i = text.indexOf('trailer'); i >= 0; i = text.indexOf('trailer', i + 7)){
+    try { const d = new PdfLexer(b, i + 7).obj(); if (d instanceof PdfDict) trailers.push({ pos: i, d }); } catch {}
+  }
+  trailers.sort((x, y) => x.pos - y.pos);
+  const tget = k => { for (let i = trailers.length - 1; i >= 0; i--) if (trailers[i].d.has(k)) return trailers[i].d.get(k); };
+  if (tget('Encrypt')) throw new Error('This PDF is encrypted (password-protected or permissions-locked). Remove the protection first.');
+  for (const [, o] of [...objs]){
+    const v = o.v; if (!(v instanceof PdfStream) || v.dict.get('Type')?.n !== 'ObjStm') continue;
+    try {
+      const data = await pdfDecode(v), n = v.dict.get('N'), first = v.dict.get('First'), L = new PdfLexer(data), pairs = [];
+      for (let i = 0; i < n; i++) pairs.push([L.obj(), L.obj()]);
+      for (const [num, off] of pairs){ const cur = objs.get(num); if (cur && cur.pos > o.pos) continue; try { objs.set(num, { pos: o.pos, gen: 0, v: new PdfLexer(data, first + off).obj() }); } catch {} }
+    } catch {}
+  }
+  let root = tget('Root');
+  if (!(root instanceof PdfRef)) for (const [num, o] of objs) if (o.v instanceof PdfDict && o.v.get('Type')?.n === 'Catalog') root = new PdfRef(num, o.gen);
+  if (!root) throw new Error('No document catalog found — the file may be damaged.');
+  const doc = { bytes: b, version, objs, trailer: { Root: root, Info: tget('Info'), ID: tget('ID') } };
+  doc.get = v => { for (let i = 0; i < 32 && v instanceof PdfRef; i++){ const o = objs.get(v.num); v = o ? o.v : null; } return v; };
+  doc.pages = pdfPages(doc);
+  if (!doc.pages.length) throw new Error('No pages found.');
+  return doc;
+}
+const PDF_INHERIT = ['Resources', 'MediaBox', 'CropBox', 'Rotate'];
+function pdfPages(doc){
+  const out = [], seen = new Set();
+  const walk = (ref, inh) => {
+    const node = doc.get(ref); if (!(node instanceof PdfDict)) return;
+    const key = ref instanceof PdfRef ? ref.num : null; if (key != null){ if (seen.has(key)) return; seen.add(key); }
+    const here = { ...inh }; PDF_INHERIT.forEach(k => { if (node.has(k)) here[k] = node.get(k); });
+    const kids = doc.get(node.get('Kids'));
+    if (node.get('Type')?.n === 'Pages' || Array.isArray(kids)){ (kids || []).forEach(k => walk(k, here)); return; }
+    out.push({ ref, dict: node, inh: here });
+  };
+  walk(doc.get(doc.trailer.Root).get('Pages'), {});
+  return out;
+}
+/* Page geometry: the visible box and the rotation a viewer applies. */
+function pdfPageBox(doc, pg){
+  const box = (doc.get(pg.inh.CropBox) || doc.get(pg.inh.MediaBox) || [0, 0, 612, 792]).map(v => +doc.get(v));
+  const [x0, y0, x1, y1] = [Math.min(box[0], box[2]), Math.min(box[1], box[3]), Math.max(box[0], box[2]), Math.max(box[1], box[3])];
+  const rot = (((+doc.get(pg.inh.Rotate) || 0) % 360) + 360) % 360;
+  return { x0, y0, w: x1 - x0, h: y1 - y0, rot };
+}
+const PDF_SIZES = { 'A3':[841.89, 1190.55], 'A4':[595.28, 841.89], 'A5':[419.53, 595.28], 'Letter':[612, 792], 'Legal':[612, 1008], 'Tabloid':[792, 1224], 'B5':[498.9, 708.66] };
+const pdfSizeName = (w, h) => { const [a, b] = [Math.min(w, h), Math.max(w, h)]; for (const [k, [x, y]] of Object.entries(PDF_SIZES)) if (Math.abs(a - x) < 3 && Math.abs(b - y) < 3) return k + (w > h ? ' landscape' : ''); return `${Math.round(w)} × ${Math.round(h)} pt`; };
+/* Text strings: PDFDocEncoding is close enough to Latin-1 for reading;
+   UTF-16BE (with BOM) both ways for anything outside it. */
+function pdfText(v){
+  if (!(v instanceof PdfStr)) return v == null ? '' : String(v instanceof PdfName ? v.n : v);
+  const b = v.b;
+  if (b[0] === 0xfe && b[1] === 0xff){ let s = ''; for (let i = 2; i + 1 < b.length; i += 2) s += String.fromCharCode(b[i] << 8 | b[i + 1]); return s; }
+  if (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) return new TextDecoder().decode(b.subarray(3));
+  return String.fromCharCode(...b);
+}
+function pdfTextStr(s){
+  if (/^[\x20-\x7e]*$/.test(s)) return new PdfStr(new Uint8Array([...s].map(c => c.charCodeAt(0))));
+  const out = [0xfe, 0xff]; for (let i = 0; i < s.length; i++){ const c = s.charCodeAt(i); out.push(c >> 8, c & 255); } return new PdfStr(new Uint8Array(out), true);
+}
+/* ── writer ── */
+const pdfNum = n => Number.isInteger(n) ? String(n) : (Math.abs(n) < 1e-6 ? '0' : n.toFixed(4).replace(/\.?0+$/, ''));
+function pdfSer(v, out){
+  if (v === null || v === undefined) out.push('null');
+  else if (v === true || v === false) out.push(String(v));
+  else if (typeof v === 'number') out.push(pdfNum(v));
+  else if (v instanceof PdfName) out.push('/' + v.n.replace(/[^!-~]|[#()<>[\]{}/%]/g, c => '#' + c.charCodeAt(0).toString(16).padStart(2, '0')));
+  else if (v instanceof PdfRef) out.push(`${v.num} ${v.gen} R`);
+  else if (v instanceof PdfStr){ if (v.hex) out.push('<' + [...v.b].map(x => x.toString(16).padStart(2, '0')).join('') + '>');
+    else { let s = '('; for (const c of v.b) s += c === 40 || c === 41 || c === 92 ? '\\' + String.fromCharCode(c) : c === 10 ? '\\n' : c === 13 ? '\\r' : c < 32 || c > 126 ? '\\' + c.toString(8).padStart(3, '0') : String.fromCharCode(c); out.push(s + ')'); } }
+  else if (Array.isArray(v)){ out.push('['); v.forEach((x, i) => { if (i) out.push(' '); pdfSer(x, out); }); out.push(']'); }
+  else if (v instanceof PdfDict){ out.push('<<'); for (const [k, x] of Object.entries(v.m)){ if (x === undefined) continue; pdfSer(pN(k), out); out.push(' '); pdfSer(x, out); } out.push('>>'); }
+  else if (v instanceof PdfStream){ const d = new PdfDict({ ...v.dict.m, Length: v.data.length }); pdfSer(d, out); out.push('\nstream\n'); out.push(v.data); out.push('\nendstream'); }
+  else if (v && v.kw) out.push(v.kw);
+  else throw new Error('cannot serialise ' + typeof v);
+}
+class PdfWriter {
+  constructor(){ this.objs = [null]; }
+  alloc(){ this.objs.push(undefined); return new PdfRef(this.objs.length - 1, 0); }
+  set(ref, v){ this.objs[ref.num] = v; return ref; }
+  add(v){ return this.set(this.alloc(), v); }
+  /* Deep-copy a value from a source document; refs are renumbered once
+     per source object, and page/page-tree objects are never pulled in
+     except through `memo` (pre-seeded with the pages being imported). */
+  copy(doc, v, memo){
+    if (v instanceof PdfRef){
+      if (memo.has(v.num)) return memo.get(v.num);
+      const t = doc.get(v);
+      if (t instanceof PdfDict && (t.get('Type')?.n === 'Page' || t.get('Type')?.n === 'Pages')) return null;
+      const r = this.alloc(); memo.set(v.num, r); this.set(r, this.copy(doc, t, memo)); return r;
+    }
+    if (Array.isArray(v)) return v.map(x => this.copy(doc, x, memo));
+    if (v instanceof PdfStream) return new PdfStream(this.copy(doc, v.dict, memo), v.data);
+    if (v instanceof PdfDict){ const d = new PdfDict(); for (const [k, x] of Object.entries(v.m)) d.m[k] = this.copy(doc, x, memo); return d; }
+    return v;
+  }
+  bytes(root, info){
+    const enc = new TextEncoder(), parts = [], offs = []; let pos = 0;
+    const push = x => { const u = typeof x === 'string' ? latin1Bytes(x) : x; parts.push(u); pos += u.length; };
+    push('%PDF-1.7\n%\xe2\xe3\xcf\xd3\n');
+    for (let i = 1; i < this.objs.length; i++){
+      offs[i] = pos; const out = []; pdfSer(this.objs[i] === undefined ? null : this.objs[i], out);
+      push(`${i} 0 obj\n`); out.forEach(push); push('\nendobj\n');
+    }
+    const xref = pos, n = this.objs.length;
+    push(`xref\n0 ${n}\n0000000000 65535 f \n` + offs.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join(''));
+    const id = new PdfStr(crypto.getRandomValues(new Uint8Array(16)), true), t = new PdfDict({ Size: n, Root: root, ...(info ? { Info: info } : {}), ID: [id, id] }), out = []; pdfSer(t, out);
+    push('trailer\n'); out.forEach(push); push(`\nstartxref\n${xref}\n%%EOF\n`);
+    const all = new Uint8Array(pos); let o = 0; for (const p of parts){ all.set(p, o); o += p.length; } return all;
+  }
+}
+const latin1Bytes = s => { const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 255; return u; };
+/* Build a document from page specs: {doc, page, rotate (extra degrees),
+   overlay (content stream text drawn on top, in visible-page coords),
+   font (true to add the overlay fonts)}. */
+function pdfBuild(specs, { info = null } = {}){
+  const W = new PdfWriter(), pagesRef = W.alloc(), memos = new Map(), kids = [];
+  // Pre-assign every imported page so links between them survive.
+  const pre = specs.map(s => { if (!memos.has(s.doc)) memos.set(s.doc, new Map()); const r = W.alloc(); const memo = memos.get(s.doc); if (!memo.has(s.page.ref.num)) memo.set(s.page.ref.num, r); return r; });
+  specs.forEach((s, i) => {
+    const { doc, page } = s, memo = memos.get(doc), d = new PdfDict();
+    for (const [k, v] of Object.entries(page.dict.m)) if (k !== 'Parent' && !PDF_INHERIT.includes(k) && k !== 'Contents') d.m[k] = W.copy(doc, v, memo);
+    d.m.Type = pN('Page'); d.m.Parent = pagesRef;
+    const geo = pdfPageBox(doc, page);
+    d.m.MediaBox = (doc.get(page.inh.MediaBox) || [0, 0, 612, 792]).map(v => +doc.get(v));
+    if (page.inh.CropBox) d.m.CropBox = doc.get(page.inh.CropBox).map(v => +doc.get(v));
+    const rot = (geo.rot + (s.rotate || 0) + 360 * 4) % 360; if (rot) d.m.Rotate = rot;
+    let res = W.copy(doc, page.inh.Resources ?? new PdfDict(), memo);
+    let contents = page.dict.get('Contents'); contents = contents == null ? [] : Array.isArray(doc.get(contents)) ? doc.get(contents) : [contents];
+    contents = contents.map(c => W.copy(doc, c, memo)).filter(Boolean);
+    if (s.overlay){
+      // Resources may be shared with other pages: give this page its own copy.
+      const rd = res instanceof PdfRef ? W.objs[res.num] : res, own = new PdfDict({ ...(rd instanceof PdfDict ? rd.m : {}) });
+      const fonts = own.get('Font') instanceof PdfRef ? W.objs[own.get('Font').num] : own.get('Font');
+      own.m.Font = new PdfDict({ ...(fonts instanceof PdfDict ? fonts.m : {}), PTHelv: new PdfDict({ Type: pN('Font'), Subtype: pN('Type1'), BaseFont: pN('Helvetica'), Encoding: pN('WinAnsiEncoding') }), PTHelvB: new PdfDict({ Type: pN('Font'), Subtype: pN('Type1'), BaseFont: pN('Helvetica-Bold'), Encoding: pN('WinAnsiEncoding') }) });
+      const gs = own.get('ExtGState') instanceof PdfRef ? W.objs[own.get('ExtGState').num] : own.get('ExtGState');
+      own.m.ExtGState = new PdfDict({ ...(gs instanceof PdfDict ? gs.m : {}), ...Object.fromEntries((s.alphas || []).map(a => [`PTa${Math.round(a * 100)}`, new PdfDict({ Type: pN('ExtGState'), ca: a, CA: a })])) });
+      res = own;
+      const box = { ...geo, rot }, m = pdfVisibleMatrix(box);
+      contents = [W.add(new PdfStream(new PdfDict(), latin1Bytes('q\n'))), ...contents, W.add(new PdfStream(new PdfDict(), latin1Bytes(`Q\nq ${m.map(pdfNum).join(' ')} cm\n${s.overlay(box.rot % 180 ? box.h : box.w, box.rot % 180 ? box.w : box.h)}\nQ\n`)))];
+    }
+    d.m.Resources = res; d.m.Contents = contents.length === 1 ? contents[0] : contents;
+    W.set(pre[i], d); kids.push(pre[i]);
+  });
+  W.set(pagesRef, new PdfDict({ Type: pN('Pages'), Kids: kids, Count: kids.length }));
+  const root = W.add(new PdfDict({ Type: pN('Catalog'), Pages: pagesRef }));
+  const inf = info ? W.add(new PdfDict(Object.fromEntries(Object.entries(info).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, typeof v === 'string' ? pdfTextStr(v) : v])))) : null;
+  return W.bytes(root, inf);
+}
+/* Matrix from visible-page coordinates (origin bottom-left as the reader
+   sees it) to the page's own user space, for each /Rotate. */
+function pdfVisibleMatrix({ x0, y0, w, h, rot }){
+  return rot === 90 ? [0, 1, -1, 0, x0 + w, y0] : rot === 180 ? [-1, 0, 0, -1, x0 + w, y0 + h] : rot === 270 ? [0, -1, 1, 0, x0, y0 + h] : [1, 0, 0, 1, x0, y0];
+}
+function pdfInfo(doc){
+  const d = doc.get(doc.trailer.Info), o = {};
+  if (d instanceof PdfDict) for (const k of ['Title','Author','Subject','Keywords','Creator','Producer','CreationDate','ModDate']) if (d.has(k)) o[k] = pdfText(doc.get(d.get(k)));
+  return o;
+}
+const pdfDate = (d = new Date()) => { const z = -d.getTimezoneOffset(), p = n => String(Math.abs(n)).padStart(2, '0'); return `D:${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}${z >= 0 ? '+' : '-'}${p(Math.trunc(z / 60))}'${p(z % 60)}'`; };
+const pdfDateRead = s => { const m = /^D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?/.exec(s || ''); return m ? `${m[1]}-${m[2] || '01'}-${m[3] || '01'} ${m[4] || '00'}:${m[5] || '00'}` : s || ''; };
+
+/* Helvetica advance widths (1/1000 em) for WinAnsi 32–126; the rest use 556. */
+const HELV_W = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+const HELVB_W = [278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584];
+const WINANSI_HI = { '€':0x80,'‚':0x82,'ƒ':0x83,'„':0x84,'…':0x85,'†':0x86,'‡':0x87,'ˆ':0x88,'‰':0x89,'Š':0x8a,'‹':0x8b,'Œ':0x8c,'Ž':0x8e,'‘':0x91,'’':0x92,'“':0x93,'”':0x94,'•':0x95,'–':0x96,'—':0x97,'˜':0x98,'™':0x99,'š':0x9a,'›':0x9b,'œ':0x9c,'ž':0x9e,'Ÿ':0x9f };
+const winAnsi = s => [...s].map(ch => { const c = ch.codePointAt(0); return c >= 32 && c < 127 || c >= 160 && c < 256 ? c : WINANSI_HI[ch] || 63; });
+const helvWidth = (s, size, bold = false) => winAnsi(s).reduce((a, c) => a + ((bold ? HELVB_W : HELV_W)[c - 32] ?? 556), 0) * size / 1000;
+const pdfLitStr = s => '(' + winAnsi(s).map(c => c === 40 || c === 41 || c === 92 ? '\\' + String.fromCharCode(c) : c < 32 || c > 126 ? '\\' + c.toString(8).padStart(3, '0') : String.fromCharCode(c)).join('') + ')';
+const pdfRgb = hex => hexRgb(hex).map(v => pdfNum(v / 255)).join(' ');
+async function pdfFromFile(f){ return pdfLoad(await readBytes(f)); }
+
+/* ── text → PDF (also makes the sample document the PDF tools start on) ── */
+function textToPdf(text, { size = 'A4', land = false, font = 'Helvetica', fontSize = 11, margin = 56, lh = 1.4, numbers = false, title = '' } = {}){
+  let [PW, PH] = PDF_SIZES[size] || PDF_SIZES.A4; if (land) [PW, PH] = [PH, PW];
+  const mono = font === 'Courier', wOf = s => mono ? winAnsi(s).length * .6 * fontSize : helvWidth(s, fontSize), maxW = PW - margin * 2, lines = [];
+  const BREAK = {};   // a form feed (\f) forces a new page
+  for (const para of text.replace(/\t/g, '    ').replace(/\f/g, '\n\f\n').split(/\r?\n/)){
+    if (para === '\f'){ lines.push(BREAK); continue; }
+    if (!para.trim()){ lines.push(''); continue; }
+    let cur = ''; const ind = (para.match(/^ */) || [''])[0];
+    for (const word of para.trim().split(/ +/)){
+      const t = cur ? cur + ' ' + word : ind + word;
+      if (wOf(t) <= maxW || !cur){
+        if (wOf(t) > maxW && !cur){ let piece = ''; for (const ch of t){ if (wOf(piece + ch) > maxW){ lines.push(piece); piece = ''; } piece += ch; } cur = piece; } else cur = t;
+      } else { lines.push(cur); cur = ind + word; }
+    }
+    lines.push(cur);
+  }
+  const step = fontSize * lh, perPage = Math.max(1, Math.floor((PH - margin * 2) / step)), pages = [];
+  let cur = [];
+  for (const l of lines){ if (l === BREAK){ pages.push(cur); cur = []; continue; } if (cur.length === perPage){ pages.push(cur); cur = []; } cur.push(l); }
+  pages.push(cur);
+  const W = new PdfWriter(), pagesRef = W.alloc(), F = W.add(new PdfDict({ Type: pN('Font'), Subtype: pN('Type1'), BaseFont: pN(font), Encoding: pN('WinAnsiEncoding') })), kids = [];
+  const fontRes = new PdfDict({ Font: new PdfDict({ F1: F }) });
+  pages.forEach((ls, pi) => {
+    let s = `BT /F1 ${pdfNum(fontSize)} Tf ${pdfNum(step)} TL ${pdfNum(margin)} ${pdfNum(PH - margin - fontSize)} Td\n` + ls.map((l, i) => (i ? 'T* ' : '') + pdfLitStr(l) + ' Tj').join('\n') + '\nET';
+    if (numbers){ const t = `${pi + 1} / ${pages.length}`, fs = Math.max(7, fontSize * .8); s += `\nBT /F1 ${pdfNum(fs)} Tf 0.4 g ${pdfNum((PW - (mono ? t.length * .6 * fs : helvWidth(t, fs))) / 2)} ${pdfNum(margin / 2)} Td ${pdfLitStr(t)} Tj ET`; }
+    kids.push(W.add(new PdfDict({ Type: pN('Page'), Parent: pagesRef, MediaBox: [0, 0, PW, PH], Resources: fontRes, Contents: W.add(new PdfStream(new PdfDict(), latin1Bytes(s))) })));
+  });
+  W.set(pagesRef, new PdfDict({ Type: pN('Pages'), Kids: kids, Count: kids.length }));
+  const info = W.add(new PdfDict({ Producer: pdfTextStr('powertoy'), CreationDate: pdfTextStr(pdfDate()), ...(title ? { Title: pdfTextStr(title) } : {}) }));
+  return W.bytes(W.add(new PdfDict({ Type: pN('Catalog'), Pages: pagesRef })), info);
+}
+const PDF_SAMPLE = n => textToPdf(Array.from({ length: n }, (_, i) => `Sample page ${i + 1}\n\nThis is a generated sample so the tool has something to work on. Drop your own PDF above.`).join('\f'), { title: 'Sample', fontSize: 14 });
+
+/* ── shared UI bits ── */
+const pdfDropHtml = (p, label, multi = false) => `<div class="drop slim" id="${p}-drop">${label}</div><input type="file" id="${p}-file" accept="application/pdf,.pdf"${multi ? ' multiple' : ''} style="display:none">`;
+function wirePdfIn(p, fn){
+  wireDrop(`#${p}-drop`, `#${p}-file`, async fs => {
+    const out = [], errs = [];
+    for (const f of fs){ try { out.push({ name: baseName(f), doc: await pdfFromFile(f), size: f.size }); } catch (e){ errs.push(`${f.name}: ${e.message}`); } }
+    fn(out, errs);
+  });
+}
+const pdfSave = (bytes, name) => saveBlob(new Blob([bytes], { type:'application/pdf' }), name.endsWith('.pdf') ? name : name + '.pdf');
+/* "1-3, 5, 8-" → zero-based page indices (in the order written). */
+function parseRanges(s, n){
+  const out = []; if (!s.trim()) return out;
+  for (const part of s.split(/[,;]+/).map(x => x.trim()).filter(Boolean)){
+    const m = part.match(/^(\d+|last|end)?\s*(?:(-|–|to)\s*(\d+|last|end)?)?$/i); if (!m) throw new Error(`can't read "${part}"`);
+    const v = x => x == null ? null : /^(last|end)$/i.test(x) ? n : +x;
+    let a = v(m[1]), b = m[2] ? (v(m[3]) ?? n) : a; if (a == null) a = 1;
+    if (a < 1 || b < 1 || a > n || b > n) throw new Error(`"${part}" is outside 1–${n}`);
+    const step = a <= b ? 1 : -1; for (let i = a; ; i += step){ out.push(i - 1); if (i === b) break; }
+  }
+  return out;
+}
+const pageThumb = (w, h, rot) => { const [vw, vh] = rot % 180 ? [h, w] : [w, h], k = 46 / Math.max(vw, vh); return `<span class="pthumb" style="width:${Math.round(vw * k)}px;height:${Math.round(vh * k)}px"><i style="transform:rotate(${rot}deg)">↑</i></span>`; };
+
+/* ── Merge ──────────────────────────────────────────────────── */
+tool({
+  id:'pdfmerge', name:'Merge PDFs', group:'PDF',
+  blurb:'Combine several PDFs into one, in the order you choose. Runs entirely in the page with a hand-written PDF engine — nothing is uploaded. Bookmarks and form fields aren’t carried over.',
+  html: `
+    ${pdfDropHtml('pm2', 'Drop PDFs here (several at once), or click to choose', true)}
+    <div id="pm2-list" class="pdflist"></div>
+    <p id="pm2-err" class="err"></p>
+    <div class="row"><button class="act" id="pm2-go">Merge &amp; download</button><input id="pm2-name" type="text" value="merged" style="max-width:14rem" aria-label="File name"><span class="hint" id="pm2-info"></span></div>`,
+  wire(){
+    let files = [];
+    (async () => { files = [{ name:'sample-a', doc: await pdfLoad(PDF_SAMPLE(2)), sample:true }, { name:'sample-b', doc: await pdfLoad(PDF_SAMPLE(3)), sample:true }]; draw(); })();
+    const draw = () => {
+      $('#pm2-list').innerHTML = files.map((f, i) => `<div class="pdfrow" data-i="${i}"><b>${esc(f.name)}.pdf</b><span>${f.doc.pages.length} page${f.doc.pages.length > 1 ? 's' : ''}${f.sample ? ' · sample' : ''}</span><span class="grow"></span><button class="ghost" data-a="up" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button class="ghost" data-a="down" ${i < files.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button><button class="ghost" data-a="del" aria-label="Remove">×</button></div>`).join('') || '<p class="hint">No files yet.</p>';
+      $('#pm2-info').textContent = files.length ? `${files.reduce((a, f) => a + f.doc.pages.length, 0)} pages from ${files.length} files` : '';
+      $('#pm2-go').disabled = !files.length;
+    };
+    $('#pm2-list').addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b) return; const i = +b.closest('[data-i]').dataset.i, a = b.dataset.a;
+      if (a === 'del') files.splice(i, 1); else { const j = a === 'up' ? i - 1 : i + 1; [files[i], files[j]] = [files[j], files[i]]; } draw(); });
+    wirePdfIn('pm2', (list, errs) => { files = [...files.filter(f => !f.sample), ...list]; $('#pm2-err').textContent = errs.join('\n'); draw(); });
+    $('#pm2-go').addEventListener('click', () => {
+      $('#pm2-err').textContent = '';
+      try { const bytes = pdfBuild(files.flatMap(f => f.doc.pages.map(page => ({ doc: f.doc, page }))), { info: { Title: $('#pm2-name').value, Producer: 'powertoy', CreationDate: pdfDate() } }); pdfSave(bytes, $('#pm2-name').value || 'merged'); $('#pm2-info').textContent = `Merged ${files.length} files → ${humanBytes(bytes.length)}`; }
+      catch (e){ $('#pm2-err').textContent = 'Could not merge: ' + e.message; }
+    });
+  }
+});
+
+/* ── Organize: reorder, rotate, delete ──────────────────────── */
+tool({
+  id:'pdforganize', name:'Organize PDF pages', group:'PDF',
+  blurb:'Reorder, rotate and delete pages: click to select, then move, turn or remove — or rotate the whole document at once — and save the result. Page content is copied untouched.',
+  html: `
+    ${pdfDropHtml('po2', 'Drop a PDF here, or click to choose')}
+    <div class="row"><button class="ghost" id="po2-l">⟲ Rotate left</button><button class="ghost" id="po2-r">⟳ Rotate right</button><button class="ghost" id="po2-ml">← Move</button><button class="ghost" id="po2-mr">Move →</button><button class="ghost" id="po2-d">Delete</button><button class="ghost" id="po2-dup">Duplicate</button><button class="ghost" id="po2-rev">Reverse order</button><button class="ghost" id="po2-all">Select all</button></div>
+    <p class="hint" id="po2-info"></p>
+    <div id="po2-grid" class="pgrid"></div>
+    <p id="po2-err" class="err"></p>
+    <div class="row"><button class="act" id="po2-save">Save PDF</button><button class="ghost" id="po2-undo">Undo</button></div>`,
+  wire(){
+    let doc = null, name = 'sample', pages = [], sel = new Set(), hist = [];
+    const snap = () => { hist.push(JSON.stringify(pages)); if (hist.length > 50) hist.shift(); };
+    const load = (d, n) => { doc = d; name = n; pages = d.pages.map((p, i) => ({ i, rot: 0 })); sel = new Set(); hist = []; draw(); };
+    pdfLoad(PDF_SAMPLE(6)).then(d => !doc && load(d, 'sample'));
+    const draw = () => {
+      $('#po2-grid').innerHTML = pages.map((p, k) => { const g = pdfPageBox(doc, doc.pages[p.i]), rot = (g.rot + p.rot + 720) % 360;
+        return `<button class="pcard${sel.has(k) ? ' on' : ''}" data-k="${k}">${pageThumb(g.w, g.h, rot)}<b>${k + 1}</b><small>p.${p.i + 1}${p.rot ? ` · ${p.rot > 0 ? '+' : ''}${p.rot}°` : ''}</small></button>`; }).join('');
+      $('#po2-info').textContent = `${name}.pdf · ${pages.length} of ${doc.pages.length} pages${sel.size ? ` · ${sel.size} selected` : ' · click pages to select (shift-click for a range)'}`;
+    };
+    let last = null;
+    $('#po2-grid').addEventListener('click', e => { const c = e.target.closest('[data-k]'); if (!c) return; const k = +c.dataset.k;
+      if (e.shiftKey && last != null){ for (let i = Math.min(last, k); i <= Math.max(last, k); i++) sel.add(i); } else if (sel.has(k)) sel.delete(k); else sel.add(k); last = k; draw(); });
+    const targets = () => sel.size ? [...sel].sort((a, b) => a - b) : pages.map((_, k) => k);
+    const rot = d => { snap(); targets().forEach(k => { pages[k].rot = (pages[k].rot + d) % 360; }); draw(); };
+    $('#po2-l').addEventListener('click', () => rot(-90)); $('#po2-r').addEventListener('click', () => rot(90));
+    const move = d => { if (!sel.size) return; snap(); const ks = [...sel].sort((a, b) => d < 0 ? a - b : b - a); const ns = new Set();
+      for (const k of ks){ const j = k + d; if (j < 0 || j >= pages.length || ns.has(j)){ ns.add(k); continue; } [pages[k], pages[j]] = [pages[j], pages[k]]; ns.add(j); } sel = ns; draw(); };
+    $('#po2-ml').addEventListener('click', () => move(-1)); $('#po2-mr').addEventListener('click', () => move(1));
+    $('#po2-d').addEventListener('click', () => { if (!sel.size || sel.size === pages.length) return void ($('#po2-err').textContent = sel.size ? 'A PDF needs at least one page.' : 'Select the pages to delete first.'); $('#po2-err').textContent = ''; snap(); pages = pages.filter((_, k) => !sel.has(k)); sel = new Set(); draw(); });
+    $('#po2-dup').addEventListener('click', () => { if (!sel.size) return; snap(); const ks = [...sel].sort((a, b) => b - a); ks.forEach(k => pages.splice(k + 1, 0, { ...pages[k] })); sel = new Set(); draw(); });
+    $('#po2-rev').addEventListener('click', () => { snap(); pages.reverse(); sel = new Set(); draw(); });
+    $('#po2-all').addEventListener('click', () => { sel = sel.size === pages.length ? new Set() : new Set(pages.map((_, k) => k)); draw(); });
+    $('#po2-undo').addEventListener('click', () => { if (hist.length){ pages = JSON.parse(hist.pop()); sel = new Set(); draw(); } });
+    wirePdfIn('po2', (list, errs) => { $('#po2-err').textContent = errs.join('\n'); if (list[0]) load(list[0].doc, list[0].name); });
+    $('#po2-save').addEventListener('click', () => {
+      try { pdfSave(pdfBuild(pages.map(p => ({ doc, page: doc.pages[p.i], rotate: p.rot })), { info: { ...pdfInfo(doc), Producer: 'powertoy', ModDate: pdfDate() } }), name + '-organized'); }
+      catch (e){ $('#po2-err').textContent = 'Could not save: ' + e.message; }
+    });
+  }
+});
+
+/* ── Split / extract ────────────────────────────────────────── */
+tool({
+  id:'pdfsplit', name:'Split & extract PDF', group:'PDF',
+  blurb:'Pull out page ranges ("1-3, 7, 10-end") into one PDF, give each range its own file, split every N pages, or burst into single pages — multiple files come back as a ZIP.',
+  html: `
+    ${pdfDropHtml('ps2', 'Drop a PDF here, or click to choose')}
+    <div class="row"><select id="ps2-m" style="width:auto" aria-label="Mode"><option value="extract">extract ranges into one PDF</option><option value="ranges">one PDF per range</option><option value="every">split every N pages</option><option value="single">every page as its own PDF</option><option value="odd">odd pages</option><option value="even">even pages</option></select>
+      <input id="ps2-r" type="text" value="1-2, 4" style="max-width:14rem" aria-label="Ranges"><input id="ps2-n" type="number" min="1" value="2" style="width:5rem;display:none" aria-label="Pages per file"></div>
+    <p class="hint" id="ps2-info"></p><p id="ps2-err" class="err"></p>
+    <div class="row"><button class="act" id="ps2-go">Split &amp; download</button></div>`,
+  wire(){
+    let doc = null, name = 'sample';
+    pdfLoad(PDF_SAMPLE(5)).then(d => { if (!doc){ doc = d; plan(); } });
+    const groups = () => {
+      const n = doc.pages.length, m = $('#ps2-m').value, r = $('#ps2-r').value;
+      if (m === 'extract') return [{ label: 'extract', idx: parseRanges(r, n) }];
+      if (m === 'ranges') return r.split(/[,;]+/).map(x => x.trim()).filter(Boolean).map(x => ({ label: x.replace(/\s+/g, '').replace(/[^\w-]/g, '_'), idx: parseRanges(x, n) }));
+      if (m === 'every'){ const k = Math.max(1, Math.round(numIn('#ps2-n')) || 1), out = []; for (let i = 0; i < n; i += k) out.push({ label: `${i + 1}-${Math.min(n, i + k)}`, idx: Array.from({ length: Math.min(k, n - i) }, (_, j) => i + j) }); return out; }
+      if (m === 'single') return doc.pages.map((_, i) => ({ label: String(i + 1).padStart(String(n).length, '0'), idx: [i] }));
+      return [{ label: m, idx: doc.pages.map((_, i) => i).filter(i => (i % 2 === 0) === (m === 'odd')) }];
+    };
+    const plan = () => {
+      if (!doc) return; const m = $('#ps2-m').value; $('#ps2-r').style.display = m === 'extract' || m === 'ranges' ? '' : 'none'; $('#ps2-n').style.display = m === 'every' ? '' : 'none'; $('#ps2-err').textContent = '';
+      try { const g = groups().filter(x => x.idx.length); $('#ps2-info').textContent = `${name}.pdf has ${doc.pages.length} pages → ${g.length} file${g.length === 1 ? '' : 's'}: ` + g.slice(0, 8).map(x => `${x.idx.length} p`).join(', ') + (g.length > 8 ? ' …' : ''); }
+      catch (e){ $('#ps2-info').textContent = ''; $('#ps2-err').textContent = e.message; }
+    };
+    onAny(['ps2-m','ps2-r','ps2-n'], plan);
+    wirePdfIn('ps2', (list, errs) => { $('#ps2-err').textContent = errs.join('\n'); if (list[0]){ doc = list[0].doc; name = list[0].name; plan(); } });
+    $('#ps2-go').addEventListener('click', async () => {
+      try {
+        const g = groups().filter(x => x.idx.length); if (!g.length) throw new Error('No pages selected.');
+        const info = { ...pdfInfo(doc), Producer: 'powertoy' }, files = g.map(x => ({ name: `${name}-${x.label}.pdf`, data: pdfBuild(x.idx.map(i => ({ doc, page: doc.pages[i] })), { info }) }));
+        if (files.length === 1) pdfSave(files[0].data, files[0].name); else saveBlob(await zipBuild(files, false), `${name}-split.zip`);
+      } catch (e){ $('#ps2-err').textContent = e.message; }
+    });
+  }
+});
+
+/* ── Page numbers & watermark (shared stamping) ─────────────── */
+const PDF_POS = [['b-c','bottom centre'],['b-r','bottom right'],['b-l','bottom left'],['t-c','top centre'],['t-r','top right'],['t-l','top left']];
+function numberOverlay({ fmt, start, total, size, pos, margin, color }){
+  return k => (w, h) => {
+    const t = fmt.replace(/\{n\}/g, start + k).replace(/\{total\}/g, total).replace(/\{N\}/g, total), tw = helvWidth(t, size), [v, hz] = pos.split('-');
+    const x = hz === 'l' ? margin : hz === 'r' ? w - margin - tw : (w - tw) / 2, y = v === 't' ? h - margin - size * .75 : margin;
+    return `BT /PTHelv ${pdfNum(size)} Tf ${pdfRgb(color)} rg ${pdfNum(x)} ${pdfNum(y)} Td ${pdfLitStr(t)} Tj ET`;
+  };
+}
+function watermarkOverlay({ text, size, color, opacity, angle, pos }){
+  const a = Math.max(.01, Math.min(1, opacity));
+  return (w, h) => {
+    const tw = helvWidth(text, size, true), rad = angle * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad);
+    const one = (cx, cy) => `q ${pdfNum(c)} ${pdfNum(s)} ${pdfNum(-s)} ${pdfNum(c)} ${pdfNum(cx)} ${pdfNum(cy)} cm BT /PTHelvB ${pdfNum(size)} Tf ${pdfRgb(color)} rg ${pdfNum(-tw / 2)} ${pdfNum(-size * .35)} Td ${pdfLitStr(text)} Tj ET Q`;
+    let body = '';
+    if (pos === 'tile'){ const gx = tw + size * 2, gy = size * 4; for (let y = -gy, r = 0; y < h + gy; y += gy, r++) for (let x = (r % 2) * gx / 2; x < w + gx; x += gx) body += one(x, y) + '\n'; }
+    else if (pos === 'top') body = one(w / 2, h - size * 1.5); else if (pos === 'bottom') body = one(w / 2, size * 1.5); else body = one(w / 2, h / 2);
+    return `/PTa${Math.round(a * 100)} gs\n` + body;
+  };
+}
+tool({
+  id:'pdfnumbers', name:'Add page numbers to PDF', group:'PDF',
+  blurb:'Stamp page numbers on a PDF — "Page {n} of {total}" or any pattern — at any corner or centre, with your own start number, size and colour, skipping the cover if you like. Rotated pages come out upright.',
+  html: `
+    ${pdfDropHtml('pn2', 'Drop a PDF here, or click to choose')}
+    <div class="fields">${fld('pn2-f','Format','Page {n} of {total}')}${fsel('pn2-p','Position',PDF_POS,'b-c')}${fld('pn2-s','Start at',1)}${fld('pn2-skip','Skip first',0,'pages')}${fld('pn2-z','Font size',10,'pt')}${fld('pn2-m','Margin',28,'pt')}<label class="fld"><span>Colour</span><input type="color" id="pn2-c" value="#444444"></label></div>
+    <p class="hint" id="pn2-info"></p><p id="pn2-err" class="err"></p>
+    <div class="row"><button class="act" id="pn2-go">Number &amp; download</button></div>`,
+  wire(){
+    let doc = null, name = 'sample';
+    pdfLoad(PDF_SAMPLE(3)).then(d => { if (!doc){ doc = d; info(); } });
+    const info = () => { if (!doc) return; const sk = Math.max(0, Math.round(numIn('#pn2-skip')) || 0), n = doc.pages.length; $('#pn2-info').textContent = `${name}.pdf · ${n} pages · numbering ${Math.max(0, n - sk)} of them, first label: "${$('#pn2-f').value.replace(/\{n\}/g, Math.round(numIn('#pn2-s')) || 1).replace(/\{total\}|\{N\}/g, n - sk)}"`; };
+    onAny(['pn2-f','pn2-s','pn2-skip'], info);
+    wirePdfIn('pn2', (list, errs) => { $('#pn2-err').textContent = errs.join('\n'); if (list[0]){ doc = list[0].doc; name = list[0].name; info(); } });
+    $('#pn2-go').addEventListener('click', () => {
+      try {
+        const sk = Math.max(0, Math.round(numIn('#pn2-skip')) || 0), n = doc.pages.length;
+        const ov = numberOverlay({ fmt: $('#pn2-f').value, start: Math.round(numIn('#pn2-s')) || 1, total: n - sk, size: numIn('#pn2-z') || 10, pos: $('#pn2-p').value, margin: numIn('#pn2-m') || 28, color: $('#pn2-c').value });
+        pdfSave(pdfBuild(doc.pages.map((page, i) => ({ doc, page, ...(i >= sk ? { overlay: ov(i - sk) } : {}) })), { info: { ...pdfInfo(doc), Producer: 'powertoy', ModDate: pdfDate() } }), name + '-numbered');
+      } catch (e){ $('#pn2-err').textContent = 'Could not stamp: ' + e.message; }
+    });
+  }
+});
+tool({
+  id:'pdfwatermark', name:'Watermark PDF', group:'PDF',
+  blurb:'Stamp DRAFT, CONFIDENTIAL or any text across every page of a PDF — centred, tiled or as a header/footer band — with opacity, angle, size and colour, on all pages or a range.',
+  html: `
+    ${pdfDropHtml('pw2', 'Drop a PDF here, or click to choose')}
+    <div class="row"><input id="pw2-t" type="text" value="CONFIDENTIAL" class="grow" aria-label="Watermark text"><input type="color" id="pw2-c" value="#d1242f" aria-label="Colour">
+      <select id="pw2-p" style="width:auto" aria-label="Placement"><option value="center">centre</option><option value="tile">tiled</option><option value="top">top band</option><option value="bottom">bottom band</option></select>
+      <input id="pw2-r" type="text" placeholder="pages, e.g. 1-3 (blank = all)" style="max-width:14rem" aria-label="Pages"></div>
+    <div class="rngs">${rng('pw2-s','Size',8,160,64,1,'pt')}${rng('pw2-o','Opacity',5,100,20,1,'%')}${rng('pw2-a','Angle',-90,90,45,1,'°')}</div>
+    <p id="pw2-err" class="err"></p><p class="hint" id="pw2-info"></p>
+    <div class="row"><button class="act" id="pw2-go">Watermark &amp; download</button></div>`,
+  wire(){
+    let doc = null, name = 'sample';
+    pdfLoad(PDF_SAMPLE(2)).then(d => { if (!doc){ doc = d; $('#pw2-info').textContent = `${name}.pdf · ${d.pages.length} pages`; } });
+    wireRng(['pw2-s','pw2-o','pw2-a'], () => {});
+    wirePdfIn('pw2', (list, errs) => { $('#pw2-err').textContent = errs.join('\n'); if (list[0]){ doc = list[0].doc; name = list[0].name; $('#pw2-info').textContent = `${name}.pdf · ${doc.pages.length} pages`; } });
+    $('#pw2-go').addEventListener('click', () => {
+      try {
+        $('#pw2-err').textContent = ''; const only = $('#pw2-r').value.trim() ? new Set(parseRanges($('#pw2-r').value, doc.pages.length)) : null, op = rv('pw2-o') / 100;
+        const ov = watermarkOverlay({ text: $('#pw2-t').value || 'DRAFT', size: rv('pw2-s'), color: $('#pw2-c').value, opacity: op, angle: $('#pw2-p').value === 'center' || $('#pw2-p').value === 'tile' ? rv('pw2-a') : 0, pos: $('#pw2-p').value });
+        pdfSave(pdfBuild(doc.pages.map((page, i) => ({ doc, page, ...(!only || only.has(i) ? { overlay: ov, alphas: [op] } : {}) })), { info: { ...pdfInfo(doc), Producer: 'powertoy', ModDate: pdfDate() } }), name + '-watermarked');
+      } catch (e){ $('#pw2-err').textContent = e.message; }
+    });
+  }
+});
+
+/* ── Metadata ───────────────────────────────────────────────── */
+const PDF_META_KEYS = ['Title','Author','Subject','Keywords','Creator','Producer'];
+tool({
+  id:'pdfmeta', name:'PDF info & metadata', group:'PDF',
+  blurb:'See what a PDF says about itself — version, page count and sizes, producer, dates, whether it’s encrypted — and edit or wipe the title, author, subject and keywords.',
+  html: `
+    ${pdfDropHtml('pmd', 'Drop a PDF here, or click to choose')}
+    <div class="outs">${outRow('File','pmd-fn')}${outRow('PDF version','pmd-ver')}${outRow('Pages','pmd-n')}${outRow('Page sizes','pmd-sz')}${outRow('Created','pmd-cd')}${outRow('Modified','pmd-md')}${outRow('Objects','pmd-obj')}</div>
+    <div class="fields">${PDF_META_KEYS.map(k => fld('pmd-' + k, k, '')).join('')}</div>
+    <p id="pmd-err" class="err"></p>
+    <div class="row"><button class="act" id="pmd-save">Save with this metadata</button><button class="ghost" id="pmd-wipe">Clear all fields</button></div>`,
+  wire(){
+    let doc = null, name = 'sample';
+    const show = (d, n, size) => {
+      doc = d; name = n; const inf = pdfInfo(d), sizes = new Map();
+      d.pages.forEach(p => { const g = pdfPageBox(d, p), k = pdfSizeName(g.rot % 180 ? g.h : g.w, g.rot % 180 ? g.w : g.h); sizes.set(k, (sizes.get(k) || 0) + 1); });
+      $('#pmd-fn').textContent = `${n}.pdf${size ? ' · ' + humanBytes(size) : ''}`; $('#pmd-ver').textContent = d.version; $('#pmd-n').textContent = d.pages.length;
+      $('#pmd-sz').textContent = [...sizes].map(([k, c]) => `${k}${sizes.size > 1 ? ` ×${c}` : ''}`).join(', ');
+      $('#pmd-cd').textContent = pdfDateRead(inf.CreationDate) || '—'; $('#pmd-md').textContent = pdfDateRead(inf.ModDate) || '—'; $('#pmd-obj').textContent = d.objs.size;
+      PDF_META_KEYS.forEach(k => { $('#pmd-' + k).value = inf[k] || ''; });
+    };
+    pdfLoad(PDF_SAMPLE(1)).then(d => !doc && show(d, 'sample'));
+    $$('#tool-pdfmeta .fields input').forEach(i => i.dataset.nosave = '');
+    wirePdfIn('pmd', (list, errs) => { $('#pmd-err').textContent = errs.join('\n'); if (list[0]) show(list[0].doc, list[0].name, list[0].size); });
+    $('#pmd-wipe').addEventListener('click', () => PDF_META_KEYS.forEach(k => { $('#pmd-' + k).value = ''; }));
+    $('#pmd-save').addEventListener('click', () => {
+      try { const info = Object.fromEntries(PDF_META_KEYS.map(k => [k, $('#pmd-' + k).value.trim()])); info.ModDate = pdfDate(); const old = pdfInfo(doc); if (old.CreationDate) info.CreationDate = old.CreationDate;
+        pdfSave(pdfBuild(doc.pages.map(page => ({ doc, page })), { info }), name); }
+      catch (e){ $('#pmd-err').textContent = e.message; }
+    });
+  }
+});
+
+/* ── Images → PDF ───────────────────────────────────────────── */
+/* JPEG dimensions and channel count from the first SOF marker. */
+function jpegInfo(u){
+  if (u[0] !== 0xff || u[1] !== 0xd8) return null;
+  for (let i = 2; i + 9 < u.length;){
+    if (u[i] !== 0xff){ i++; continue; } const m = u[i + 1];
+    if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)){ i += 2; continue; }
+    const len = u[i + 2] << 8 | u[i + 3];
+    if ((m >= 0xc0 && m <= 0xc3) || (m >= 0xc5 && m <= 0xc7) || (m >= 0xc9 && m <= 0xcb) || (m >= 0xcd && m <= 0xcf)) return { h: u[i + 5] << 8 | u[i + 6], w: u[i + 7] << 8 | u[i + 8], c: u[i + 9] };
+    i += 2 + len;
+  }
+  return null;
+}
+const zlibBytes = u => streamBytes(u, new CompressionStream('deflate'));
+/* items: [{bytes, type, img}] ; layout: page size name or 'fit', orientation, margin (pt), quality */
+async function imagesToPdf(items, { size = 'fit', orient = 'auto', margin = 0, quality = .9, lossless = false } = {}){
+  const W = new PdfWriter(), pagesRef = W.alloc(), kids = [];
+  for (const it of items){
+    let ref, iw, ih;
+    const j = it.type === 'image/jpeg' && !lossless ? jpegInfo(it.bytes) : null;
+    if (j && (j.c === 1 || j.c === 3)){ iw = j.w; ih = j.h; ref = W.add(new PdfStream(new PdfDict({ Type: pN('XObject'), Subtype: pN('Image'), Width: iw, Height: ih, ColorSpace: pN(j.c === 1 ? 'DeviceGray' : 'DeviceRGB'), BitsPerComponent: 8, Filter: pN('DCTDecode') }), it.bytes)); }
+    else {
+      const c = toCanvas(it.img); iw = c.width; ih = c.height; const d = c.getContext('2d').getImageData(0, 0, iw, ih).data;
+      let alpha = false; for (let i = 3; i < d.length; i += 4) if (d[i] < 255){ alpha = true; break; }
+      if (lossless || alpha){
+        const rgb = new Uint8Array(iw * ih * 3), a = alpha ? new Uint8Array(iw * ih) : null;
+        for (let i = 0, p = 0; i < d.length; i += 4, p++){ rgb[p * 3] = d[i]; rgb[p * 3 + 1] = d[i + 1]; rgb[p * 3 + 2] = d[i + 2]; if (a) a[p] = d[i + 3]; }
+        const sm = a ? W.add(new PdfStream(new PdfDict({ Type: pN('XObject'), Subtype: pN('Image'), Width: iw, Height: ih, ColorSpace: pN('DeviceGray'), BitsPerComponent: 8, Filter: pN('FlateDecode') }), await zlibBytes(a))) : null;
+        ref = W.add(new PdfStream(new PdfDict({ Type: pN('XObject'), Subtype: pN('Image'), Width: iw, Height: ih, ColorSpace: pN('DeviceRGB'), BitsPerComponent: 8, Filter: pN('FlateDecode'), ...(sm ? { SMask: sm } : {}) }), await zlibBytes(rgb)));
+      } else {
+        const b = await new Promise(r => { const k = document.createElement('canvas'); k.width = iw; k.height = ih; const x = k.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, iw, ih); x.drawImage(c, 0, 0); k.toBlob(r, 'image/jpeg', quality); });
+        ref = W.add(new PdfStream(new PdfDict({ Type: pN('XObject'), Subtype: pN('Image'), Width: iw, Height: ih, ColorSpace: pN('DeviceRGB'), BitsPerComponent: 8, Filter: pN('DCTDecode') }), new Uint8Array(await b.arrayBuffer())));
+      }
+    }
+    let PW, PH;
+    if (size === 'fit'){ PW = iw * .75 + margin * 2; PH = ih * .75 + margin * 2; }
+    else { [PW, PH] = PDF_SIZES[size]; const land = orient === 'land' || (orient === 'auto' && iw > ih); if (land) [PW, PH] = [PH, PW]; }
+    const k = Math.min((PW - margin * 2) / iw, (PH - margin * 2) / ih), dw = iw * k, dh = ih * k, x = (PW - dw) / 2, y = (PH - dh) / 2;
+    const content = W.add(new PdfStream(new PdfDict(), latin1Bytes(`q ${pdfNum(dw)} 0 0 ${pdfNum(dh)} ${pdfNum(x)} ${pdfNum(y)} cm /Im0 Do Q`)));
+    kids.push(W.add(new PdfDict({ Type: pN('Page'), Parent: pagesRef, MediaBox: [0, 0, PW, PH], Resources: new PdfDict({ XObject: new PdfDict({ Im0: ref }) }), Contents: content })));
+  }
+  W.set(pagesRef, new PdfDict({ Type: pN('Pages'), Kids: kids, Count: kids.length }));
+  return W.bytes(W.add(new PdfDict({ Type: pN('Catalog'), Pages: pagesRef })), W.add(new PdfDict({ Producer: pdfTextStr('powertoy'), CreationDate: pdfTextStr(pdfDate()) })));
+}
+tool({
+  id:'img2pdf', name:'Images to PDF', group:'PDF',
+  blurb:'Turn photos, scans or screenshots into one PDF, a page per image — fit to the image or on A4/Letter with margins. JPEGs go in untouched (no recompression); PNG transparency is kept.',
+  html: `
+    ${imgDrop('i2p', 'Drop images here (several at once), or click to choose', true)}
+    <div class="row"><select id="i2p-s" style="width:auto" aria-label="Page size"><option value="fit">page = image size</option>${Object.keys(PDF_SIZES).map(k => `<option value="${k}"${k === 'A4' ? ' selected' : ''}>${k}</option>`).join('')}</select>
+      <select id="i2p-o" style="width:auto" aria-label="Orientation"><option value="auto">auto orientation</option><option value="port">portrait</option><option value="land">landscape</option></select>
+      <label class="check">margin <input id="i2p-m" type="number" min="0" max="144" value="24" style="width:4.5rem"> pt</label><label class="check"><input type="checkbox" id="i2p-l"> lossless</label></div>
+    <div id="i2p-list" class="thumbs"></div>
+    <p id="i2p-err" class="err"></p>
+    <div class="row"><button class="act" id="i2p-go">Make PDF</button><span class="hint" id="i2p-info"></span></div>`,
+  wire(){
+    let items = [0, 1, 2].map(i => ({ img: sampleImage(800, 600, i * 3), name: `sample-${i + 1}`, type: 'image/png' }));
+    const draw = () => { $('#i2p-list').innerHTML = items.map((it, i) => `<figure data-i="${i}"><img src="${it.url || toCanvas(it.img, 160, 160 * (it.img.naturalHeight || it.img.height) / (it.img.naturalWidth || it.img.width)).toDataURL()}" alt=""><figcaption>${i + 1}. ${esc(it.name)}</figcaption><span><button class="ghost" data-a="up" aria-label="Move up">↑</button><button class="ghost" data-a="del" aria-label="Remove">×</button></span></figure>`).join(''); $('#i2p-info').textContent = `${items.length} image${items.length === 1 ? '' : 's'}`; };
+    $('#i2p-list').addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b) return; const i = +b.closest('[data-i]').dataset.i; if (b.dataset.a === 'del') items.splice(i, 1); else if (i) [items[i - 1], items[i]] = [items[i], items[i - 1]]; draw(); });
+    wireDrop('#i2p-drop', '#i2p-file', async fs => {
+      const out = []; for (const f of fs.filter(isImgFile)){ try { const bytes = await readBytes(f); out.push({ img: await fileImage(f), name: baseName(f), type: f.type || '', bytes, url: URL.createObjectURL(f) }); } catch {} }
+      if (out.length){ items = out; draw(); }
+    });
+    $('#i2p-go').addEventListener('click', async () => {
+      $('#i2p-err').textContent = ''; if (!items.length) return;
+      try { const t0 = performance.now(), bytes = await imagesToPdf(items, { size: $('#i2p-s').value, orient: $('#i2p-o').value, margin: Math.max(0, numIn('#i2p-m') || 0), lossless: $('#i2p-l').checked });
+        pdfSave(bytes, items.length === 1 ? items[0].name : 'images'); $('#i2p-info').textContent = `${items.length} pages · ${humanBytes(bytes.length)} · ${Math.round(performance.now() - t0)} ms`; }
+      catch (e){ $('#i2p-err').textContent = e.message; }
+    });
+    draw();
+  }
+});
+
+/* ── Text → PDF ─────────────────────────────────────────────── */
+tool({
+  id:'txt2pdf', name:'Text to PDF', group:'PDF',
+  blurb:'Plain text or code into a clean, paginated PDF — Helvetica or Courier, any page size, margins and line spacing, with optional page numbers. Long lines wrap at word boundaries.',
+  html: `
+    <label class="lbl" for="t2p-in">Text</label>
+    <textarea id="t2p-in" style="min-height:200px">Meeting notes — 3 December
+
+Attendees: Ana, Ben, Chloé
+
+1. Ship the offline tools release.
+2. Review the PDF engine against real-world files.
+3. Plan the next batch.
+
+Everything in this document was generated in the browser.</textarea>
+    <div class="row"><select id="t2p-f" style="width:auto" aria-label="Font"><option value="Helvetica">Helvetica</option><option value="Courier">Courier (monospace)</option><option value="Times-Roman">Times</option></select>
+      <select id="t2p-s" style="width:auto" aria-label="Page size">${Object.keys(PDF_SIZES).map(k => `<option value="${k}"${k === 'A4' ? ' selected' : ''}>${k}</option>`).join('')}</select><label class="check"><input type="checkbox" id="t2p-l"> landscape</label>
+      <label class="check">size <input id="t2p-z" type="number" min="5" max="48" value="11" style="width:4rem"> pt</label><label class="check">margin <input id="t2p-m" type="number" min="0" max="200" value="56" style="width:4.5rem"> pt</label><label class="check"><input type="checkbox" id="t2p-n" checked> page numbers</label></div>
+    <div class="row"><input id="t2p-t" type="text" value="notes" style="max-width:14rem" aria-label="File name"><button class="act" id="t2p-go">Make PDF</button><span class="hint" id="t2p-info"></span></div>
+    <p class="hint">Characters outside Western European (Windows-1252) print as "?", since the built-in PDF fonts can’t show them.</p>`,
+  wire(){
+    $('#t2p-go').addEventListener('click', () => {
+      const font = $('#t2p-f').value, bytes = textToPdf($('#t2p-in').value, { size: $('#t2p-s').value, land: $('#t2p-l').checked, font, fontSize: Math.max(5, Math.min(48, numIn('#t2p-z') || 11)), margin: Math.max(0, numIn('#t2p-m') || 0), numbers: $('#t2p-n').checked, title: $('#t2p-t').value });
+      pdfSave(bytes, $('#t2p-t').value || 'document'); $('#t2p-info').textContent = humanBytes(bytes.length);
+    });
+  }
+});
+
 /* ═══════════════════════ shell: nav, routing, search ═══════════════════════ */
-const GROUPS = ['Encode','Code','Convert','Design','Image','Time','Units','Math','Money','Ops','Crypto','Files','Text','Reference','Toys'];
+const GROUPS = ['Encode','Code','Convert','Design','Image','Time','Units','Math','Money','Ops','Crypto','Files','PDF','Text','Reference','Toys'];
 const nav = $('#nav'), main = $('#main');
 
 /* pinned favorites */
@@ -15896,6 +16568,7 @@ const INTENTS = [
   ['Colours and images',         ['color','contrast','palette','gradient','img','favicon']],
   ['Network and systems',        ['cidr','chmod','curl','ua','http','ports']],
   ['Money and maths',            ['percent','loan','compound','tip','statistics','fraction']],
+  ['Work with PDFs',             ['pdfmerge','pdfsplit','pdforganize','pdfnumbers','img2pdf','pdfmeta']],
 ];
 const toolById = id => TOOLS.find(t => t.id === id);
 /* What you last typed into a tool, read from the same saved fields that
