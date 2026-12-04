@@ -1603,6 +1603,85 @@ t('data tools work end to end in the UI', async () => {
   await go('tablefmt'); await wait(100); inc($('#tbf-out').value, '| Jupiter |'); inc(txt('#tbf-info'), 'TSV');
   $('#tbf-fmt').value = 'box'; $('#tbf-fmt').dispatchEvent(new Event('change')); inc($('#tbf-out').value, '┌');
 });
+/* ---------- utilities batch ---------- */
+t('list formatter: SQL IN with quote escaping, arrays, Oracle chunks', () => {
+  const F = (i, f, o) => W().listFormat(i, f, o);
+  eq(F(['1', '2', '30'], 'sql'), 'IN (1, 2, 30)'); eq(F(['a', "O'Brien"], 'sql'), "IN ('a', 'O''Brien')"); eq(F(['a', 'b'], 'sql', { column: 'id' }), "id IN ('a', 'b')");
+  eq(F(['a', "it's"], 'py', { quote: 'single' }), "['a', 'it\\'s']"); eq(F(['1', 'x'], 'json'), '["1","x"]'); eq(F(['1', '2'], 'json'), '[1,2]'); eq(F(['x"y'], 'js'), '["x\\"y"]');
+  eq(F(['a', 'b'], 'values'), "VALUES\n  ('a'),\n  ('b')"); eq(F(['a', 'b', 'c'], 'csv', { quote: 'none', perLine: 2 }), 'a, b,\n  c');
+  const big = Array.from({ length: 2001 }, (_, i) => String(i)), s = F(big, 'sql', { column: 'id' }); eq((s.match(/id IN/g) || []).length, 3); assert(s.startsWith('(id IN (0, 1'), 'chunks are OR-ed in parentheses');
+  eq(W().splitList('a,b, c').length, 3); eq(W().splitList('a b\nc d').length, 2); eq(W().splitList('x\ty').length, 2);
+});
+t('regex library: every example matches and exports are well-formed', () => {
+  const L = W().eval('REGEX_LIB'), as = W().regexAs;
+  for (const [, n, src, flags, kind, ex] of L){ const ok = kind === 'v' ? new RegExp(src, flags).test(ex) : new RegExp(src, flags.includes('g') ? flags : flags + 'g').test(ex); assert(ok, 'example fails: ' + n); }
+  const email = L.find(x => /^Email/.test(x[1]));
+  assert(!new RegExp(email[2]).test('not an email'), 'email rejects junk'); assert(!new RegExp(L.find(x => x[1] === 'IPv4 address')[2]).test('256.1.1.1'), 'IPv4 rejects 256');
+  eq(as('a/b', 'gi', 'js'), '/a\\/b/gi'); eq(as('a\\/b', '', 'js'), '/a\\/b/'); eq(as('\\d+', 'i', 'py'), "re.compile(r'\\d+', re.IGNORECASE)");
+  eq(as('\\d+', 'im', 'go'), 'regexp.MustCompile(`(?im)\\d+`)'); inc(as('(?<=x)y', '', 'go'), 'no lookaround'); eq(as('a"b', 'i', 'java'), 'Pattern.compile("a\\"b", Pattern.CASE_INSENSITIVE)');
+  eq(as("it's/x", 'iu', 'php'), "'/it\\'s\\/x/iu'"); inc(as('\\p{L}', 'u', 'py'), 'regex module');
+});
+t('git branch names: ticket from links, filler words, length and git rules', () => {
+  const B = o => W().branchName(o);
+  eq(B({ ticket: 'https://acme.atlassian.net/browse/PAY-2041', title: "Add SAML login for the admins" }), 'feature/pay-2041-add-saml-login-admins');
+  eq(B({ type: 'fix', ticket: 'https://github.com/o/r/issues/42', title: 'Crash on émoji names!' }), 'fix/42-crash-emoji-names');
+  eq(B({ type: '', ticket: '', title: 'Hello World', lower: false, sep: '_' }), 'Hello_World');
+  eq(B({ type: 'chore', title: 'one two three four five six seven', max: 20 }), 'chore/one-two-three');
+  eq(B({ type: 'docs', ticket: 'ab-7', title: 'x', slashType: false }), 'docs-ab-7-x');
+  eq(W().branchProblems('feature/ok-1').length, 0); assert(W().branchProblems('a..b').length, '..'); assert(W().branchProblems('bad name').length, 'space'); assert(W().branchProblems('x.lock').length, '.lock'); assert(W().branchProblems('-x').length, 'leading -');
+});
+t('week numbers: ISO edge years, US weeks and week starts', () => {
+  const I = (y, m, d) => { const r = W().isoWeek(new (W().Date)(y, m - 1, d)); return `${r.year}-W${r.week}`; };
+  eq(I(2026, 12, 3), '2026-W49'); eq(I(2021, 1, 3), '2020-W53'); eq(I(2024, 12, 30), '2025-W1'); eq(I(2015, 12, 31), '2015-W53'); eq(I(2023, 1, 1), '2022-W52');
+  eq(W().eval('isoWeeksIn')(2020), 53); eq(W().eval('isoWeeksIn')(2026), 53); eq(W().eval('isoWeeksIn')(2025), 52);
+  const s = W().isoWeekStart(2026, 1); eq(`${s.getFullYear()}-${s.getMonth() + 1}-${s.getDate()}`, '2025-12-29');
+  eq(W().usWeek(new (W().Date)(2026, 0, 3)), 1); eq(W().usWeek(new (W().Date)(2026, 0, 4)), 2); eq(W().eval('dayOfYear')(new (W().Date)(2024, 11, 31)), 366);
+});
+t('relative time both ways', () => {
+  eq(W().eval('relTime')(-3 * 864e5, 'en'), '3 days ago'); eq(W().eval('relTime')(864e5, 'en'), 'tomorrow'); eq(W().eval('relTime')(14 * 864e5, 'en'), 'in 2 weeks'); eq(W().eval('relTime')(-2 * 36e5, 'en'), '2 hours ago');
+  eq(W().eval('relTime')(-400 * 864e5, 'en', { numeric: 'always' }), '1 year ago'); eq(W().eval('relTime')(-864e5, 'de'), 'gestern');
+  const base = new (W().Date)(2026, 11, 3, 12, 0, 0), P = s => { const d = W().parseRelative(s, base); return d && `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  eq(P('in 3 days'), '12/6 12:00'); eq(P('2 hours ago'), '12/3 10:00'); eq(P('a couple of weeks ago'), '11/19 12:00'); eq(P('in 90 minutes'), '12/3 13:30');
+  eq(P('next friday'), '12/4 12:00'); eq(P('last thursday'), '11/26 12:00'); eq(P('next month'), '1/3 12:00'); eq(P('yesterday'), '12/2 12:00'); eq(P('3 days'), null); eq(P('banana'), null);
+});
+t('time calculator: ranges, overnight, durations, subtraction', () => {
+  const S = l => W().timeLineSec(l);
+  eq(S('Mon 9:00-12:30, 13:15-17:45'), 8 * 3600); eq(S('8:45am to 5:10pm'), 8 * 3600 + 25 * 60); eq(S('22:00-02:30 # night'), 4.5 * 3600);
+  eq(S('7h 30m'), 7.5 * 3600); eq(S('- 45 min'), -2700); eq(S('1:02:03'), 3723); eq(S('1.5 hours'), 5400); eq(S('12pm-1pm'), 3600); eq(S('lunch'), null); eq(S('2026-12-03'), null);
+  eq(W().eval('hms')(27 * 3600 + 40 * 60, false), '27:40'); eq(W().eval('hms')(-61), '−0:01:01');
+});
+t('teams are fair and complete; amounts in words; rule of three', () => {
+  const names = Array.from({ length: 11 }, (_, i) => 'p' + i), T = W().makeTeams(names, { teams: 3 });
+  eq(T.length, 3); eq(T.map(t => t.length).sort().join(), '3,4,4'); eq(T.flat().sort().join(), names.slice().sort().join());
+  eq(W().makeTeams(names, { size: 4 }).length, 3); eq(W().shuffleSecure([1, 2, 3]).sort().join(), '1,2,3');
+  const A = (n, o) => W().amountWords(n, o);
+  eq(A(1234.5), 'One thousand two hundred thirty-four dollars and fifty cents'); eq(A(1234.5, { style: 'cheque' }), 'One thousand two hundred thirty-four dollars and 50/100');
+  eq(A(1, { cur: 'GBP' }), 'One pound'); eq(A(2.01, { cur: 'GBP' }), 'Two pounds and one penny');
+  eq(A(12345678, { cur: 'INR', indian: true, only: true }), 'One crore twenty-three lakh forty-five thousand six hundred seventy-eight rupees only');
+  eq(A(1005, { cur: 'NONE', and: true }), 'One thousand and five'); eq(A(101, { cur: 'NONE', and: true }), 'One hundred and one'); eq(A(5000, { cur: 'JPY', caseStyle: 'upper' }), 'FIVE THOUSAND YEN');
+  eq(A(21.5, { caseStyle: 'title' }), 'Twenty-One Dollars and Fifty Cents'); eq(W().intWords(1e21), null);
+  eq(JSON.stringify(W().simplifyRatio(1.5, 2.25)), '[2,3]'); eq(JSON.stringify(W().simplifyRatio(4, 300)), '[1,75]');
+});
+t('curl converter also writes axios, HTTPie and Go', async () => {
+  await go('curl'); set('#cu-in', `curl -u bob:pw -k -F 'a=1' -F 'f=@x.txt' https://x.test/u`); await wait(30);
+  inc($('#cu-hp').value, "http --form --verify=no -a 'bob:pw' POST 'https://x.test/u' 'a=1' 'f@x.txt'");
+  inc($('#cu-ax').value, 'auth: { username: "bob", password: "pw" }'); inc($('#cu-ax').value, 'rejectUnauthorized: false');
+  const g = $('#cu-go').value; inc(g, 'mime/multipart'); inc(g, 'req.SetBasicAuth(`bob`, `pw`)'); inc(g, 'InsecureSkipVerify: true'); assert(!/Authorization/.test(g), 'basic auth not duplicated as a header');
+  set('#cu-in', `curl https://x.test -d 'a=1&b=two+words'`); await wait(30); inc($('#cu-hp').value, "--form POST 'https://x.test' 'a=1' 'b=two words'");
+});
+t('utility tools render in the UI', async () => {
+  await go('regexlib'); await wait(60); assert($$('#rxl-list .rxlrow').length > 40, 'library listed'); set('#rxl-t', '192.168.0.1'); await wait(30);
+  assert($('#rxl-list .rxlrow.ok b').textContent.length > 0, 'a pattern matches'); $('#rxl-only').click(); await wait(30); inc(txt('#rxl-list'), 'IPv4'); assert(!/UK postcode/.test(txt('#rxl-list')), 'only matches');
+  await go('kbtest'); await wait(30); const D0 = D(); eq(D0.querySelectorAll('#kbt-kb .k').length, W().eval('KB_CODES.length'));
+  D0.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA', key: 'a', bubbles: true })); D0.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyS', key: 's', bubbles: true }));
+  assert($('#kbt-kb [data-code="KeyA"]').classList.contains('down'), 'A down'); eq(txt('#kbt-max'), '2 keys');
+  D0.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyA', key: 'a', bubbles: true })); D0.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyS', key: 's', bubbles: true }));
+  assert($('#kbt-kb [data-code="KeyA"]').classList.contains('done'), 'A done'); inc(txt('#kbt-info'), '2 of');
+  await go('weeknum'); set('#wkn-w', '2026-W10'); await wait(30); eq($('#wkn-d').value, '2026-03-02'); inc(txt('#wkn-iso'), '2026-W10-1'); eq($$('#wkn-all button').length, 53);
+  await go('timecalc'); await wait(30); eq(txt('#tcl-tot'), '27:40'); eq(txt('#tcl-r'), '17:05');
+  await go('teams'); await wait(30); eq($$('#tms-out .tm').length, 3);
+  await go('amountwords'); await wait(30); inc(txt('#amw-f'), '$1,234.50');
+});
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */
