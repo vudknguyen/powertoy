@@ -1402,6 +1402,51 @@ t('QR builders make standard payloads', async () => {
   set('#qr-k', 'text'); eq(val('#qr-in'), 'https://example.com');
 });
 
+/* ---------- PDF batch 2 ---------- */
+t('PDF layout: booklet order, n-up grid, fit and crop geometry', async () => {
+  eq(JSON.stringify(W().bookletOrder(8)), '[[7,0],[1,6],[5,2],[3,4]]'); eq(JSON.stringify(W().bookletOrder(5)), '[[null,0],[1,null],[null,2],[3,4]]');
+  eq(JSON.stringify(W().interleaveOrder(3, 3)), '[[0,0],[1,2],[0,1],[1,1],[0,2],[1,0]]'); eq(JSON.stringify(W().interleaveOrder(2, 1, { reverseB:false })), '[[0,0],[1,0],[0,1]]');
+  eq(JSON.stringify(W().eval('matMul')(W().eval('matInv')([0, 1, -1, 0, 612, 0]), [0, 1, -1, 0, 612, 0]).map(v => Math.round(v * 1e6) / 1e6 + 0)), '[1,0,0,1,0,0]');
+  const doc = await W().pdfLoad(W().eval('PDF_SAMPLE')(5)), n4 = W().nupSheets(doc, doc.pages, { n:4, paper:'A4', margin:18, gap:9 });
+  eq(n4.length, 2); eq(n4[0].items.length, 4); eq(n4[1].items.length, 1); assert(n4[0].items[0].y > n4[0].items[2].y, 'first row on top'); assert(n4[0].items[0].x < n4[0].items[1].x, 'left to right');
+  const n2 = W().nupSheets(doc, doc.pages, { n:2, paper:'A4', margin:0, gap:0 }); assert(n2[0].w > n2[0].h, '2-up portrait pages go on a landscape sheet');
+  const fit = W().fitSheets(doc, doc.pages, { paper:'Letter', margin:36 }); eq(fit[0].w, 612); eq(fit[0].h, 792);
+  const cr = W().marginSheets(doc, doc.pages, { add:10, l:20, r:30, t:40, b:50 }); eq(Math.round(cr[0].w), Math.round(595.28 - 50 + 20)); eq(cr[0].items[0].x, -10);
+  const out = await W().pdfLoad(await W().pdfCompose(W().bookletSheets(doc, doc.pages, { paper:'auto' })));
+  eq(out.pages.length, 4); eq(Math.round(W().pdfPageBox(out, out.pages[0]).w), 1191);
+  const txt = await W().pdfExtractText(out); inc(txt[0], 'Sample page 1'); assert(!txt[0].includes('Sample page 2'), 'sheet 1 holds pages 8(blank) and 1');
+});
+t('PDF stamps: Bates labels and header/footer tokens', async () => {
+  eq(W().eval('batesLabel')('ABC', 42, 6), 'ABC000042'); eq(W().stampText('{file} p{n}/{total} {bates} {date}', { n:2, total:9, file:'x', date:'2026-01-02', bates:'B1' }), 'x p2/9 B1 2026-01-02');
+  const doc = await W().pdfLoad(W().eval('PDF_SAMPLE')(2)), out = await W().pdfLoad(W().pdfBuild(doc.pages.map((page, i) => ({ doc, page, overlay: W().stampOverlay({ tr:'SECRET', br: W().eval('batesLabel')('X', i + 7, 4) }, { size:9, margin:20, color:'#000000' }) }))));
+  const t2 = await W().pdfExtractText(out); inc(t2[0], 'SECRET'); inc(t2[0], 'X0007'); inc(t2[1], 'X0008');
+  await go('pdfstamp'); await wait(150); inc(txt('#pst-info'), 'Bates ABC000001–ABC000003');
+});
+t('PDF text extraction: encodings, Differences, ToUnicode and reading order', async () => {
+  eq(W().glyphUnicode('eacute'), 'é'); eq(W().glyphUnicode('uni0041'), 'A'); eq(W().glyphUnicode('fi'), 'ﬁ'); eq(W().glyphUnicode('a.sc'), 'a'); eq(W().glyphUnicode('nonsense'), '');
+  const doc = await W().pdfLoad(W().textToPdf('Héllo “world” – café\n\nSecond paragraph here.\f€ page two')), pages = await W().pdfExtractText(doc);
+  eq(pages[0], 'Héllo “world” – café\n\nSecond paragraph here.'); eq(pages[1], '€ page two');
+  // A hand-built page: custom Differences encoding, a ToUnicode CMap on a 2-byte font, TJ kerning gaps and text drawn bottom-up.
+  const cmap = '/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <0000> <FFFF> endcodespacerange 2 beginbfchar <0001> <0048> <0002> <0069> endbfchar 1 beginbfrange <0010> <0012> <0061> endbfrange endcmap end end';
+  const content = 'BT /F1 12 Tf 72 600 Td (\x01\x02) Tj ET BT /F2 12 Tf 72 700 Td [<00010002> -3000 <00100011 0012>] TJ ET';
+  const pdf = `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 5 0 R/F2 6 0 R>>>>/Contents 4 0 R>>endobj\n4 0 obj<</Length ${content.length}>>stream\n${content}\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding<</Differences[1/T/eacute]>>>>endobj\n6 0 obj<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/Identity-H/DescendantFonts[7 0 R]/ToUnicode 8 0 R>>endobj\n7 0 obj<</Type/Font/Subtype/CIDFontType2/BaseFont/X/DW 500>>endobj\n8 0 obj<</Length ${cmap.length}>>stream\n${cmap}\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF`;
+  const d2 = await W().pdfLoad(Uint8Array.from(pdf, c => c.charCodeAt(0) & 255)); eq((await W().pdfExtractText(d2))[0], 'Hi abc\n\nTé');
+});
+t('PDF images: JPEG passthrough, Flate with soft mask, inspector and blanks', async () => {
+  const doc = await W().pdfLoad(await W().pdfSampleWithImages()), imgs = W().pdfAllImages(doc); eq(imgs.length, 2);
+  eq(W().eval('filtersOf')(imgs[0].st).join(), 'DCTDecode'); const c = await W().pdfImageCanvas(doc, imgs[1].st); eq(`${c.width}x${c.height}`, '200x200');
+  const px = c.getContext('2d').getImageData(100, 40, 1, 1).data, corner = c.getContext('2d').getImageData(2, 2, 1, 1).data; eq(px[3], 255); assert(px[0] > 100 && px[2] > 200, 'purple disc'); eq(corner[3], 0);
+  const R = W().pdfInspect(doc); eq(R.images, 2); eq(R.pages, 2); assert(R.cats.Images > 5000, 'images dominate size'); inc(R.spaces.join(), 'RGB');
+  const bl = await W().pdfBlankScan(await W().pdfLoad(W().textToPdf('A\f\fB\f'))); eq(bl.map(x => x.blank).join(), 'false,true,false,true');
+  await go('pdfimages'); for (let i = 0; i < 40 && $$('#pim-grid figure').length < 2; i++) await wait(50); eq($$('#pim-grid figure').length, 2); inc(txt('#pim-info'), '2 images');
+  await go('pdfinspect'); await wait(100); inc(txt('#pin-out'), 'Helvetica'); await go('pdfblank'); for (let i = 0; i < 40 && !/look blank/.test(txt('#pbl-info')); i++) await wait(50); inc(txt('#pbl-info'), '2 of 4 pages look blank');
+  await go('pdftext'); for (let i = 0; i < 40 && !val('#ptx-out'); i++) await wait(50); inc(val('#ptx-out'), '--- page 2 ---'); chk('#ptx-pb', false); assert(!val('#ptx-out').includes('---'), 'page marks off');
+});
+t('PDF attachments are listed from the EmbeddedFiles tree', async () => {
+  const body = 'hello attachment', pdf = `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R/Names<</EmbeddedFiles<</Names[(a.txt) 5 0 R]>>>>>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>endobj\n5 0 obj<</Type/Filespec/F(a.txt)/EF<</F 6 0 R>>/Desc(note)>>endobj\n6 0 obj<</Type/EmbeddedFile/Length ${body.length}/Params<</Size ${body.length}>>>>stream\n${body}\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF`;
+  const doc = await W().pdfLoad(Uint8Array.from(pdf, c => c.charCodeAt(0))), at = W().pdfAttachments(doc); eq(at.length, 1); eq(at[0].name, 'a.txt'); eq(at[0].desc, 'note'); eq(new TextDecoder().decode(await W().pdfDecode(at[0].st)), body);
+});
+
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */

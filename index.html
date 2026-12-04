@@ -361,6 +361,10 @@ button.rec{background:var(--bad) !important;border-color:var(--bad) !important}
 .chip.ok{background:color-mix(in srgb,var(--good) 14%,transparent);color:var(--good)}
 .chips.soc .chip{text-transform:none;letter-spacing:0;font-size:.8rem;font-weight:500}
 .chips.soc .chip b{font-weight:700}
+.pblist{display:grid;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr));gap:.4rem;margin:.6rem 0}
+.pbl{border:1px solid var(--border);border-radius:var(--radius);padding:.4rem .6rem;background:var(--surface)}
+.pbl.on{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 8%,var(--surface))}
+.pbl small{color:var(--faint)}
 .navhome{font-weight:600 !important}
 .brand{cursor:pointer}
 .navtoggle{display:none;background:none;border:1px solid var(--border-2);border-radius:var(--ctl-r);
@@ -17462,6 +17466,493 @@ const QR_KINDS = {
     b:v => { const t = s => (s || '').replace(/[-:]/g, '').replace(' ', 'T').padEnd(13, '0').slice(0, 13) + '00'; return ['BEGIN:VEVENT',`SUMMARY:${vEsc(v.sum)}`,`DTSTART:${t(v.start)}`,`DTEND:${t(v.end)}`, v.loc && `LOCATION:${vEsc(v.loc)}`,'END:VEVENT'].filter(Boolean).join('\n'); } },
 };
 const qrPayload = (kind, v) => QR_KINDS[kind].b(v);
+
+/* ═══════════════════════ PDF engine 2: forms, content parsing, text, images ═══════════════════════ */
+const matInv = ([a, b, c, d, e, f]) => { const k = a * d - b * c; return [d / k, -b / k, -c / k, a / k, (c * f - d * e) / k, (b * e - a * f) / k]; };
+const matMul = ([a, b, c, d, e, f], [A, B, C, D, E, F]) => [a * A + b * C, a * B + b * D, c * A + d * C, c * B + d * D, e * A + f * C + E, e * B + f * D + F];
+const joinBytes = parts => { const n = parts.reduce((a, p) => a + p.length + 1, 0), o = new Uint8Array(n); let i = 0; for (const p of parts){ o.set(p, i); i += p.length; o[i++] = 10; } return o; };
+const pdfContentStreams = (doc, page) => { let cs = page.dict.get('Contents'); cs = cs == null ? [] : Array.isArray(doc.get(cs)) ? doc.get(cs) : [cs]; return cs.map(c => doc.get(c)).filter(s => s instanceof PdfStream); };
+async function pdfPageContent(doc, page){ const parts = []; for (const s of pdfContentStreams(doc, page)) parts.push(await pdfDecode(s)); return joinBytes(parts); }
+/* A page as a Form XObject in writer W, so it can be scaled, rotated and
+   placed several to a sheet. Content is re-deflated; if it uses a filter
+   we can't decode, a single stream is passed through as-is. */
+async function pdfPageForm(W, doc, page, memo){
+  const geo = pdfPageBox(doc, page), sts = pdfContentStreams(doc, page);
+  const dict = new PdfDict({ Type: pN('XObject'), Subtype: pN('Form'), BBox: [geo.x0, geo.y0, geo.x0 + geo.w, geo.y0 + geo.h], Resources: W.copy(doc, page.inh.Resources ?? new PdfDict(), memo) || new PdfDict() });
+  let data;
+  try { data = await streamBytes(await pdfPageContent(doc, page), new CompressionStream('deflate')); dict.m.Filter = pN('FlateDecode'); }
+  catch (e){ if (sts.length !== 1) throw e; data = sts[0].data; ['Filter', 'DecodeParms'].forEach(k => { if (sts[0].dict.has(k)) dict.m[k] = W.copy(doc, sts[0].dict.get(k), memo); }); }
+  return { ref: W.add(new PdfStream(dict, data)), geo, vw: geo.rot % 180 ? geo.h : geo.w, vh: geo.rot % 180 ? geo.w : geo.h };
+}
+/* Compose new sheets from placed pages: sheets = [{w, h, items:[{doc,
+   page, x, y, s, clip:[x,y,w,h]?}|null], extra: content drawn on top}]. */
+async function pdfCompose(sheets, { info = null } = {}){
+  const W = new PdfWriter(), pagesRef = W.alloc(), memos = new Map(), forms = new Map(), kids = [];
+  for (const sh of sheets){
+    const xo = {}; let body = '';
+    for (const it of sh.items){ if (!it) continue;
+      if (!memos.has(it.doc)){ memos.set(it.doc, new Map()); forms.set(it.doc, new Map()); }
+      const fm = forms.get(it.doc); if (!fm.has(it.page.ref.num)) fm.set(it.page.ref.num, await pdfPageForm(W, it.doc, it.page, memos.get(it.doc)));
+      const f = fm.get(it.page.ref.num), nm = 'Pg' + Object.keys(xo).length; xo[nm] = f.ref;
+      const cl = it.clip ? `${it.clip.map(pdfNum).join(' ')} re W n ` : '';
+      body += `q ${cl}${pdfNum(it.s)} 0 0 ${pdfNum(it.s)} ${pdfNum(it.x)} ${pdfNum(it.y)} cm ${matInv(pdfVisibleMatrix(f.geo)).map(pdfNum).join(' ')} cm /${nm} Do Q\n`;
+    }
+    body += sh.extra || '';
+    const content = W.add(new PdfStream(new PdfDict(), latin1Bytes(body)));
+    kids.push(W.add(new PdfDict({ Type: pN('Page'), Parent: pagesRef, MediaBox: [0, 0, sh.w, sh.h], Resources: new PdfDict({ XObject: new PdfDict(xo) }), Contents: content })));
+  }
+  W.set(pagesRef, new PdfDict({ Type: pN('Pages'), Kids: kids, Count: kids.length }));
+  const root = W.add(new PdfDict({ Type: pN('Catalog'), Pages: pagesRef }));
+  const inf = info ? W.add(new PdfDict(Object.fromEntries(Object.entries(info).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, typeof v === 'string' ? pdfTextStr(v) : v])))) : null;
+  return W.bytes(root, inf);
+}
+const pageVis = (doc, pg) => { const g = pdfPageBox(doc, pg); return g.rot % 180 ? [g.h, g.w] : [g.w, g.h]; };
+/* Fit a vw×vh page into a cell, centred; returns placement. */
+const fitIn = (vw, vh, cx, cy, cw, ch, grow = true) => { let s = Math.min(cw / vw, ch / vh); if (!grow) s = Math.min(1, s); return { x: cx + (cw - vw * s) / 2, y: cy + (ch - vh * s) / 2, s }; };
+const NUP_GRID = { 2:[2, 1], 4:[2, 2], 6:[3, 2], 8:[4, 2], 9:[3, 3], 16:[4, 4] };
+function nupSheets(doc, pages, { n = 4, paper = 'auto', margin = 18, gap = 9, border = false }){
+  const [c0, r0] = NUP_GRID[n], [pw, ph] = pageVis(doc, pages[0]), srcPortrait = ph >= pw;
+  let [W, H] = paper === 'auto' ? [pw, ph] : PDF_SIZES[paper];
+  // Pick the sheet orientation and grid that leaves the cells closest to the page shape.
+  const opts = [[Math.min(W, H), Math.max(W, H)], [Math.max(W, H), Math.min(W, H)]].flatMap(([w, h]) => [[c0, r0], [r0, c0]].map(([c, r]) => ({ w, h, c, r })));
+  const best = opts.map(o => { const cw = (o.w - 2 * margin - gap * (o.c - 1)) / o.c, ch = (o.h - 2 * margin - gap * (o.r - 1)) / o.r; return { ...o, cw, ch, s: Math.min(cw / pw, ch / ph) }; }).sort((a, b) => b.s - a.s)[0];
+  const sheets = [];
+  for (let i = 0; i < pages.length; i += n){ const items = []; let extra = '';
+    for (let k = 0; k < n && i + k < pages.length; k++){ const col = k % best.c, row = Math.floor(k / best.c), cx = margin + col * (best.cw + gap), cy = best.h - margin - (row + 1) * best.ch - row * gap;
+      const [vw, vh] = pageVis(doc, pages[i + k]), f = fitIn(vw, vh, cx, cy, best.cw, best.ch); items.push({ doc, page: pages[i + k], ...f });
+      if (border) extra += `q 0.5 w 0.6 G ${pdfNum(f.x)} ${pdfNum(f.y)} ${pdfNum(vw * f.s)} ${pdfNum(vh * f.s)} re S Q\n`; }
+    sheets.push({ w: best.w, h: best.h, items, extra }); }
+  return sheets;
+}
+/* Saddle-stitch imposition: pad to a multiple of 4, then each sheet side
+   carries [last, first], [second, second-last]… Print double-sided,
+   flip on the short edge, fold in half. */
+function bookletOrder(n){ const N = Math.ceil(n / 4) * 4, out = []; for (let i = 0; i < N / 2; i += 2) out.push([N - 1 - i, i], [i + 1, N - 2 - i]); return out.map(p => p.map(k => k < n ? k : null)); }
+function bookletSheets(doc, pages, { paper = 'auto', margin = 0 }){
+  const [pw, ph] = pageVis(doc, pages[0]); let [W, H] = paper === 'auto' ? [pw * 2, ph] : (([a, b]) => [Math.max(a, b), Math.min(a, b)])(PDF_SIZES[paper]);
+  return bookletOrder(pages.length).map(pair => ({ w: W, h: H, items: pair.map((k, side) => { if (k == null) return null; const [vw, vh] = pageVis(doc, pages[k]); return { doc, page: pages[k], ...fitIn(vw, vh, side * W / 2 + margin, margin, W / 2 - 2 * margin, H - 2 * margin) }; }) }));
+}
+function fitSheets(doc, pages, { paper = 'A4', margin = 0, grow = true }){
+  return pages.map(page => { const [vw, vh] = pageVis(doc, page), [a, b] = PDF_SIZES[paper], [W, H] = vw > vh ? [Math.max(a, b), Math.min(a, b)] : [Math.min(a, b), Math.max(a, b)];
+    return { w: W, h: H, items: [{ doc, page, ...fitIn(vw, vh, margin, margin, W - 2 * margin, H - 2 * margin, grow) }] }; });
+}
+function marginSheets(doc, pages, { add = 0, l = 0, r = 0, t = 0, b = 0 }){
+  return pages.map(page => { const [vw, vh] = pageVis(doc, page), W = vw - l - r + 2 * add, H = vh - t - b + 2 * add;
+    if (W < 10 || H < 10) throw new Error('crop leaves nothing of the page');
+    return { w: W, h: H, items: [{ doc, page, x: add - l, y: add - b, s: 1, clip: [add, add, vw - l - r, vh - t - b] }] }; });
+}
+
+/* ── content stream operators ───────────────────────────────── */
+function* pdfOps(bytes){
+  const L = new PdfLexer(bytes), args = [];
+  while (true){
+    L.ws(); if (L.p >= bytes.length) return;
+    let v; try { v = L.obj(); } catch { L.p++; args.length = 0; continue; }
+    if (v && v.kw){
+      if (v.kw === 'BI'){ const d = {}; for (;;){ L.ws(); const k = L.obj(); if (k && k.kw === 'ID') break; if (!(k instanceof PdfName)) break; d[k.n] = L.obj(); }
+        L.p++; const e = (() => { for (let q = L.p; q < bytes.length - 2; q++) if (bytes[q] === 69 && bytes[q + 1] === 73 && PDF_WS[bytes[q - 1]] && (PDF_WS[bytes[q + 2]] || q + 2 >= bytes.length)) return q; return bytes.length; })();
+        L.p = e + 2; args.length = 0; yield ['BI', [d]]; continue; }
+      yield [v.kw, args.splice(0)];
+    } else args.push(v);
+  }
+}
+
+/* ── fonts → Unicode ────────────────────────────────────────── */
+const GLYPH_U = { space:32, exclam:33, quotedbl:34, numbersign:35, dollar:36, percent:37, ampersand:38, quotesingle:39, quoteright:0x2019, parenleft:40, parenright:41, asterisk:42, plus:43, comma:44, hyphen:45, period:46, slash:47, zero:48, one:49, two:50, three:51, four:52, five:53, six:54, seven:55, eight:56, nine:57, colon:58, semicolon:59, less:60, equal:61, greater:62, question:63, at:64,
+  bracketleft:91, backslash:92, bracketright:93, asciicircum:94, underscore:95, grave:96, quoteleft:0x2018, braceleft:123, bar:124, braceright:125, asciitilde:126, bullet:0x2022, endash:0x2013, emdash:0x2014, quotedblleft:0x201c, quotedblright:0x201d, quotesinglbase:0x201a, quotedblbase:0x201e, ellipsis:0x2026, fi:0xfb01, fl:0xfb02, ff:0xfb00, ffi:0xfb03, ffl:0xfb04,
+  copyright:169, registered:174, trademark:0x2122, degree:176, section:167, paragraph:182, dagger:0x2020, daggerdbl:0x2021, Euro:0x20ac, sterling:163, yen:165, cent:162, minus:0x2212, multiply:215, divide:247, germandbls:223, ae:230, AE:198, oe:0x153, OE:0x152, oslash:248, Oslash:216, dotlessi:0x131, nbspace:160, sfthyphen:173, guillemotleft:171, guillemotright:187, guilsinglleft:0x2039, guilsinglright:0x203a,
+  exclamdown:161, questiondown:191, periodcentered:183, florin:0x192, perthousand:0x2030, onehalf:189, onequarter:188, threequarters:190, mu:181, plusminus:177, logicalnot:172, ordfeminine:170, ordmasculine:186, currency:164, brokenbar:166, dieresis:168, macron:175, acute:180, cedilla:184, circumflex:0x2c6, tilde:0x2dc, eth:240, Eth:208, thorn:254, Thorn:222, lslash:0x142, Lslash:0x141 };
+const ACCENT_U = { acute:0x301, grave:0x300, circumflex:0x302, dieresis:0x308, tilde:0x303, ring:0x30a, cedilla:0x327, caron:0x30c, macron:0x304, breve:0x306, ogonek:0x328, dotaccent:0x307, hungarumlaut:0x30b };
+function glyphUnicode(n){
+  if (n in GLYPH_U) return String.fromCodePoint(GLYPH_U[n]); if (/^[A-Za-z]$/.test(n)) return n;
+  let m = /^uni([0-9A-F]{4,})$/i.exec(n); if (m) return m[1].match(/.{4}/g).map(h => String.fromCharCode(parseInt(h, 16))).join('');
+  m = /^u([0-9A-F]{4,6})$/i.exec(n); if (m) return String.fromCodePoint(parseInt(m[1], 16));
+  m = /^([A-Za-z])(acute|grave|circumflex|dieresis|tilde|ring|cedilla|caron|macron|breve|ogonek|dotaccent|hungarumlaut)$/.exec(n); if (m) return (m[1] + String.fromCharCode(ACCENT_U[m[2]])).normalize('NFC');
+  m = /^(.+)\.[a-z0-9]+$/.exec(n); if (m) return glyphUnicode(m[1]);
+  return '';
+}
+const MAC_HI = 'ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»… ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ';
+const WIN_HI = (() => { const t = {}; for (const [ch, c] of Object.entries(WINANSI_HI)) t[c] = ch; return t; })();
+const baseEncoding = name => code => name === 'MacRomanEncoding' ? (code < 128 ? String.fromCharCode(code) : MAC_HI[code - 128] || '') : code >= 128 && code < 160 ? (name === 'WinAnsiEncoding' || !name ? WIN_HI[code] || '' : '') : name === 'StandardEncoding' && code === 39 ? '’' : name === 'StandardEncoding' && code === 96 ? '‘' : String.fromCharCode(code);
+async function parseToUnicode(doc, st){
+  const map = new Map(); let bytes = 1; const toStr = s => { const b = s.b; let o = ''; for (let i = 0; i + 1 < b.length; i += 2) o += String.fromCharCode(b[i] << 8 | b[i + 1]); return b.length === 1 ? String.fromCharCode(b[0]) : o; };
+  const num = s => s.b.reduce((a, x) => a * 256 + x, 0);
+  let data; try { data = await pdfDecode(st); } catch { return null; }
+  const toks = []; for (const [op, args] of pdfOps(data)) toks.push([op, args]);
+  // pdfOps groups operands before each keyword; bfchar/bfrange entries are operands of "endbfchar"/"endbfrange".
+  for (const [op, a] of toks){
+    if (op === 'endcodespacerange' && a[0] instanceof PdfStr) bytes = a[0].b.length;
+    if (op === 'endbfchar') for (let i = 0; i + 1 < a.length; i += 2) map.set(num(a[i]), toStr(a[i + 1]));
+    if (op === 'endbfrange') for (let i = 0; i + 2 < a.length; i += 3){ const lo = num(a[i]), hi = num(a[i + 1]), d = a[i + 2];
+      if (Array.isArray(d)) d.forEach((s, k) => map.set(lo + k, toStr(s)));
+      else { const base = toStr(d); for (let c = lo; c <= hi && c - lo < 65536; c++) map.set(c, base.slice(0, -1) + String.fromCharCode(base.charCodeAt(base.length - 1) + c - lo)); } }
+  }
+  return { map, bytes };
+}
+async function pdfFont(doc, fref, cache){
+  const key = fref instanceof PdfRef ? fref.num : fref; if (cache.has(key)) return cache.get(key);
+  const f = doc.get(fref) || new PdfDict(), sub = f.get('Subtype')?.n, F = { two: false, w: () => 500, u: c => String.fromCharCode(c), name: (doc.get(f.get('BaseFont'))?.n || '').replace(/^[A-Z]{6}\+/, '') };
+  if (sub === 'Type0'){
+    F.two = true; const d = doc.get((doc.get(f.get('DescendantFonts')) || [])[0]) || new PdfDict(), dw = +doc.get(d.get('DW')) || 1000, W = doc.get(d.get('W')) || [], wm = new Map();
+    for (let i = 0; i < W.length;){ const a = +doc.get(W[i]), b = doc.get(W[i + 1]); if (Array.isArray(b)){ b.forEach((x, k) => wm.set(a + k, +doc.get(x))); i += 2; } else { const w = +doc.get(W[i + 2]); for (let c = a; c <= +b && c - a < 65536; c++) wm.set(c, w); i += 3; } }
+    F.w = c => wm.get(c) ?? dw; F.u = c => String.fromCharCode(c);
+  } else {
+    const fc = +doc.get(f.get('FirstChar')) || 0, ws = (doc.get(f.get('Widths')) || []).map(x => +doc.get(x)), fm = sub === 'Type3' ? (doc.get(f.get('FontMatrix')) || [.001])[0] * 1000 : 1;
+    const std = /Courier/.test(F.name) ? () => 600 : /Bold/.test(F.name) ? c => HELVB_W[c - 32] ?? 556 : c => HELV_W[c - 32] ?? 556;
+    F.w = c => (ws.length ? (ws[c - fc] ?? 0) : std(c)) * fm;
+    const enc = doc.get(f.get('Encoding')), base = baseEncoding(enc instanceof PdfName ? enc.n : enc instanceof PdfDict ? enc.get('BaseEncoding')?.n : null), diff = new Map();
+    if (enc instanceof PdfDict){ let c = 0; for (const x of doc.get(enc.get('Differences')) || []){ const v = doc.get(x); if (typeof v === 'number') c = v; else if (v instanceof PdfName) diff.set(c++, glyphUnicode(v.n)); } }
+    F.u = c => diff.has(c) ? diff.get(c) : base(c);
+  }
+  const tu = doc.get(f.get('ToUnicode'));
+  if (tu instanceof PdfStream){ const t = await parseToUnicode(doc, tu); if (t){ const prev = F.u; F.u = c => t.map.has(c) ? t.map.get(c) : prev(c); if (!F.two && t.bytes === 2) F.two = true; } }
+  else if (F.two){ const en = doc.get(f.get('Encoding')); if (!(en instanceof PdfName && /UCS2|UTF16/.test(en.n))) F.u = () => '\ufffd'; }
+  cache.set(key, F); return F;
+}
+/* Walk a page's content: collect text runs (in visible-page coordinates),
+   count painting operators and list the images drawn. */
+async function pdfPageScan(doc, page, { fonts = new Map() } = {}){
+  const geo = pdfPageBox(doc, page), runs = [], images = []; let paints = 0, inkText = 0;
+  const walk = async (bytes, res, ctm0, depth) => {
+    res = doc.get(res) || new PdfDict(); const fontRes = doc.get(res.get('Font')) || new PdfDict(), xoRes = doc.get(res.get('XObject')) || new PdfDict();
+    let ctm = ctm0, gs = []; let T = { tm:[1,0,0,1,0,0], tlm:[1,0,0,1,0,0], tc:0, tw:0, th:1, tl:0, rise:0, size:0, font:null, mode:0 }; let fill = [0], white = false;
+    const show = s => {
+      const F = T.font; if (!F) return; const b = s.b; let text = '';
+      const start = matMul([T.size * T.th, 0, 0, T.size, 0, T.rise], matMul(T.tm, ctm));
+      for (let i = 0; i < b.length;){ const code = F.two ? (b[i] << 8 | b[i + 1]) : b[i]; i += F.two ? 2 : 1;
+        const ch = F.u(code); text += ch; const adv = (F.w(code) / 1000 * T.size + T.tc + (!F.two && code === 32 ? T.tw : 0)) * T.th; T.tm = matMul([1, 0, 0, 1, adv, 0], T.tm); }
+      const end = matMul([1, 0, 0, 1, 0, T.rise], matMul(T.tm, ctm)), sz = Math.hypot(start[2], start[3]);
+      if (text){ runs.push({ x: start[4], y: start[5], x2: end[4], size: sz || T.size, text }); if (T.mode !== 3 && /\S/.test(text)) inkText++; }
+    };
+    for (const [op, a] of pdfOps(bytes)){
+      switch (op){
+        case 'q': gs.push([ctm, fill, white]); break; case 'Q': if (gs.length) [ctm, fill, white] = gs.pop(); break;
+        case 'cm': ctm = matMul(a.map(Number), ctm); break;
+        case 'BT': T.tm = [1,0,0,1,0,0]; T.tlm = [1,0,0,1,0,0]; break;
+        case 'Tf': T.font = await pdfFont(doc, fontRes.get(a[0]?.n), fonts); T.size = +a[1]; break;
+        case 'Tc': T.tc = +a[0]; break; case 'Tw': T.tw = +a[0]; break; case 'Tz': T.th = +a[0] / 100; break; case 'TL': T.tl = +a[0]; break; case 'Ts': T.rise = +a[0]; break; case 'Tr': T.mode = +a[0]; break;
+        case 'Td': T.tlm = matMul([1, 0, 0, 1, +a[0], +a[1]], T.tlm); T.tm = T.tlm.slice(); break;
+        case 'TD': T.tl = -a[1]; T.tlm = matMul([1, 0, 0, 1, +a[0], +a[1]], T.tlm); T.tm = T.tlm.slice(); break;
+        case 'Tm': T.tlm = a.map(Number); T.tm = T.tlm.slice(); break;
+        case 'T*': T.tlm = matMul([1, 0, 0, 1, 0, -T.tl], T.tlm); T.tm = T.tlm.slice(); break;
+        case "'": T.tlm = matMul([1, 0, 0, 1, 0, -T.tl], T.tlm); T.tm = T.tlm.slice(); if (a[0] instanceof PdfStr) show(a[0]); break;
+        case '"': T.tw = +a[0]; T.tc = +a[1]; T.tlm = matMul([1, 0, 0, 1, 0, -T.tl], T.tlm); T.tm = T.tlm.slice(); if (a[2] instanceof PdfStr) show(a[2]); break;
+        case 'Tj': if (a[0] instanceof PdfStr) show(a[0]); break;
+        case 'TJ': for (const x of a[0] || []){ if (x instanceof PdfStr) show(x); else if (typeof x === 'number') T.tm = matMul([1, 0, 0, 1, -x / 1000 * T.size * T.th, 0], T.tm); } break;
+        case 'g': case 'rg': case 'k': case 'sc': case 'scn': { const v = a.filter(x => typeof x === 'number'); white = op === 'k' ? v.every(x => x < .02) : v.length && v.every(x => x > .98); break; }
+        case 'f': case 'F': case 'f*': case 'B': case 'B*': case 'b': case 'b*': if (!white) paints++; break;
+        case 'S': case 's': case 'sh': paints++; break;
+        case 'BI': paints++; break;
+        case 'Do': { const xr = xoRes.get(a[0]?.n), xo = doc.get(xr); if (!(xo instanceof PdfStream)) break;
+          if (xo.dict.get('Subtype')?.n === 'Image') images.push({ ref: xr, st: xo, ctm });
+          else if (depth < 6){ try { await walk(await pdfDecode(xo), xo.dict.get('Resources') ?? res, matMul(doc.get(xo.dict.get('Matrix')) || [1,0,0,1,0,0], ctm), depth + 1); } catch {} }
+          break; }
+      }
+    }
+  };
+  let bytes; try { bytes = await pdfPageContent(doc, page); } catch { return { runs, images, paints: 1, inkText: 0, geo, failed: true }; }
+  await walk(bytes, page.inh.Resources, matInv(pdfVisibleMatrix(geo)), 0);
+  return { runs, images, paints, inkText, geo };
+}
+/* Turn positioned runs into reading-order lines and paragraphs. */
+function runsToText(runs){
+  if (!runs.length) return '';
+  const rs = runs.filter(r => r.text).map(r => ({ ...r, x2: r.x2 < r.x ? r.x : r.x2 }));
+  rs.sort((a, b) => b.y - a.y || a.x - b.x);
+  const lines = []; for (const r of rs){ const L = lines[lines.length - 1]; if (L && Math.abs(L.y - r.y) <= Math.max(L.size, r.size) * .45) L.rs.push(r); else lines.push({ y: r.y, size: r.size, rs: [r] }); }
+  let out = '', prev = null;
+  for (const L of lines){ L.rs.sort((a, b) => a.x - b.x); let s = '', end = null;
+    for (const r of L.rs){ if (end != null && r.x - end > r.size * .18 && !/\s$/.test(s) && !/^\s/.test(r.text)) s += r.x - end > r.size * 3 ? '\t' : ' '; s += r.text; end = Math.max(end ?? -1e9, r.x2); }
+    s = s.replace(/\s+$/, ''); if (prev){ const gap = prev.y - L.y; out += gap > Math.max(prev.size, L.size) * 1.9 ? '\n\n' : '\n'; } out += s; prev = L; }
+  return out.replace(/[ \t]+\n/g, '\n').replace(/\u0000/g, '');
+}
+async function pdfExtractText(doc, onPage){ const fonts = new Map(), pages = []; for (let i = 0; i < doc.pages.length; i++){ const r = await pdfPageScan(doc, doc.pages[i], { fonts }); pages.push(runsToText(r.runs)); onPage?.(i); } return pages; }
+
+/* ── images ─────────────────────────────────────────────────── */
+function pdfColorInfo(doc, cs){
+  cs = doc.get(cs); const nm = cs instanceof PdfName ? cs.n : Array.isArray(cs) ? doc.get(cs[0])?.n : null;
+  if (nm === 'DeviceGray' || nm === 'CalGray' || nm === 'G') return { n: 1, name: 'Gray' };
+  if (nm === 'DeviceRGB' || nm === 'CalRGB' || nm === 'RGB' || nm === 'Lab') return { n: 3, name: nm === 'Lab' ? 'Lab' : 'RGB' };
+  if (nm === 'DeviceCMYK' || nm === 'CMYK') return { n: 4, name: 'CMYK' };
+  if (nm === 'ICCBased'){ const n = +doc.get(doc.get(cs[1])?.dict?.get('N')) || 3; return { n, name: `ICC ${n === 1 ? 'Gray' : n === 4 ? 'CMYK' : 'RGB'}` }; }
+  if (nm === 'Indexed' || nm === 'I'){ const base = pdfColorInfo(doc, cs[1]), hi = +doc.get(cs[2]); let lut = doc.get(cs[3]); return { n: 1, name: `Indexed ${base.name}`, indexed: { base, hi, lut } }; }
+  if (nm === 'Separation' || nm === 'DeviceN') return { n: nm === 'Separation' ? 1 : (doc.get(cs[1]) || []).length, name: nm, tint: true };
+  return { n: 3, name: nm || 'RGB' };
+}
+const filtersOf = st => { const f = st.dict.get('Filter'); return (Array.isArray(f) ? f : f ? [f] : []).map(x => x.n); };
+async function pdfImageCanvas(doc, st){
+  const d = st.dict, w = +doc.get(d.get('Width')), h = +doc.get(d.get('Height')), fl = filtersOf(st), last = fl[fl.length - 1];
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d');
+  if (last === 'DCTDecode'){ let data = st.data; if (fl.length > 1) data = await pdfDecode(new PdfStream(new PdfDict({ ...d.m, Filter: fl.slice(0, -1).map(pN) }), data)); const bm = await createImageBitmap(new Blob([data], { type: 'image/jpeg' })); x.drawImage(bm, 0, 0, w, h); }
+  else if (fl.every(f => f === 'FlateDecode' || f === 'Fl')){
+    const raw = await pdfDecode(st), mask = doc.get(d.get('ImageMask')) === true, bpc = mask ? 1 : +doc.get(d.get('BitsPerComponent')) || 8, ci = mask ? { n: 1 } : pdfColorInfo(doc, d.get('ColorSpace')), dec = doc.get(d.get('Decode'));
+    const n = ci.n, row = Math.ceil(w * n * bpc / 8), id = x.createImageData(w, h), o = id.data, max = (1 << bpc) - 1;
+    let lut = null; if (ci.indexed){ let L = ci.indexed.lut; L = L instanceof PdfStream ? await pdfDecode(L) : L instanceof PdfStr ? L.b : new Uint8Array(0); lut = { b: L, n: ci.indexed.base.n }; }
+    const inv = Array.isArray(dec) && +doc.get(dec[0]) === 1;
+    for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++){
+      const samp = k => { if (bpc === 8) return raw[yy * row + xx * n + k]; if (bpc === 16) return raw[yy * row + (xx * n + k) * 2]; const bit = (xx * n + k) * bpc, byte = raw[yy * row + (bit >> 3)]; return (byte >> (8 - bpc - (bit & 7))) & max; };
+      const q = (yy * w + xx) * 4; let r, g, b, a = 255;
+      if (mask){ const v = samp(0); a = (v === 0) !== inv ? 255 : 0; r = g = b = 0; }
+      else if (lut){ const i = samp(0) * lut.n; if (lut.n === 1) r = g = b = lut.b[i]; else if (lut.n === 4){ const K = lut.b[i + 3]; r = 255 - Math.min(255, lut.b[i] + K); g = 255 - Math.min(255, lut.b[i + 1] + K); b = 255 - Math.min(255, lut.b[i + 2] + K); } else { r = lut.b[i]; g = lut.b[i + 1]; b = lut.b[i + 2]; } }
+      else { const s8 = k => { let v = bpc === 16 ? samp(k) : bpc === 8 ? samp(k) : samp(k) * 255 / max; return inv ? 255 - v : v; };
+        if (n === 1) r = g = b = ci.tint ? 255 - s8(0) : s8(0); else if (n === 4){ const K = s8(3); r = 255 - Math.min(255, s8(0) + K); g = 255 - Math.min(255, s8(1) + K); b = 255 - Math.min(255, s8(2) + K); } else { r = s8(0); g = s8(1); b = s8(2); } }
+      o[q] = r; o[q + 1] = g; o[q + 2] = b; o[q + 3] = a; }
+    x.putImageData(id, 0, 0);
+  } else throw new Error(`${fl.join('+')} images aren't supported`);
+  const sm = doc.get(d.get('SMask'));
+  if (sm instanceof PdfStream){ try { const m = await pdfImageCanvas(doc, sm), mc = document.createElement('canvas'); mc.width = w; mc.height = h; const mx = mc.getContext('2d'); mx.drawImage(m, 0, 0, w, h); const md = mx.getImageData(0, 0, w, h).data, id = x.getImageData(0, 0, w, h); for (let i = 0; i < md.length; i += 4) id.data[i + 3] = md[i]; x.putImageData(id, 0, 0); } catch {} }
+  return c;
+}
+function pdfAllImages(doc){
+  const out = []; for (const [num, o] of doc.objs){ const v = o.v; if (v instanceof PdfStream && v.dict.get('Subtype')?.n === 'Image' && !isSMaskTarget(doc, num)) out.push({ num, st: v }); } return out;
+}
+function isSMaskTarget(doc, num){ if (!doc._smasks){ doc._smasks = new Set(); for (const [, o] of doc.objs){ const v = o.v; if (v instanceof PdfStream){ const s = v.dict.get('SMask'), m = v.dict.get('Mask'); if (s instanceof PdfRef) doc._smasks.add(s.num); if (m instanceof PdfRef) doc._smasks.add(m.num); } } } return doc._smasks.has(num); }
+
+/* ── PDF tools: layout ──────────────────────────────────────── */
+const paperOpts = (auto = true) => (auto ? [['auto', 'same as the pages']] : []).concat(Object.keys(PDF_SIZES).map(k => [k, k]));
+tool({
+  id:'pdflayout', name:'N-up, booklet & page size', group:'PDF',
+  blurb:'Re-lay a PDF onto new sheets: 2, 4, 6, 8, 9 or 16 pages per sheet, a fold-and-staple booklet, every page fitted to A4 or Letter, or margins added or cropped away. Text stays vector and selectable.',
+  html: `
+    ${pdfDropHtml('ply', 'Drop a PDF here, or click to choose')}
+    <div class="row"><div class="seg" id="ply-m"><button data-m="nup" class="on">Pages per sheet</button><button data-m="booklet">Booklet</button><button data-m="fit">Fit to paper</button><button data-m="margin">Margins &amp; crop</button></div></div>
+    <div class="fields" id="ply-f"></div>
+    <p class="hint" id="ply-info"></p><p id="ply-err" class="err"></p>
+    <div class="row"><button class="act" id="ply-go">Create PDF</button></div>`,
+  wire(){
+    let doc = null, name = 'sample';
+    pdfLoad(PDF_SAMPLE(8)).then(d => { if (!doc){ doc = d; info(); } });
+    const F = {
+      nup: () => `${fsel('ply-n','Pages per sheet',Object.keys(NUP_GRID).map(k => [k, k + ' per sheet']),'4')}${fsel('ply-p','Sheet size',paperOpts(),'A4')}${fld('ply-mg','Margin',18,'pt')}${fld('ply-gap','Gap',9,'pt')}<label class="check"><input type="checkbox" id="ply-b"> outline each page</label>`,
+      booklet: () => `${fsel('ply-p','Sheet size',paperOpts(),'auto')}${fld('ply-mg','Margin',0,'pt')}<p class="hint">Print double-sided, flipping on the short edge, then fold the stack in half. Pages are padded to a multiple of 4 with blanks.</p>`,
+      fit: () => `${fsel('ply-p','Paper',paperOpts(false),'A4')}${fld('ply-mg','Margin',0,'pt')}<label class="check"><input type="checkbox" id="ply-g" checked> enlarge small pages</label>`,
+      margin: () => `${fld('ply-add','Add margin all round',0,'pt')}${fld('ply-l','Crop left',0,'pt')}${fld('ply-r','Crop right',0,'pt')}${fld('ply-t','Crop top',0,'pt')}${fld('ply-bt','Crop bottom',0,'pt')}<p class="hint">72 pt = 1 inch = 25.4 mm. Cropping trims what's shown; adding a margin pads every page with white.</p>`,
+    };
+    const mode = () => segVal('#ply-m', 'm'), n = id => numIn('#' + id) || 0;
+    const sheets = () => { const m = mode(), P = doc.pages;
+      if (m === 'nup') return nupSheets(doc, P, { n: +$('#ply-n').value, paper: $('#ply-p').value, margin: n('ply-mg'), gap: n('ply-gap'), border: $('#ply-b').checked });
+      if (m === 'booklet') return bookletSheets(doc, P, { paper: $('#ply-p').value, margin: n('ply-mg') });
+      if (m === 'fit') return fitSheets(doc, P, { paper: $('#ply-p').value, margin: n('ply-mg'), grow: $('#ply-g').checked });
+      return marginSheets(doc, P, { add: n('ply-add'), l: n('ply-l'), r: n('ply-r'), t: n('ply-t'), b: n('ply-bt') }); };
+    const info = () => { if (!doc) return; $('#ply-err').textContent = ''; try { const s = sheets(); $('#ply-info').textContent = `${name}.pdf · ${doc.pages.length} pages → ${s.length} sheet${s.length === 1 ? '' : 's'} of ${Math.round(s[0].w)} × ${Math.round(s[0].h)} pt (${pdfSizeName(s[0].w, s[0].h)})`; } catch (e){ $('#ply-info').textContent = ''; $('#ply-err').textContent = e.message; } };
+    const form = () => { $('#ply-f').innerHTML = F[mode()](); $$('#ply-f input, #ply-f select').forEach(i => { i.addEventListener('input', info); i.addEventListener('change', info); }); info(); };
+    wireSeg('#ply-m', 'm', form); form();
+    wirePdfIn('ply', (list, errs) => { $('#ply-err').textContent = errs.join('\n'); if (list[0]){ doc = list[0].doc; name = list[0].name; info(); } });
+    $('#ply-go').addEventListener('click', async () => { try { $('#ply-go').disabled = true; pdfSave(await pdfCompose(sheets(), { info: { ...pdfInfo(doc), Producer: 'powertoy', ModDate: pdfDate() } }), `${name}-${mode()}`); } catch (e){ $('#ply-err').textContent = 'Could not lay out: ' + e.message; } finally { $('#ply-go').disabled = false; } });
+  }
+});
+
+/* ── Interleave ─────────────────────────────────────────────── */
+function interleaveOrder(a, b, { reverseB = true } = {}){ const B = Array.from({ length: b }, (_, i) => reverseB ? b - 1 - i : i), out = []; for (let i = 0; i < Math.max(a, b); i++){ if (i < a) out.push([0, i]); if (i < b) out.push([1, B[i]]); } return out; }
+tool({
+  id:'pdfinterleave', name:'Interleave scanned fronts & backs', group:'PDF',
+  blurb:'Scanned a stack one side at a time? Drop the fronts and the backs (or one PDF with all fronts then all backs) and get the pages back in order — the backs are usually reversed, so that\'s the default.',
+  html: `
+    <div class="split2"><div>${pdfDropHtml('pil', 'Fronts PDF (or one PDF with both halves)')}<p class="hint" id="pil-ia"></p></div><div>${pdfDropHtml('pil2', 'Backs PDF (optional)')}<p class="hint" id="pil-ib"></p></div></div>
+    <div class="row"><label class="check"><input type="checkbox" id="pil-rev" checked> backs were scanned last-to-first</label><button class="ghost" id="pil-clr">Clear backs</button></div>
+    <p class="hint" id="pil-info"></p><p id="pil-err" class="err"></p>
+    <div class="row"><button class="act" id="pil-go">Interleave &amp; download</button></div>`,
+  wire(){
+    let A = null, B = null, name = 'sample';
+    pdfLoad(PDF_SAMPLE(6)).then(d => { if (!A){ A = { doc: d, name: 'sample' }; info(); } });
+    const plan = () => { if (!A) return []; if (B) return interleaveOrder(A.doc.pages.length, B.doc.pages.length, { reverseB: $('#pil-rev').checked }).map(([w, i]) => ({ doc: w ? B.doc : A.doc, page: (w ? B.doc : A.doc).pages[i] }));
+      const n = A.doc.pages.length, h = Math.ceil(n / 2); return interleaveOrder(h, n - h, { reverseB: $('#pil-rev').checked }).map(([w, i]) => ({ doc: A.doc, page: A.doc.pages[w ? h + i : i] })); };
+    const info = () => { $('#pil-ia').textContent = A ? `${A.name}.pdf · ${A.doc.pages.length} pages` : ''; $('#pil-ib').textContent = B ? `${B.name}.pdf · ${B.doc.pages.length} pages` : 'none — the first PDF is split in half';
+      const p = plan(), lab = p.map(x => (x.doc === A?.doc ? (B ? 'F' : '') : 'B') + ((B ? (x.doc === A.doc ? A : B) : A).doc.pages.indexOf(x.page) + 1)); $('#pil-info').textContent = p.length ? `${p.length} pages: ${lab.slice(0, 16).join(' · ')}${p.length > 16 ? ' …' : ''}` : '';
+      if (A && B && Math.abs(A.doc.pages.length - B.doc.pages.length) > 1) $('#pil-info').textContent += ' — the two files differ by more than one page'; };
+    wirePdfIn('pil', (l, e) => { $('#pil-err').textContent = e.join('\n'); if (l[0]){ A = l[0]; name = l[0].name; info(); } });
+    wirePdfIn('pil2', (l, e) => { $('#pil-err').textContent = e.join('\n'); if (l[0]){ B = l[0]; info(); } });
+    $('#pil-clr').addEventListener('click', () => { B = null; info(); }); onAny(['pil-rev'], info);
+    $('#pil-go').addEventListener('click', () => { try { pdfSave(pdfBuild(plan(), { info: { ...pdfInfo(A.doc), Producer: 'powertoy', ModDate: pdfDate() } }), name + '-interleaved'); } catch (e){ $('#pil-err').textContent = e.message; } });
+  }
+});
+
+/* ── Header, footer & Bates ─────────────────────────────────── */
+const STAMP_SLOTS = [['tl','Top left'],['tc','Top centre'],['tr','Top right'],['bl','Bottom left'],['bc','Bottom centre'],['br','Bottom right']];
+function stampText(tpl, { n, total, file, date, bates }){ return tpl.replace(/\{n\}/g, n).replace(/\{total\}/g, total).replace(/\{file\}/g, file).replace(/\{date\}/g, date).replace(/\{bates\}/g, bates); }
+const batesLabel = (prefix, num, digits, suffix = '') => prefix + String(num).padStart(digits, '0') + suffix;
+function stampOverlay(slots, { size, margin, color }){
+  return (w, h) => Object.entries(slots).filter(([, t]) => t).map(([k, t]) => { const tw = helvWidth(t, size), x = k[1] === 'l' ? margin : k[1] === 'r' ? w - margin - tw : (w - tw) / 2, y = k[0] === 't' ? h - margin - size * .75 : margin;
+    return `BT /PTHelv ${pdfNum(size)} Tf ${pdfRgb(color)} rg ${pdfNum(x)} ${pdfNum(y)} Td ${pdfLitStr(t)} Tj ET`; }).join('\n');
+}
+tool({
+  id:'pdfstamp', name:'PDF header, footer & Bates numbers', group:'PDF',
+  blurb:'Stamp text in any of six header and footer positions — page numbers, the date, the file name, "Confidential" — or legal Bates numbers (ABC000001…) that continue across a set of files.',
+  html: `
+    ${pdfDropHtml('pst', 'Drop one or more PDFs (Bates numbers continue across them)', true)}
+    <div class="fields">${STAMP_SLOTS.map(([k, l]) => fld('pst-' + k, l, k === 'tr' ? 'CONFIDENTIAL' : k === 'bc' ? 'Page {n} of {total}' : k === 'br' ? '{bates}' : k === 'bl' ? '{date}' : '')).join('')}</div>
+    <p class="hint">Tokens: <code>{n}</code> page, <code>{total}</code> pages, <code>{date}</code>, <code>{file}</code>, <code>{bates}</code></p>
+    <div class="fields">${fld('pst-bp','Bates prefix','ABC')}${fld('pst-bs','Bates start',1)}${fld('pst-bd','Digits',6)}${fld('pst-z','Font size',9,'pt')}${fld('pst-m','Margin',24,'pt')}${fld('pst-skip','Skip first',0,'pages')}<label class="fld"><span>Colour</span><input type="color" id="pst-c" value="#333333"></label></div>
+    <p class="hint" id="pst-info"></p><p id="pst-err" class="err"></p>
+    <div class="row"><button class="act" id="pst-go">Stamp &amp; download</button></div>`,
+  wire(){
+    let files = [];
+    $$('#tool-pdfstamp .fields input[type=text]').forEach(i => i.removeAttribute('inputmode'));
+    pdfLoad(PDF_SAMPLE(3)).then(d => { if (!files.length){ files = [{ doc: d, name: 'sample' }]; info(); } });
+    const opts = () => ({ prefix: $('#pst-bp').value, start: Math.round(numIn('#pst-bs')) || 1, digits: Math.max(1, Math.min(12, Math.round(numIn('#pst-bd')) || 6)), skip: Math.max(0, Math.round(numIn('#pst-skip')) || 0), date: ymd(new Date()) });
+    const labelsFor = (f, i, k0, o) => { const total = f.doc.pages.length - o.skip, t = {}; STAMP_SLOTS.forEach(([k]) => t[k] = stampText($('#pst-' + k).value, { n: i - o.skip + 1, total, file: f.name, date: o.date, bates: batesLabel(o.prefix, k0, o.digits) })); return t; };
+    const info = () => { if (!files.length) return; const o = opts(), tot = files.reduce((a, f) => a + Math.max(0, f.doc.pages.length - o.skip), 0), first = labelsFor(files[0], o.skip, o.start, o);
+      $('#pst-info').textContent = `${files.length} file${files.length > 1 ? 's' : ''} · ${tot} pages stamped · first page: ${STAMP_SLOTS.map(([k]) => first[k]).filter(Boolean).join(' | ') || '(nothing)'} · Bates ${batesLabel(o.prefix, o.start, o.digits)}–${batesLabel(o.prefix, o.start + tot - 1, o.digits)}`; };
+    onAny(['pst-tl','pst-tc','pst-tr','pst-bl','pst-bc','pst-br','pst-bp','pst-bs','pst-bd','pst-skip'], info);
+    wirePdfIn('pst', (l, e) => { $('#pst-err').textContent = e.join('\n'); if (l.length){ files = l; info(); } });
+    $('#pst-go').addEventListener('click', async () => {
+      try { const o = opts(), st = { size: numIn('#pst-z') || 9, margin: numIn('#pst-m') || 24, color: $('#pst-c').value }; let k = o.start; const outs = [];
+        for (const f of files){ const specs = f.doc.pages.map((page, i) => i < o.skip ? { doc: f.doc, page } : { doc: f.doc, page, overlay: stampOverlay(labelsFor(f, i, k++, o), st) });
+          outs.push({ name: `${f.name}-stamped.pdf`, data: pdfBuild(specs, { info: { ...pdfInfo(f.doc), Producer: 'powertoy', ModDate: pdfDate() } }) }); }
+        if (outs.length === 1) pdfSave(outs[0].data, outs[0].name); else saveBlob(await zipBuild(outs, false), 'stamped-pdfs.zip');
+      } catch (e){ $('#pst-err').textContent = 'Could not stamp: ' + e.message; }
+    });
+  }
+});
+
+/* ── Inspector ──────────────────────────────────────────────── */
+function pdfNameTree(doc, node, out = []){ node = doc.get(node); if (!(node instanceof PdfDict)) return out; const n = doc.get(node.get('Names')); if (Array.isArray(n)) for (let i = 0; i + 1 < n.length; i += 2) out.push([pdfText(doc.get(n[i])), n[i + 1]]); for (const k of doc.get(node.get('Kids')) || []) pdfNameTree(doc, k, out); return out; }
+function pdfAttachments(doc){
+  const out = [], root = doc.get(doc.trailer.Root), names = doc.get(root.get('Names')), seen = new Set();
+  const add = (label, spec, where) => { spec = doc.get(spec); if (!(spec instanceof PdfDict)) return; const ef = doc.get(spec.get('EF')), ref = ef && (ef.get('UF') || ef.get('F')), st = doc.get(ref); if (!(st instanceof PdfStream)) return; const key = ref instanceof PdfRef ? ref.num : out.length; if (seen.has(key)) return; seen.add(key);
+    const nm = pdfText(doc.get(spec.get('UF')) || doc.get(spec.get('F'))) || label || 'attachment', prm = doc.get(st.dict.get('Params')); out.push({ name: nm.split(/[\\/]/).pop(), st, size: +doc.get(prm?.get('Size')) || null, where, desc: pdfText(doc.get(spec.get('Desc'))) || '' }); };
+  if (names) pdfNameTree(doc, names.get('EmbeddedFiles')).forEach(([k, v]) => add(k, v, 'document'));
+  doc.pages.forEach((p, i) => (doc.get(p.dict.get('Annots')) || []).forEach(a => { a = doc.get(a); if (a?.get?.('Subtype')?.n === 'FileAttachment') add('', a.get('FS'), 'page ' + (i + 1)); }));
+  return out;
+}
+function pdfInspect(doc){
+  const root = doc.get(doc.trailer.Root), fonts = new Map(), cats = { Images: 0, Fonts: 0, 'Page content': 0, Metadata: 0, 'Other streams': 0 }, spaces = new Set(), annots = {};
+  let imgs = 0, streams = 0;
+  for (const [num, o] of doc.objs){ const v = o.v;
+    if (v instanceof PdfStream){ streams++; const t = v.dict.get('Type')?.n, s = v.dict.get('Subtype')?.n, n = v.data.length;
+      if (s === 'Image'){ if (!isSMaskTarget(doc, num)) imgs++; cats.Images += n; const ci = pdfColorInfo(doc, v.dict.get('ColorSpace')); if (doc.get(v.dict.get('ImageMask')) !== true) spaces.add(ci.name); }
+      else if (t === 'Metadata') cats.Metadata += n; else if (v.dict.has('Length1') || v.dict.has('Length2') || s === 'Type1C' || s === 'CIDFontType0C' || s === 'OpenType') cats.Fonts += n;
+      else if (s === 'Form' || !t) cats['Page content'] += n; else cats['Other streams'] += n; }
+    else if (v instanceof PdfDict && v.get('Type')?.n === 'Font' && v.get('Subtype')?.n !== 'CIDFontType0' && v.get('Subtype')?.n !== 'CIDFontType2'){
+      const base = doc.get(v.get('BaseFont'))?.n || '(unnamed)', sub = v.get('Subtype')?.n, desc = doc.get(sub === 'Type0' ? doc.get((doc.get(v.get('DescendantFonts')) || [])[0])?.get('FontDescriptor') : v.get('FontDescriptor'));
+      const emb = desc instanceof PdfDict && ['FontFile', 'FontFile2', 'FontFile3'].some(k => desc.has(k)), enc = doc.get(v.get('Encoding')), key = base + sub;
+      if (!fonts.has(key)) fonts.set(key, { name: base.replace(/^[A-Z]{6}\+/, ''), subset: /^[A-Z]{6}\+/.test(base), type: sub === 'Type0' ? 'Type0 (CID)' : sub, embedded: emb || sub === 'Type3', enc: enc instanceof PdfName ? enc.n : enc instanceof PdfDict ? 'custom' : '', unicode: v.has('ToUnicode') }); } }
+  doc.pages.forEach(p => (doc.get(p.dict.get('Annots')) || []).forEach(a => { const s = doc.get(a)?.get?.('Subtype')?.n; if (s) annots[s] = (annots[s] || 0) + 1; }));
+  const sizes = {}; doc.pages.forEach(p => { const [w, h] = pageVis(doc, p), k = `${Math.round(w)} × ${Math.round(h)} pt (${pdfSizeName(w, h)})`; sizes[k] = (sizes[k] || 0) + 1; });
+  let outlines = 0; const ol = doc.get(root.get('Outlines')); if (ol instanceof PdfDict){ const seen = new Set(), walk = r => { for (let i = 0; r && i < 10000; i++){ const n = doc.get(r); if (!(n instanceof PdfDict) || seen.has(r.num)) return; seen.add(r.num); outlines++; walk(n.get('First')); r = n.get('Next'); } }; walk(ol.get('First')); }
+  const af = doc.get(root.get('AcroForm')), fields = af ? (() => { let c = 0; const w = (arr, d) => { for (const f of doc.get(arr) || []){ const x = doc.get(f); if (!(x instanceof PdfDict) || d > 20) continue; if (x.has('Kids') && !x.has('FT')) w(x.get('Kids'), d + 1); else c++; } }; w(af.get('Fields'), 0); return c; })() : 0;
+  const names = doc.get(root.get('Names')), js = !!(names && names.has('JavaScript')) || /\/JavaScript|\/JS\s*[(<]/.test(new TextDecoder('latin1').decode(doc.bytes.subarray(0, Math.min(doc.bytes.length, 4e6))));
+  return { version: doc.version, pages: doc.pages.length, bytes: doc.bytes.length, objects: doc.objs.size, streams, images: imgs, fonts: [...fonts.values()].sort((a, b) => a.name.localeCompare(b.name)), sizes, cats, spaces: [...spaces], annots, outlines, fields, js,
+    tagged: !!root.get('StructTreeRoot') || doc.get(root.get('MarkInfo'))?.get('Marked') === true, linearized: /\/Linearized/.test(new TextDecoder('latin1').decode(doc.bytes.subarray(0, 1024))), attachments: pdfAttachments(doc), lang: pdfText(doc.get(root.get('Lang'))) || '' };
+}
+tool({
+  id:'pdfinspect', name:'PDF inspector', group:'PDF',
+  blurb:'Look inside a PDF: version, page sizes, fonts (embedded? subset?), images and colour spaces, what is taking up the space, bookmarks, form fields, JavaScript, tagging — and save any attached files.',
+  html: `
+    ${pdfDropHtml('pin', 'Drop a PDF here, or click to choose')}
+    <p id="pin-err" class="err"></p>
+    <div id="pin-out"></div>`,
+  wire(){
+    let doc = null, name = 'sample', R = null;
+    const kv = (k, v) => `<div class="out"><span class="k">${k}</span><span class="v">${v}</span></div>`;
+    const show = () => { R = pdfInspect(doc); const tot = Object.values(R.cats).reduce((a, b) => a + b, 0) || 1;
+      $('#pin-out').innerHTML = `<div class="outs">${kv('File', `${esc(name)}.pdf · ${humanBytes(R.bytes)} · PDF ${R.version}${R.linearized ? ' · fast web view' : ''}`)}${kv('Pages', `${R.pages} — ${Object.entries(R.sizes).map(([k, n]) => `${n}× ${k}`).join(', ')}`)}${kv('Objects', `${R.objects} (${R.streams} streams)`)}
+        ${kv('Features', [R.tagged ? 'tagged (accessible)' : 'not tagged', R.outlines ? `${R.outlines} bookmarks` : 'no bookmarks', R.fields ? `${R.fields} form fields` : 'no form', R.js ? '<b>contains JavaScript</b>' : 'no JavaScript', R.lang && 'language ' + esc(R.lang)].filter(Boolean).join(' · '))}
+        ${kv('Annotations', Object.entries(R.annots).map(([k, n]) => `${n} ${k}`).join(', ') || 'none')}${kv('Colour', R.spaces.join(', ') || '—')}</div>
+        <label class="lbl">What takes the space</label><div class="outs">${Object.entries(R.cats).filter(([, n]) => n).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<div class="out"><span class="k">${k}</span><span class="v"><span class="bt lim" style="display:inline-block;width:40%;vertical-align:middle;margin-right:.6rem"><i style="width:${n / tot * 100}%"></i></span>${humanBytes(n)} · ${Math.round(n / tot * 100)}%</span></div>`).join('')}</div>
+        <label class="lbl">Fonts (${R.fonts.length})</label>${R.fonts.length ? `<div class="reftable"><table><thead><tr><th>Font</th><th>Type</th><th>Embedded</th><th>Encoding</th><th>Copyable text</th></tr></thead><tbody>${R.fonts.map(f => `<tr><td>${esc(f.name)}${f.subset ? ' <small class="hint">subset</small>' : ''}</td><td>${f.type}</td><td>${f.embedded ? '✓' : '<b>no</b>'}</td><td>${esc(f.enc)}</td><td>${f.unicode || f.type !== 'Type0 (CID)' ? '✓' : '<b>maybe not</b>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="hint">No fonts — probably a scan (images only).</p>'}
+        <label class="lbl">Attachments (${R.attachments.length})</label>${R.attachments.length ? `<div class="outs">${R.attachments.map((a, i) => `<div class="out"><span class="k">${esc(a.where)}</span><span class="v">${esc(a.name)}${a.size ? ' · ' + humanBytes(a.size) : ''}${a.desc ? ' — ' + esc(a.desc) : ''}</span><button class="ghost" data-att="${i}">Save</button></div>`).join('')}</div>` : '<p class="hint">None.</p>'}`; };
+    $('#pin-out').addEventListener('click', async e => { const b = e.target.closest('[data-att]'); if (!b) return; const a = R.attachments[+b.dataset.att]; try { saveBlob(new Blob([await pdfDecode(a.st)]), a.name); } catch (er){ $('#pin-err').textContent = `Could not extract ${a.name}: ${er.message}`; } });
+    pdfLoad(PDF_SAMPLE(2)).then(d => { if (!doc){ doc = d; show(); } });
+    wirePdfIn('pin', (l, e) => { $('#pin-err').textContent = e.join('\n'); if (l[0]){ doc = l[0].doc; name = l[0].name; try { show(); } catch (er){ $('#pin-err').textContent = er.message; } } });
+  }
+});
+
+/* ── Extract images ─────────────────────────────────────────── */
+async function pdfSampleWithImages(){
+  const c = sampleImage(480, 320, 5), jb = new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/jpeg', .85))).arrayBuffer());
+  const p = document.createElement('canvas'); p.width = 200; p.height = 200; const x = p.getContext('2d'); x.fillStyle = '#7c3aed'; x.beginPath(); x.arc(100, 100, 90, 0, 7); x.fill(); x.fillStyle = '#fff'; x.font = '700 70px system-ui'; x.textAlign = 'center'; x.fillText('PT', 100, 125);
+  return imagesToPdf([{ type: 'image/jpeg', bytes: jb, img: c }, { type: 'image/png', img: p }], { size: 'A4', margin: 36 });
+}
+tool({
+  id:'pdfimages', name:'Extract images from PDF', group:'PDF',
+  blurb:'Pull every embedded image out of a PDF at its original resolution — JPEGs byte-for-byte untouched, everything else as PNG (with transparency) — one by one or all in a ZIP.',
+  html: `
+    ${pdfDropHtml('pim', 'Drop a PDF here, or click to choose')}
+    <div class="row"><label class="check">skip images smaller than <input id="pim-min" type="number" value="16" min="0" style="width:4.5rem"> px</label><button class="act" id="pim-all">Download all (ZIP)</button><span class="hint" id="pim-info"></span></div>
+    <p id="pim-err" class="err"></p>
+    <div class="thumbs" id="pim-grid"></div>`,
+  wire(){
+    let doc = null, name = 'sample', list = [];
+    const exportOf = async it => { const fl = filtersOf(it.st), plainJpeg = fl.length === 1 && fl[0] === 'DCTDecode' && !it.st.dict.has('SMask') && !it.st.dict.has('Decode');
+      if (plainJpeg) return { ext: 'jpg', data: it.st.data }; const c = await pdfImageCanvas(doc, it.st), b = await new Promise(r => c.toBlob(r, 'image/png')); return { ext: 'png', data: new Uint8Array(await b.arrayBuffer()) }; };
+    const show = async () => { const min = numIn('#pim-min') || 0; list = pdfAllImages(doc).filter(it => Math.min(+doc.get(it.st.dict.get('Width')), +doc.get(it.st.dict.get('Height'))) >= min); $('#pim-grid').innerHTML = ''; let bad = 0;
+      for (const [i, it] of list.entries()){ const d = it.st.dict, w = +doc.get(d.get('Width')), h = +doc.get(d.get('Height')), fl = filtersOf(it.st).join('+') || 'raw', fig = document.createElement('figure');
+        try { const c = await pdfImageCanvas(doc, it.st), k = Math.min(1, 240 / Math.max(w, h)), t = document.createElement('canvas'); t.width = Math.max(1, w * k); t.height = Math.max(1, h * k); t.getContext('2d').drawImage(c, 0, 0, t.width, t.height); it.ok = true;
+          fig.innerHTML = `<img src="${t.toDataURL()}" alt=""><figcaption>${w}×${h} · ${fl.replace('DCTDecode', 'JPEG').replace('FlateDecode', 'Flate')} · ${humanBytes(it.st.data.length)}</figcaption><span><button class="ghost" data-i="${i}">Save</button></span>`; }
+        catch (e){ bad++; it.ok = false; fig.innerHTML = `<div class="hint" style="height:6rem;display:flex;align-items:center;justify-content:center;text-align:center">${esc(e.message)}</div><figcaption>${w}×${h} · ${fl}</figcaption>`; }
+        $('#pim-grid').append(fig); }
+      $('#pim-info').textContent = `${list.length} image${list.length === 1 ? '' : 's'}${bad ? ` · ${bad} in formats the browser can't decode (JPEG 2000, JBIG2, CCITT)` : ''}`; };
+    $('#pim-grid').addEventListener('click', async e => { const b = e.target.closest('[data-i]'); if (!b) return; const it = list[+b.dataset.i], o = await exportOf(it); saveBlob(new Blob([o.data]), `${name}-image-${+b.dataset.i + 1}.${o.ext}`); });
+    $('#pim-all').addEventListener('click', async () => { const files = []; for (const [i, it] of list.entries()){ if (!it.ok) continue; const o = await exportOf(it); files.push({ name: `${name}-image-${String(i + 1).padStart(3, '0')}.${o.ext}`, data: o.data }); } if (files.length) saveBlob(await zipBuild(files, false), `${name}-images.zip`); });
+    $('#pim-min').addEventListener('change', () => doc && show());
+    pdfSampleWithImages().then(pdfLoad).then(d => { if (!doc){ doc = d; show(); } });
+    wirePdfIn('pim', (l, e) => { $('#pim-err').textContent = e.join('\n'); if (l[0]){ doc = l[0].doc; name = l[0].name; show(); } });
+  }
+});
+
+/* ── Extract text ───────────────────────────────────────────── */
+tool({
+  id:'pdftext', name:'PDF to text', group:'PDF',
+  blurb:'Get the text out of a PDF in reading order — paragraphs, ligatures and accented letters intact — with word, character and page counts. Scanned pages have no text to extract (they are pictures).',
+  html: `
+    ${pdfDropHtml('ptx', 'Drop a PDF here, or click to choose')}
+    <div class="row"><label class="check"><input type="checkbox" id="ptx-pb" checked> mark page breaks</label><label class="check"><input type="checkbox" id="ptx-join"> join wrapped lines</label><button class="act" id="ptx-save">Download .txt</button><span class="hint" id="ptx-info"></span></div>
+    <p id="ptx-err" class="err"></p>
+    <div class="chips soc" id="ptx-stats"></div>
+    <label class="lbl" for="ptx-out">Text ${cpyBtn('#ptx-out')}</label><textarea id="ptx-out" readonly style="min-height:320px"></textarea>`,
+  wire(){
+    let doc = null, name = 'sample', pages = [];
+    const render = () => { const join = $('#ptx-join').checked, fix = t => join ? t.replace(/([^\n])-\n(?=[a-z])/g, '$1').replace(/([^\n])\n(?!\n)/g, '$1 ') : t;
+      $('#ptx-out').value = pages.map((t, i) => ($('#ptx-pb').checked ? `--- page ${i + 1} ---\n` : '') + fix(t)).join('\n\n');
+      const all = pages.join('\n'), words = (all.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) || []).length, empty = pages.filter(p => !p.trim()).length;
+      $('#ptx-stats').innerHTML = [[pages.length, 'pages'], [fmtN(words, 0), 'words'], [fmtN([...all.replace(/\s/g, '')].length, 0), 'characters'], [Math.max(1, Math.round(words / 238)), 'min read']].map(([n, l]) => `<span class="chip"><b>${n}</b> ${l}</span>`).join('') + (empty ? `<span class="chip warn">${empty} page${empty > 1 ? 's' : ''} with no text — scanned?</span>` : ''); };
+    const run = async () => { $('#ptx-err').textContent = ''; $('#ptx-info').textContent = 'reading…'; try { pages = await pdfExtractText(doc, i => $('#ptx-info').textContent = `page ${i + 1} of ${doc.pages.length}…`); $('#ptx-info').textContent = ''; render(); } catch (e){ $('#ptx-err').textContent = e.message; } };
+    onAny(['ptx-pb','ptx-join'], () => pages.length && render());
+    $('#ptx-save').addEventListener('click', () => saveBlob(new Blob([$('#ptx-out').value], { type: 'text/plain' }), name + '.txt'));
+    pdfLoad(PDF_SAMPLE(2)).then(d => { if (!doc){ doc = d; run(); } });
+    wirePdfIn('ptx', (l, e) => { $('#ptx-err').textContent = e.join('\n'); if (l[0]){ doc = l[0].doc; name = l[0].name; run(); } });
+  }
+});
+
+/* ── Remove blank pages ─────────────────────────────────────── */
+/* A page is blank if nothing visible is drawn — no glyphs (invisible OCR
+   text doesn't count), strokes, non-white fills — and any images on it
+   are themselves near-white, like a scanned empty sheet. */
+async function imageInk(doc, st){ try { const c = await pdfImageCanvas(doc, st), k = Math.min(1, 300 / Math.max(c.width, c.height)), t = document.createElement('canvas'); t.width = Math.max(1, Math.round(c.width * k)); t.height = Math.max(1, Math.round(c.height * k)); const x = t.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, t.width, t.height); x.drawImage(c, 0, 0, t.width, t.height);
+  const d = x.getImageData(0, 0, t.width, t.height).data; let ink = 0; for (let i = 0; i < d.length; i += 4) if (lumaOf(d, i) < 200) ink++; return ink / (d.length / 4); } catch { return 1; } }
+async function pdfBlankScan(doc, { inkLimit = .004 } = {}){
+  const fonts = new Map(), out = [];
+  for (const page of doc.pages){ const r = await pdfPageScan(doc, page, { fonts }); let ink = 0;
+    for (const im of r.images) ink = Math.max(ink, await imageInk(doc, im.st));
+    const blank = !r.failed && r.inkText === 0 && r.paints === 0 && ink <= inkLimit;
+    out.push({ blank, text: r.inkText, paints: r.paints, images: r.images.length, ink }); }
+  return out;
+}
+tool({
+  id:'pdfblank', name:'Remove blank pages from PDF', group:'PDF',
+  blurb:'Find and drop the empty pages — including blank sheets in a scanned stack, judged by how much ink is on the scan. Review the picks before saving.',
+  html: `
+    ${pdfDropHtml('pbl', 'Drop a PDF here, or click to choose')}
+    <div class="row">${rng('pbl-s','Scan sensitivity',0,30,4,1,'‰ ink')}<span class="hint" id="pbl-info"></span></div>
+    <p id="pbl-err" class="err"></p>
+    <div id="pbl-list" class="pblist"></div>
+    <div class="row"><button class="act" id="pbl-go">Remove ticked pages &amp; download</button></div>`,
+  wire(){
+    let doc = null, name = 'sample', scan = [];
+    const list = () => { const lim = rv('pbl-s') / 1000; let n = 0;
+      $('#pbl-list').innerHTML = scan.map((s, i) => { const blank = s.text === 0 && s.paints === 0 && s.ink <= lim && !s.failed; if (blank) n++;
+        return `<label class="check pbl${blank ? ' on' : ''}"><input type="checkbox" data-i="${i}"${blank ? ' checked' : ''}> <b>${i + 1}</b> <small>${s.text ? 'text' : s.paints ? 'drawing' : s.images ? `scan · ${(s.ink * 1000).toFixed(1)}‰ ink` : 'empty'}</small></label>`; }).join('');
+      $('#pbl-info').textContent = `${n} of ${scan.length} pages look blank`; };
+    const run = async () => { $('#pbl-info').textContent = 'scanning…'; try { scan = await pdfBlankScan(doc); list(); } catch (e){ $('#pbl-err').textContent = e.message; } };
+    wireRng(['pbl-s'], list);
+    $('#pbl-list').addEventListener('change', e => e.target.closest('.pbl')?.classList.toggle('on', e.target.checked));
+    $('#pbl-go').addEventListener('click', () => { const drop = new Set($$('#pbl-list input:checked').map(i => +i.dataset.i)), keep = doc.pages.filter((_, i) => !drop.has(i));
+      if (!keep.length){ $('#pbl-err').textContent = 'That would remove every page.'; return; } pdfSave(pdfBuild(keep.map(page => ({ doc, page })), { info: { ...pdfInfo(doc), Producer: 'powertoy', ModDate: pdfDate() } }), name + '-no-blanks'); });
+    pdfLoad(textToPdf('Page one has words.\f\fPage three has words too.\f')).then(d => { if (!doc){ doc = d; run(); } });
+    wirePdfIn('pbl', (l, e) => { $('#pbl-err').textContent = e.join('\n'); if (l[0]){ doc = l[0].doc; name = l[0].name; run(); } });
+  }
+});
 
 /* ═══════════════════════ shell: nav, routing, search ═══════════════════════ */
 const GROUPS = ['Encode','Code','Convert','Design','Image','Time','Units','Math','Money','Ops','Crypto','Files','PDF','Media','Social','Text','Reference','Toys'];
