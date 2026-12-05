@@ -718,6 +718,1114 @@ t('nav: the Recent group updates without a reload', async () => {
   eq(D().querySelector('#navrecent button[data-tool]').dataset.tool, 'cron');
 });
 
+/* ---------- batch 1: code, text and network tools ---------- */
+t('html format: nests blocks, keeps short elements inline, minifies', async () => {
+  await go('htmlfmt'); set('#hf-in', '<div><p>Hi <b>x</b></p><br><ul><li>a</li></ul></div>');
+  eq(val('#hf-out'), '<div>\n  <p>\n    Hi\n    <b>x</b>\n  </p>\n  <br>\n  <ul>\n    <li>a</li>\n  </ul>\n</div>');
+  eq(W().minHtml('<p>\n  a   <!-- c -->\n</p>\n<pre>  x\n  y</pre>', false), '<p> a </p><pre>  x\n  y</pre>');
+});
+t('css format and minify keep strings and calc() intact', async () => {
+  eq(W().minCss('a , b > c { color : red ; background:url("a b.png") ; width: calc(100% - 2px) ; } /*! keep */'), 'a,b>c{color:red;background:url("a b.png");width:calc(100% - 2px)}/*! keep */');
+  eq(W().fmtCss('@media (max-width:1px){a{color:red}}', '  '), '@media (max-width:1px) {\n  a {\n    color: red;\n  }\n}');
+});
+t('xml format: pretty-prints and reports errors', async () => {
+  await go('xmlfmt'); set('#xf-in', '<a><b x="1">t</b><c/></a>');
+  eq(val('#xf-out'), '<a>\n  <b x="1">t</b>\n  <c/>\n</a>');
+  set('#xf-in', '<a><b></a>'); assert(txt('#xf-err').length > 5 && !val('#xf-out'), 'no error for mismatched tags');
+});
+t('json diff finds added, removed and changed paths', async () => {
+  const d = W().jsonDiff({ a:1, b:[1,2], c:{ d:true } }, { a:2, b:[1], c:{ d:true, e:null } });
+  eq(JSON.stringify(d.map(x => x.op + ' ' + x.path)), JSON.stringify(['changed $.a', 'removed $.b[1]', 'added $.c.e']));
+});
+t('json flatten round-trips', async () => {
+  const o = { u:{ n:'A', r:['x','y'] }, ok:true };
+  const f = W().jsonFlatten(o, '.', true);
+  eq(JSON.stringify(f), '{"u.n":"A","u.r[0]":"x","u.r[1]":"y","ok":true}');
+  eq(JSON.stringify(W().jsonUnflatten(f, '.')), JSON.stringify(o));
+  eq(JSON.stringify(W().jsonUnflatten({ 'a.0':1, 'a.1':2 }, '.')), '{"a":[1,2]}');
+});
+t('json schema: infers and validates', async () => {
+  const s = W().schemaInfer({ id:1, tags:['a'], when:'2026-01-02' });
+  eq(s.properties.id.type, 'integer'); eq(s.properties.when.format, 'date'); eq(s.properties.tags.items.type, 'string');
+  const sc = { type:'object', required:['id'], properties:{ id:{ type:'integer', minimum:1 }, e:{ $ref:'#/$defs/em' } }, additionalProperties:false, $defs:{ em:{ type:'string', format:'email' } } };
+  eq(W().schemaValidate({ id:3, e:'a@b.co' }, sc, sc).length, 0);
+  const errs = W().schemaValidate({ id:0, e:'nope', x:1 }, sc, sc).map(e => e.join(' '));
+  eq(errs.length, 3); inc(errs.join('|'), '$.id should be ≥ 1'); inc(errs.join('|'), '$.e is not a valid email'); inc(errs.join('|'), '$.x is not an allowed property');
+  eq(W().schemaValidate(5, { oneOf:[{ type:'integer' }, { minimum:0 }] }, {}).length, 1);
+});
+t('data → sql: types, quoting, NULLs and IN clauses', async () => {
+  await go('sqlgen'); $$('#sg-mode button')[0].click(); $('#sg-d').value = 'postgres'; set('#sg-in', 'id,name,score\n1,O\'Brien,2.5\n2,Ann,');
+  inc(val('#sg-out'), '"id" INTEGER'); inc(val('#sg-out'), '"score" NUMERIC'); inc(val('#sg-out'), "(1, 'O''Brien', 2.5)"); inc(val('#sg-out'), "(2, 'Ann', NULL)");
+  $$('#sg-mode button')[1].click(); set('#sg-in', 'b\na\nb\n3'); eq(val('#sg-out'), "IN ('b', 'a', '3')");
+});
+t('semver: compare, ranges and bumps', async () => {
+  const S = W();
+  eq(S.semverSatisfies('1.4.2', '^1.3.0'), true); eq(S.semverSatisfies('2.0.0', '^1.3.0'), false);
+  eq(S.semverSatisfies('0.2.5', '^0.2.3'), true); eq(S.semverSatisfies('0.3.0', '^0.2.3'), false);
+  eq(S.semverSatisfies('1.2.9', '~1.2'), true); eq(S.semverSatisfies('1.5.0', '1.2.3 - 1.4'), false); eq(S.semverSatisfies('2.7.1', '<1 || 2.x'), true);
+  eq(S.semverSatisfies('1.4.0-beta.1', '^1.3.0'), false); eq(S.semverSatisfies('1.4.0-beta.2', '>=1.4.0-beta.1'), true);
+  const v = S.semverParse('1.4.2-beta.3');
+  eq(S.semverBump(v, 'patch'), '1.4.2'); eq(S.semverBump(v, 'minor'), '1.5.0'); eq(S.semverBump(v, 'prerelease', 'beta'), '1.4.2-beta.4');
+  await go('semver'); set('#sv-list', '1.0.0-alpha.10\n1.0.0\n1.0.0-alpha.2\n1.0.0-rc.1\n1.0.0-alpha');
+  eq(val('#sv-sorted'), '1.0.0-alpha\n1.0.0-alpha.2\n1.0.0-alpha.10\n1.0.0-rc.1\n1.0.0');
+});
+t('gitignore merges sections without duplicate patterns', async () => {
+  await go('gitignore'); $$('#gi-pick input').forEach(i => { i.checked = ['Python','Logs & env'].includes(i.value); }); $('#gi-pick').dispatchEvent(new (W().Event)('change', { bubbles:true }));
+  inc(val('#gi-out'), '# ── Python ──'); inc(val('#gi-out'), '__pycache__/');
+  eq(val('#gi-out').split('\n').filter(l => l === '.env').length, 1);
+});
+t('commit message and branch name', async () => {
+  await go('commit'); $('#cm-type').value = 'feat'; set('#cm-scope', 'ui'); set('#cm-tk', 'PT-12'); chk('#cm-brk', true); set('#cm-foot', 'settings moved'); set('#cm-sub', 'Add dark mode.');
+  eq(val('#cm-out').split('\n')[0], 'feat(ui)!: add dark mode'); inc(val('#cm-out'), 'BREAKING CHANGE: settings moved'); inc(val('#cm-out'), 'Refs: PT-12');
+  eq(txt('#cm-br'), 'feat/pt-12-ui-add-dark-mode'); chk('#cm-brk', false);
+});
+t('github url parser derives raw and clone urls', async () => {
+  const r = W().ghParse('https://github.com/a/b/blob/main/src/x.js#L3-L9');
+  eq(r.kind, 'file'); eq(r.ref, 'main'); eq(r.path, 'src/x.js'); eq(r.lines, '3–9');
+  eq(W().ghParse('git@github.com:a/b.git').repo, 'b'); eq(W().ghParse('https://github.com/a/b/pull/7').number, '7');
+  await go('ghurl'); set('#gh-in', 'https://raw.githubusercontent.com/a/b/v1/README.md'); inc($('#gh-out').textContent, 'https://github.com/a/b/blob/v1/README.md');
+});
+t('regex escape and glob → regex', async () => {
+  eq(W().eval('reEscape')('a.b*(c)'), 'a\\.b\\*\\(c\\)');
+  const re = new (W().RegExp)(W().globToRe('src/**/*.{ts,tsx}'));
+  assert(re.test('src/a.ts') && re.test('src/x/y/B.tsx') && !re.test('src/a.js') && !re.test('lib/a.ts'), 'glob mismatch');
+});
+t('html → markdown handles nesting, code and tables', async () => {
+  const md = W().htmlToMd('<h2>T</h2><p>a <b>b</b> <a href="/u">l</a></p><ul><li>x<ul><li>y</li></ul></li></ul><pre><code class="language-js">1</code></pre><table><tr><th>k</th></tr><tr><td>v</td></tr></table>');
+  eq(md, '## T\n\na **b** [l](/u)\n\n- x\n  - y\n\n```js\n1\n```\n\n| k |\n| --- |\n| v |');
+  eq(W().htmlToText('<p>a</p><p>b<br>c</p><scr' + 'ipt>x</scr' + 'ipt>'), 'a\n\nb\nc');
+});
+t('markdown toc skips fences and dedupes anchors', async () => {
+  await go('mdtoc'); $('#mt-min').value = '2'; $('#mt-max').value = '3'; $('#mt-b').value = '-'; chk('#mt-links', true);
+  set('#mt-in', '# T\n## A b\n```\n## no\n```\n### C!\n## A b');
+  eq(val('#mt-out'), '- [A b](#a-b)\n  - [C!](#c)\n- [A b](#a-b-1)');
+});
+t('reference tables filter', async () => {
+  await go('httpheaders'); set('#hh-q', 'cors preflight'); inc(txt('#hh-n'), 'of'); inc($('#hh-body').textContent, 'Access-Control-Request-Method');
+  await go('gitref'); set('#gr-q', 'reflog'); inc($('#gr-body').textContent, 'git reflog');
+});
+t('extract emails and urls', async () => {
+  await go('extract'); $('#ex-k').value = 'email'; chk('#ex-u', true); chk('#ex-s', false); chk('#ex-l', true);
+  set('#ex-in', 'A@x.io b@y.org a@X.io'); eq(val('#ex-out'), 'a@x.io\nb@y.org');
+  $('#ex-k').value = 'url'; set('#ex-in', 'see https://a.b/c?d=1, and (http://e.f/g).'); eq(val('#ex-out'), 'https://a.b/c?d=1\nhttp://e.f/g');
+});
+t('redactor: Luhn-checked cards, emails, tokens', async () => {
+  await go('redact'); $('#rd-st').value = 'tag'; set('#rd-w', '');
+  set('#rd-in', 'x@y.com 4242 4242 4242 4242 1234 5678 9012 3456 AKIAIOSFODNN7EXAMPLE');
+  eq(val('#rd-out'), '[EMAIL] [CARD] 1234 5678 9012 3456 [SECRET]');
+});
+t('fancy text both ways', async () => {
+  const FANCY = W().eval('FANCY'), bold = FANCY[0][1]; eq([...'Ab1'].map(bold).join(''), '𝐀𝐛𝟏');
+  eq([...'h'].map(FANCY[1][1]).join(''), 'ℎ');
+  eq(W().fancyToPlain('𝐇𝐞𝐥𝐥𝐨 ⓦⓞⓡⓛⓓ ꜱᴍᴀʟʟ'), 'Hello world small');
+  eq(W().fancyToPlain('pɹoʍ'), 'word');
+});
+t('smart punctuation both ways', async () => {
+  eq(W().smartPunct(`"It's" -- 1-2...`, { quotes:true, dashes:true, ellipsis:true }), '“It’s” — 1–2…');
+  eq(W().eval('dumbPunct')('“It’s” — ok…'), `"It's" -- ok...`);
+});
+t('repetition finder catches doubled words', async () => {
+  await go('repeats'); set('#rp-in', 'ship the the release\nthe release notes'); inc(val('#rp-out'), 'line 1: “the the”'); inc(val('#rp-out'), '2×  “the release”');
+});
+t('ipv6: compress, expand, prefix range', async () => {
+  const h = W().ipv6Parse('2001:0db8:0000:0000:0000:ff00:0042:8329');
+  eq(W().ipv6Compress(h), '2001:db8::ff00:42:8329');
+  eq(W().ipv6Compress(W().ipv6Parse('::ffff:192.0.2.1')), '::ffff:c000:201');
+  eq(W().ipv6Parse('1::2::3'), null); eq(W().ipv6Parse('12345::'), null);
+  await go('ipv6'); set('#v6-in', 'fe80::1/64'); eq(txt('#v6-l'), 'fe80::ffff:ffff:ffff:ffff'); inc(txt('#v6-t'), 'link-local');
+});
+t('ip converter: integer, hex and kind', async () => {
+  await go('ipconv'); set('#ic-in', '3232235796'); eq(txt('#ic-d'), '192.168.1.20'); eq(txt('#ic-h'), '0xc0a80114'); inc(txt('#ic-k'), 'private');
+  eq(txt('#ic-r'), '20.1.168.192.in-addr.arpa');
+});
+t('ip range → minimal cidrs, and subnet split', async () => {
+  eq(W().rangeToCidrs(W().ipv4Any('10.0.0.5'), W().ipv4Any('10.0.0.20')).join(' '), '10.0.0.5/32 10.0.0.6/31 10.0.0.8/29 10.0.0.16/30 10.0.0.20/32');
+  eq(W().rangeToCidrs(0, 0xffffffff).join(), '0.0.0.0/0');
+  await go('iprange'); $$('#ir-mode button')[1].click(); set('#ir-c', '10.0.0.0/23'); set('#ir-p', '24');
+  eq(val('#ir-out').split('\n').length, 2); inc(val('#ir-out'), '10.0.1.0/24'); $$('#ir-mode button')[0].click();
+});
+t('url cleaner strips tracking, keeps real params', async () => {
+  await go('urlclean'); $$('#uc-mode button')[0].click(); chk('#uc-hash', false);
+  set('#uc-in', 'https://a.com/p?id=1&utm_source=x&fbclid=y#top'); eq(val('#uc-out'), 'https://a.com/p?id=1#top');
+  $$('#uc-mode button')[1].click(); set('#uc-base', 'https://a.com/'); set('#uc-src', 'news'); set('#uc-med', ''); set('#uc-cmp', 'q4 sale'); set('#uc-term', ''); set('#uc-cnt', '');
+  eq(val('#uc-out'), 'https://a.com/?utm_source=news&utm_campaign=q4+sale'); $$('#uc-mode button')[0].click();
+});
+t('text stats: sentences, paragraphs, reading time', async () => {
+  await go('stats'); set('#st-in', 'One. Two? Three!\n\nFour');
+  eq(txt('#st-sn'), '4'); eq(txt('#st-pg'), '2'); inc(txt('#st-rt'), 'sec');
+});
+t('web playground renders into its sandbox', async () => {
+  await go('playground'); set('#pg-h', '<p id="z">hi</p>'); set('#pg-j', 'console.log("ran", 1+1)'); $('#pg-run').click();
+  for (let i = 0; i < 40 && !txt('#pg-con').includes('ran 2'); i++) await wait(50);   // the iframe boots asynchronously
+  inc(txt('#pg-con'), 'ran 2');
+});
+t('code to image draws a canvas', async () => {
+  await go('codeimg'); set('#ci-in', 'const a = 1;'); assert($('#ci-cv').width > 200, 'canvas not drawn');
+  const toks = W().codeTokens('const x = "s"; // c', 'js').map(t => t[0]).filter(k => k !== 'x').join('');
+  eq(toks, 'kpsc');
+});
+
+/* ---------- batch 2: files & security ---------- */
+const putFiles = (sel, files) => { const dt = new (W().DataTransfer)(); files.forEach(f => dt.items.add(f)); const el = $(sel); el.files = dt.files; el.dispatchEvent(new (W().Event)('change', { bubbles:true })); };
+const mkFile = (parts, name, opts = {}) => new (W().File)(parts, name, opts);
+t('zip: build → list → read round-trip, unicode names, crc', async () => {
+  const r = await W().eval(`(async () => { const a = te.encode('abc'.repeat(200)), z = new Uint8Array(await (await zipBuild([{ name:'x/ü.txt', data:a }, { name:'e', data:new Uint8Array(0) }])).arrayBuffer());
+    const L = zipList(z), d = await zipRead(z, L[0]); return [L.map(e => e.name + ':' + e.method).join(), td.decode(d) === td.decode(a), crc32b(d) === L[0].crc]; })()`);
+  eq(r.join('|'), 'x/ü.txt:8,e:0|true|true');
+  eq(W().eval('crc32b(te.encode("123456789"))'), 0xCBF43926);
+});
+t('zip tool lists an archive dropped into it', async () => {
+  await go('zip'); $$('#zp-mode button')[1].click();
+  const blob = await W().eval(`zipBuild([{ name:'docs/readme.md', data:te.encode('# hi') }])`);
+  putFiles('#zo-file', [mkFile([blob], 'a.zip')]); await wait(150);
+  inc($('#zp-body').textContent, 'docs/readme.md'); inc(txt('#zp-sum'), '1 files'); $$('#zp-mode button')[0].click();
+});
+t('file encryption round-trips and rejects a wrong password', async () => {
+  const r = await W().eval(`(async () => { const e = new Uint8Array(await (await encryptFile(te.encode('top secret'), 'n.txt', 'pw')).arrayBuffer());
+    const d = await decryptFile(e, 'pw'); let w = ''; try { await decryptFile(e, 'x'); } catch (x){ w = x.message; } return [td.decode(e.subarray(0, 6)), d.name, td.decode(d.data), w]; })()`);
+  eq(r[0], 'PTENC1'); eq(r[1], 'n.txt'); eq(r[2], 'top secret'); inc(r[3], 'Wrong password');
+});
+t('ssh keygen emits OpenSSH formats with a SHA256 fingerprint', async () => {
+  const k = await W().eval(`sshKeygen('ecdsa', 'me@box')`);
+  assert(/^ecdsa-sha2-nistp256 AAAAE2VjZHNh\S+ me@box$/.test(k.pub), 'bad public key: ' + k.pub);
+  assert(k.priv.startsWith('-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEA'), 'bad private key header');
+  assert(/^SHA256:[A-Za-z0-9+/]{43}$/.test(k.fp), 'bad fingerprint ' + k.fp);
+});
+t('file type sniffing uses magic bytes, not names', async () => {
+  const s = a => W().eval(`sniffType(new Uint8Array(${JSON.stringify(a)}))`);
+  eq(s([0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A])[1], 'png'); eq(s([0x25,0x50,0x44,0x46,0x2D])[1], 'pdf'); eq(s([0x47,0x49,0x46,0x38,0x39,0x61])[1], 'gif');
+  eq(s([...'RIFF....WEBP'].map(c => c.charCodeAt(0)))[1], 'webp'); eq(s([0,0,0,0x18,...'ftypavif'].map(c => typeof c === 'string' ? c.charCodeAt(0) : c))[1], 'avif');
+  eq(s([...'{"a":1}'].map(c => c.charCodeAt(0)))[1], 'json');
+  const ti = W().eval(`textInfo(te.encode('a\\r\\nb\\r\\n'))`); inc(ti.ends, 'CRLF'); eq(ti.lines, 2);
+  assert(W().eval(`entropy(crypto.getRandomValues(new Uint8Array(65536)))`) > 7.9, 'random data should look random');
+});
+t('file inspector flags a renamed file', async () => {
+  await go('fileinfo'); putFiles('#fi-file', [mkFile([new Uint8Array([0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,0,0,0,0])], 'photo.jpg')]); await wait(200);
+  inc(txt('#fi-t'), 'PNG image'); inc(txt('#fi-x'), 'named .jpg but the content is PNG image');
+});
+t('file compare finds the first differing byte', async () => {
+  await go('filecmp'); putFiles('#fp-fa', [mkFile(['hello world'], 'a')]); putFiles('#fp-fb', [mkFile(['hello wOrld!'], 'b')]); await wait(200);
+  inc(txt('#fp-v'), 'different'); inc(txt('#fp-o'), 'offset 7'); inc(txt('#fp-n'), '1 within');
+});
+t('duplicate finder groups identical content', async () => {
+  await go('dupes'); putFiles('#dup-file', [mkFile(['same'], 'a.txt'), mkFile(['same'], 'b.txt'), mkFile(['diff'], 'c.txt'), mkFile(['other!'], 'd.txt')]); await wait(250);
+  inc(val('#dup-out'), '2 copies'); inc(val('#dup-out'), 'a.txt'); assert(!val('#dup-out').includes('c.txt'), 'c.txt is not a duplicate');
+});
+t('batch rename applies pattern, replace and collision suffixes', async () => {
+  await go('rename'); set('#rn-pat', '{name}-{n:2}.{ext}'); set('#rn-st', '1'); $('#rn-case').value = 'slug'; set('#rn-f', ' '); set('#rn-r', '_'); chk('#rn-re', false); $('#rn-sort').value = 'name';
+  putFiles('#rn-file', [mkFile(['x'], 'Photo B.JPG'), mkFile(['y'], 'Photo A.JPG')]); await wait(60);
+  eq([...$$('#rn-body tr td:last-child')].map(td => td.textContent).join(' '), 'photo-a-01.jpg photo-b-02.jpg');
+});
+t('folder analyzer totals sizes by type', async () => {
+  await go('folder'); putFiles('#fo-dir', [mkFile(['aaaa'], 'a.js'), mkFile(['bb'], 'b.js'), mkFile(['c'], 'c.css')]); await wait(60);
+  eq(txt('#fo-n'), '3'); eq(txt('#fo-s'), '7 B'); inc($('#fo-types').textContent, '.js'); inc($('#fo-types').textContent, '6 B · 2');
+});
+t('exif: parse GPS + camera, strip keeps only orientation', async () => {
+  const r = await W().eval(`(async () => {
+    const cv = document.createElement('canvas'); cv.width = 8; cv.height = 8;
+    const jpg = new Uint8Array(await (await new Promise(r => cv.toBlob(r, 'image/jpeg'))).arrayBuffer());
+    /* hand-built APP1: IFD0 { Make "Cam", Orientation 6, GPS → lat 10/1 0/1 0/1 N } */
+    const t = [0x49,0x49,0x2a,0,8,0,0,0, 3,0, 0x0f,1,2,0,4,0,0,0,0x43,0x61,0x6d,0, 0x12,1,3,0,1,0,0,0,6,0,0,0, 0x25,0x88,4,0,1,0,0,0,50,0,0,0, 0,0,0,0,
+      2,0, 1,0,2,0,2,0,0,0,0x4e,0,0,0, 2,0,5,0,3,0,0,0,80,0,0,0, 0,0,0,0, 10,0,0,0,1,0,0,0, 0,0,0,0,1,0,0,0, 0,0,0,0,1,0,0,0];
+    const body = [0x45,0x78,0x69,0x66,0,0,...t], seg = [0xff,0xe1,(body.length + 2) >> 8,(body.length + 2) & 255,...body];
+    const withExif = new Uint8Array([...jpg.subarray(0, 2), ...seg, ...jpg.subarray(2)]);
+    const s = metaScan(withExif), clean = metaStrip(withExif, true), s2 = metaScan(clean);
+    return [s.exif.Make, s.exif.Orientation, s.exif.gps.GPSLatitude[0], s2.blocks.length, s2.exif.Orientation, Object.keys(s2.exif).join()];
+  })()`);
+  eq(JSON.stringify(r), JSON.stringify(['Cam', 6, 10, 1, 6, 'Orientation']));
+});
+
+/* ---------- batch 3: design ---------- */
+t('border radius emits the shortest shorthand', async () => {
+  await go('radius'); chk('#br-link', false); chk('#br-ell', false); $('#br-u').value = 'px';
+  const setR = (id, v) => { $('#' + id).value = v; $('#' + id).dispatchEvent(new (W().Event)('input', { bubbles:true })); };
+  setR('br-tl', 10); setR('br-tr', 20); setR('br-br', 10); setR('br-bl', 20); eq(val('#br-out'), 'border-radius: 10px 20px;');
+  setR('br-tr', 10); setR('br-bl', 10); eq(val('#br-out'), 'border-radius: 10px;'); chk('#br-link', true);
+});
+t('clamp() is linear between the two viewports, in rem', async () => {
+  eq(W().clampCss(16, 32, 320, 1280), 'clamp(1rem, 0.6667rem + 1.6667vw, 2rem)');
+  await go('clamp'); set('#cl-a', '16'); set('#cl-b', '32'); set('#cl-v1', '320'); set('#cl-v2', '1280'); set('#cl-r', '16');
+  inc($('#cl-tb').textContent, '1280px32.0px'); inc($('#cl-tb').textContent, '320px16.0px');
+});
+t('px ↔ rem converts mixed units', async () => {
+  await go('pxrem'); set('#pr-r', '16'); set('#pr-p', '16'); set('#pr-in', '24px, 1.5rem, 12pt, 50%');
+  eq(val('#pr-out'), '1.5rem, 1.5rem, 1rem, 0.5rem');
+});
+t('type scale steps by the ratio', async () => {
+  await go('typescale'); set('#tsc-b', '16'); $('#tsc-r').value = '1.25'; set('#tsc-u', '2'); set('#tsc-d', '1'); chk('#tsc-rem', false);
+  eq(val('#tsc-out'), ':root {\n  --text-xl: 25px;\n  --text-lg: 20px;\n  --text-base: 16px;\n  --text-sm: 12.8px;\n}');
+});
+t('svg optimizer strips editor junk and rounds numbers', async () => {
+  const out = W().svgOptimize('<?xml version="1.0"?><!-- c --><svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" version="1.1" viewBox="0 0 10 10"><metadata>m</metadata><g inkscape:label="L"><circle id="c1" cx="5.00001" cy="5" r="4.56789" fill-opacity="1"/></g></svg>', { prec:2, ids:true, keepTitle:false, dims:false });
+  eq(out, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><g><circle cx="5" cy="5" r="4.57"/></g></svg>');
+  const kept = W().svgOptimize('<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g"/></defs><rect fill="url(#g)"/></svg>', { prec:2, ids:true });
+  inc(kept, 'id="g"');
+});
+t('svg size reads width/height or the viewBox', async () => {
+  eq(W().svgSize('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32"/>').join('x'), '64x32');
+  eq(W().svgSize('<svg xmlns="http://www.w3.org/2000/svg" width="100" viewBox="0 0 50 25"/>').join('x'), '100x50');
+});
+t('svg → png renders at 2×', async () => {
+  await go('svg2png'); $('#sp2-s').value = '2'; set('#sp2-in', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"><rect width="30" height="20" fill="red"/></svg>'); await wait(150);
+  eq(txt('#sp2-info'), '60 × 40 px');
+  const px = W().eval(`[...document.getElementById('sp2-cv').getContext('2d').getImageData(30, 20, 1, 1).data].join()`); eq(px, '255,0,0,255');
+});
+t('colour-blindness simulation follows Machado and flags confusable pairs', async () => {
+  eq(W().cvdPixel(255, 255, 255, 'deuteranopia').join(), '255,255,255');
+  const [r, g] = [W().cvdPixel(214, 39, 40, 'deuteranopia'), W().cvdPixel(44, 160, 44, 'deuteranopia')];
+  assert(Math.abs(r[0] - g[0]) < 60 && Math.abs(r[1] - g[1]) < 60, 'red/green should converge for deuteranopia');
+  await go('cblind'); set('#cb-p', '#d62728 #2ca02c'); inc(txt('#cb-warn'), 'look alike');
+  set('#cb-p', '#000000 #ffffff'); inc(txt('#cb-warn'), 'No pair');
+});
+t('blob path is closed and deterministic per seed', async () => {
+  const a = W().blobPath(6, .5, 42, 200), b = W().blobPath(6, .5, 42, 200);
+  eq(a, b); assert(/^M[\d.]+,[\d.]+(C[\d., ]+){6}Z$/.test(a), 'not a closed 6-curve path');
+});
+t('css patterns produce gradients', async () => {
+  inc(W().cssPattern('checks', '#000', '#fff', 20, 2).bg, 'conic-gradient');
+  await go('pattern'); $('#pt-k').value = 'dots'; $('#pt-k').dispatchEvent(new (W().Event)('change')); inc(val('#pt-out'), 'radial-gradient');
+});
+t('neumorphism derives light and dark shadows', async () => {
+  await go('neumorph'); $('#nm-c').value = '#808080'; $('#nm-c').dispatchEvent(new (W().Event)('input'));
+  const css = val('#nm-out'); inc(css, 'box-shadow'); assert(/#[0-9a-f]{6}, -\d+px -\d+px \d+px #[0-9a-f]{6}/.test(css), 'two shadows expected');
+});
+t('css button reports contrast', async () => {
+  await go('cssbtn'); $('#bt-st').value = 'solid'; $('#bt-bg').value = '#000000'; $('#bt-fg').value = '#ffffff'; $('#bt-fg').dispatchEvent(new (W().Event)('input'));
+  inc(txt('#bt-cr'), '21.00:1'); inc(txt('#bt-cr'), 'AAA');
+});
+t('css grid lays out fixed columns', async () => {
+  await go('cssgrid'); $('#cg-m').value = 'fixed'; set('#cg-c', '4'); set('#cg-r', '2'); set('#cg-t', '');
+  inc(val('#cg-out'), 'repeat(4, minmax(0, 1fr))'); eq($$('#cg-pv .cg-cell').length, 8);
+});
+t('spacing tokens double the base unit', async () => {
+  await go('spacing'); set('#spc-b', '8'); $('#spc-m').value = 'dbl'; $('#spc-o').value = 'css'; $('#spc-o').dispatchEvent(new (W().Event)('change'));
+  inc(val('#spc-out'), '--space-3: 2rem; /* 32px */');
+});
+t('glass, text shadow, brutal, mesh and noise produce CSS', async () => {
+  await go('glass'); inc(val('#gl-out'), '-webkit-backdrop-filter: blur(');
+  await go('textshadow'); $('#ts-p').value = 'glow'; $('#ts-p').dispatchEvent(new (W().Event)('change')); eq((val('#ts-out').match(/0 0 \d+px/g) || []).length, 3);
+  await go('brutal'); inc(val('#nb-out'), 'box-shadow: 6px 6px 0');
+  await go('mesh'); eq((val('#mg-out').match(/radial-gradient/g) || []).length, 4);
+  await go('noise'); inc(val('#nz-out'), 'feTurbulence');
+});
+t('font stacks and font inspector errors', async () => {
+  await go('fontstack'); eq($$('#fs-list .fstack').length, 15);
+  let e = ''; try { await W().fontParse(new (W().Uint8Array)([1, 2, 3, 4, 5, 6, 7, 8])); } catch (x){ e = x.message; } inc(e, 'Not a TTF');
+});
+
+/* ---------- batch 4: money & maths ---------- */
+const setF = (id, v) => set('#' + id, String(v));
+const outV = id => txt('#' + id);
+t('percentage answers all six questions', async () => {
+  await go('percent'); setF('pc-a1', 15); setF('pc-b1', 80); eq(txt('#pc-r1'), '12');
+  setF('pc-a3', 80); setF('pc-b3', 60); eq(txt('#pc-r3'), '-25%'); eq(txt('#pc-r6'), '600');
+});
+t('loan payment matches the annuity formula and extra payments save interest', async () => {
+  await go('loan'); setF('loan-p', 25000); setF('loan-r', 7.5); setF('loan-y', 5); setF('loan-x', 0);
+  eq(outV('loan-o-pay'), '500.95'); eq(outV('loan-o-int'), '5,056.92'); eq($$('#loan-tbl tbody tr').length, 5);
+  setF('loan-x', 100); inc(outV('loan-o-save'), 'payments sooner'); eq(W().eval('pmt(0, 10, 1000)'), 100);
+});
+t('mortgage adds tax, insurance and HOA to P&I', async () => {
+  await go('mortgage'); setF('mortgage-price', 400000); setF('mortgage-down', 20); setF('mortgage-r', 6.5); setF('mortgage-y', 30); setF('mortgage-tax', 1.1); setF('mortgage-ins', 1500); setF('mortgage-hoa', 0);
+  eq(outV('mortgage-o-loan'), '320,000.00'); eq(outV('mortgage-o-pi'), '2,022.62'); eq(outV('mortgage-o-mo'), '2,514.28');
+});
+t('compound interest, CAGR, SIP and rule of 72', async () => {
+  await go('compound'); setF('compound-p', 1000); setF('compound-r', 10); setF('compound-y', 1); setF('compound-c', 0); set('#compound-f', '1');
+  eq(outV('compound-o-bal'), '1,100.00'); eq(outV('compound-o-apy'), '10.000%');
+  set('#compound-f', '12'); eq(outV('compound-o-apy'), '10.471%');
+  await go('cagr'); setF('cagr-a', 100); setF('cagr-b', 200); setF('cagr-y', 2); eq(outV('cagr-o-cagr'), '41.421%');
+  await go('sip'); setF('sip-m', 100); setF('sip-r', 0); setF('sip-y', 2); setF('sip-s', 0); eq(outV('sip-o-val'), '2,400.00');
+  await go('rule72'); setF('rule72-r', 8); eq(outV('rule72-o-r72'), '9.00 years'); eq(outV('rule72-o-ex2'), '9.01 years');
+});
+t('discount, tip, VAT, margin and break-even', async () => {
+  await go('discount'); setF('discount-p', 100); setF('discount-d', 20); setF('discount-e', 10); setF('discount-t', 0); eq(outV('discount-o-fin'), '72.00'); eq(outV('discount-o-eff'), '28.00%');
+  await go('tip'); setF('tip-b', 100); setF('tip-t', 20); setF('tip-x', 0); setF('tip-n', 3); set('#tip-rd', '0'); eq(outV('tip-o-pp'), '40.00');
+  set('#tip-rd', '5'); eq(outV('tip-o-pp'), '40.00'); setF('tip-n', 7); eq(outV('tip-o-pp'), '20.00');
+  await go('vat'); setF('vat-a', 120); setF('vat-r', 20); set('#vat-m', 'gross'); eq(outV('vat-o-net'), '100.00'); eq(outV('vat-o-tax'), '20.00');
+  await go('margin'); setF('margin-c', 40); setF('margin-p', 100); eq(outV('margin-o-mg'), '60.00%'); eq(outV('margin-o-mk'), '150.00%'); setF('margin-tm', 50); eq(outV('margin-o-pm'), '80.00');
+  await go('breakeven'); setF('breakeven-f', 12000); setF('breakeven-p', 50); setF('breakeven-v', 30); setF('breakeven-t', 0); eq(outV('breakeven-o-u'), '600 units');
+});
+t('unit price compares across units', async () => {
+  await go('unitprice'); set('#upr-in', 'A, 3, 500 g\nB, 5, 2 lb\nC, 2, 1 l');
+  const first = $$('#upr-out table')[0].querySelector('tbody tr td').textContent; eq(first, 'B'); eq($$('#upr-out table').length, 2);
+});
+t('ad metrics, commission tiers and salary', async () => {
+  const m = W().adMetrics({ spend:100, imp:10000, clicks:200, conv:10, rev:400 }); eq(m.ctr, 2); eq(m.cpc, .5); eq(m.cpm, 10); eq(m.cpa, 10); eq(m.roas, 4);
+  await go('commission'); set('#cms-s', '42000'); set('#cms-b', '0'); set('#cms-t', '10000: 5\n25000: 8\nabove: 12'); eq(txt('#cms-c'), '3,740.00');
+  set('#cms-t', '10'); eq(txt('#cms-c'), '4,200.00');
+  await go('salary'); setF('salary-a', 52000); set('#salary-per', 'year'); setF('salary-h', 40); setF('salary-d', 5); setF('salary-w', 52); eq(outV('salary-o-hour'), '25.00'); eq(outV('salary-o-week'), '1,000.00');
+});
+t('fractions are exact, with repeating decimals', async () => {
+  eq(W().fracEval('1/2 + 3 1/4 * 2/3').join('/'), '8/3');
+  eq(W().fracDecimal(W().fracEval('1/7')), '0.(142857)'); eq(W().fracEval('0.1(6)').join('/'), '1/6');
+  await go('fraction'); set('#fr-in', '7/3'); eq(txt('#fr-m'), '2 1/3'); set('#fr-in', '1/0'); inc(txt('#fr-err'), 'division by zero');
+});
+t('quadratic solves real and complex roots', async () => {
+  await go('quadratic'); setF('quadratic-a', 1); setF('quadratic-b', -3); setF('quadratic-c', 2); eq(outV('quadratic-o-x'), '1, 2'); eq(outV('quadratic-o-f'), '(x − 1)(x − 2)');
+  setF('quadratic-c', 5); setF('quadratic-b', 2); eq(outV('quadratic-o-x'), '-1 ± 2i');
+});
+t('statistics match known values', async () => {
+  await go('statistics'); set('#sx-in', '2 4 4 4 5 5 7 9'); eq(txt('#sx-mean'), '5'); eq(txt('#sx-sdP'), '2'); eq(txt('#sx-mode'), '4'); eq(txt('#sx-median'), '4.5');
+  set('#sx-p', '25'); eq(txt('#sx-pp'), 'P25 = 4');
+  await go('average'); set('#av-in', '90 4\n80 1'); eq(txt('#av-w'), '88'); eq(txt('#av-a'), '85');
+});
+t('gcd/lcm, primes and combinatorics are exact', async () => {
+  await go('gcdlcm'); set('#gcl-in', '84, 126, 210'); eq(txt('#gcl-g'), '42'); eq(txt('#gcl-l'), '1260');
+  eq(W().sieve(90, 110).join(), '97,101,103,107,109'); eq(W().isPrimeBig(2n ** 61n - 1n), true); eq(W().isPrimeBig(561n), false);
+  await go('primes'); setF('pm-k', 1000); eq(txt('#pm-nth'), '7919');
+  await go('combin'); setF('combin-n', 52); setF('combin-k', 5); eq(outV('combin-o-c'), '2598960'); eq(outV('combin-o-p'), '311875200');
+});
+t('random numbers respect range and uniqueness', async () => {
+  await go('randnum'); set('#rnn-a', '1'); set('#rnn-b', '10'); set('#rnn-n', '10'); set('#rnn-d', '0'); chk('#rnn-u', true); click('#rnn-go');
+  eq(val('#rnn-out').split(', ').map(Number).sort((a, b) => a - b).join(), '1,2,3,4,5,6,7,8,9,10');
+  set('#rnn-n', '11'); click('#rnn-go'); inc(txt('#rnn-err'), 'Only 10');
+});
+
+/* ---------- batch 5: time, health, barcodes ---------- */
+t('durations parse in every common shape', async () => {
+  const p = s => W().eval(`parseDur(${JSON.stringify(s)})`);
+  eq(p('25m'), 1500000); eq(p('1h30m'), 5400000); eq(p('90s'), 90000); eq(p('1:30'), 90000); eq(p('1:00:00'), 3600000); eq(p('5'), 300000); assert(isNaN(p('soon')), 'garbage should be NaN');
+  eq(W().eval('fmtClock(3723450)'), '1:02:03.45'); eq(W().eval('fmtClock(65000, false)'), '01:05');
+});
+t('world clock shows each zone and flags unknown ones', async () => {
+  eq(W().zoneOffsetMin('UTC'), 0); eq(W().zoneOffsetMin('Asia/Kolkata'), 330);
+  await go('worldclock'); set('#wc-z', 'UTC\nAsia/Kolkata\nMars/Olympus'); eq($$('#wc-out .clock').length, 3); inc(txt('#wc-out .clock.bad'), 'unknown zone');
+});
+t('stopwatch runs, laps and resets', async () => {
+  await go('stopwatch'); click('#sw-go'); await wait(120); click('#sw-lap'); await wait(60); click('#sw-go');
+  assert(txt('#sw-t') !== '00:00.00', 'stopwatch did not advance'); eq($$('#sw-laps tbody tr').length, 1);
+  click('#sw-rst'); eq(txt('#sw-t'), '00:00.00'); eq($$('#sw-laps tbody tr').length, 0);
+});
+t('countdown timer and pomodoro set their clocks', async () => {
+  await go('timer'); set('#tmr-in', '1h30m'); eq(txt('#tmr-t'), '1:30:00'); $('#tmr-pre [data-p="25m"]').click(); eq(txt('#tmr-t'), '25:00');
+  await go('pomodoro'); set('#pom-f', '50'); click('#pom-rst'); eq(txt('#pom-t'), '50:00'); click('#pom-skip'); eq(txt('#pom-ph'), 'Short break');
+});
+t('working days skip weekends and holidays', async () => {
+  const D = (y, m, d) => new (W().Date)(y, m - 1, d);
+  eq(W().workdays(D(2026, 12, 1), D(2026, 12, 31), [1,2,3,4,5], new (W().Set)()).count, 23);
+  eq(W().workdays(D(2026, 12, 1), D(2026, 12, 31), [1,2,3,4,5], new (W().Set)(['2026-12-25'])).count, 22);
+  eq(W().eval("ymd(addWorkdays(new Date(2026, 11, 4), 1, [1,2,3,4,5], new Set()))"), '2026-12-07');
+  await go('workdays'); set('#wd-a', '2026-12-01'); set('#wd-b', '2026-12-31'); set('#wd-h', '2026-12-25\n2026-12-26'); eq(txt('#wd-c'), '22'); eq(txt('#wd-hol'), '1');
+});
+t('age counts calendar years, months and days', async () => {
+  const cd = (a, b) => { const c = W().calDiff(new (W().Date)(...a), new (W().Date)(...b)); return `${c.y}/${c.m}/${c.d}`; };
+  eq(cd([2000, 0, 31], [2000, 2, 1]), '0/1/1'); eq(cd([2000, 0, 15], [2000, 1, 14]), '0/0/30'); eq(cd([1999, 1, 28], [2000, 1, 29]), '1/0/1'); eq(cd([2000, 1, 29], [2001, 1, 28]), '0/11/30');
+  await go('age'); set('#ag-b', '1990-06-15'); set('#ag-at', '2026-12-03'); eq(txt('#ag-age'), '36 years, 5 months, 18 days'); eq(txt('#ag-dow'), 'Friday');
+  inc(txt('#ag-next'), 'turning 37');
+});
+t('countdown to a date', async () => {
+  await go('countdown'); const y = new Date().getFullYear() + 2; set('#cdn-at', `${y}-01-01T00:00`); inc(txt('#cdn-big'), 'is in'); assert(+txt('#cdn-d').replace(/,/g, '') > 365, 'should be over a year away');
+});
+t('BMI, calories, pace and electricity', async () => {
+  await go('bmi'); set('#bmi-u', 'm'); setF('bmi-h', 180); setF('bmi-w', 81); eq(outV('bmi-o-bmi'), '25.0'); eq(outV('bmi-o-cat'), 'Overweight');
+  set('#bmi-u', 'i'); setF('bmi-h', 70); setF('bmi-w', 150); eq(outV('bmi-o-bmi'), '21.5');
+  await go('calories'); set('#calories-s', 'm'); setF('calories-age', 30); setF('calories-h', 180); setF('calories-w', 80); setF('calories-bf', ''); set('#calories-a', '1.2'); eq(outV('calories-o-bmr'), '1,780 kcal/day'); eq(outV('calories-o-tdee'), '2,136 kcal/day');
+  await go('pace'); setF('pace-d', 10); set('#pace-u', 'km'); set('#pace-t', '0:50:00'); eq(outV('pace-o-pk'), '5:00 /km'); eq(outV('pace-o-pm'), '8:03 /mi'); inc(outV('pace-o-kmh'), '12.00 km/h');
+  await go('power'); setF('power-w', 1000); setF('power-h', 2); setF('power-sb', 0); setF('power-p', 0.25); setF('power-n', 1); eq(outV('power-o-kwh'), '2.000 kWh'); eq(outV('power-o-d'), '0.50'); eq(outV('power-o-y'), '182.63');
+});
+t('data sizes and screen density', async () => {
+  await go('bytes'); set('#by-v', '1'); set('#by-u', 'TB'); set('#by-bw', '100'); set('#by-bu', 'Mbit'); eq(txt('#by-bin'), '931.3 GiB'); eq(txt('#by-t'), '22 h 13 m 20 s');
+  await go('ppi'); setF('ppi-w', 1920); setF('ppi-h', 1080); setF('ppi-d', 24); setF('ppi-dpi', 300); inc(outV('ppi-o-ppi'), '91.8 PPI'); eq(outV('ppi-o-ar'), '16:9'); inc(outV('ppi-o-print'), '6.40 × 3.60 in');
+});
+t('barcodes: check digits and module counts', async () => {
+  eq(W().eval("eanCheck('590123412345')"), '7'); eq(W().eval("eanCheck('03600029145')"), '2');
+  const e13 = W().ean('590123412345', 'ean13').widths; eq([...e13].reduce((a, c) => a + +c, 0), 95);
+  eq([...W().ean('9638507', 'ean8').widths].reduce((a, c) => a + +c, 0), 67);
+  const c = W().code128('12345678'); eq(c.length, (1 + 4 + 1) * 6 + 7);   // start C, four digit pairs, check, stop
+  let e = ''; try { W().ean('5901234123450', 'ean13'); } catch (x){ e = x.message; } inc(e, 'check digit should be 7');
+  await go('barcode'); set('#bc-k', 'c39'); set('#bc-in', 'abc-1'); assert($('#bc-pv svg'), 'no svg'); set('#bc-in', 'a_b'); inc(txt('#bc-err'), "can't encode");
+});
+t('scanner and random colours', async () => {
+  await go('scan'); if (!('BarcodeDetector' in W())) inc(txt('#scn-err'), 'no built-in barcode detector');
+  await go('randcolor'); set('#rc-n', '12'); set('#rc-m', 'pastel'); eq($$('#rc-sw button').length, 12); assert(val('#rc-out').split(' ').every(c => /^#[0-9a-f]{6}$/.test(c)), 'bad hex');
+  eq(W().eval('hslHex(0, 100, 50)'), '#ff0000'); eq(W().eval('hslHex(120, 100, 25)'), '#008000');
+});
+
+/* ---------- batch 6: business documents ---------- */
+t('document totals round per line and apply discount before tax', async () => {
+  const r = W().eval(`JSON.stringify(docTotals([{ q:3, p:0.335 }, { q:1, p:10 }], { taxPct:10, discPct:10, shipping:5, paid:4, dec:2 }))`);
+  const o = JSON.parse(r); eq(o.lines.join(), '1.01,10'); eq(o.sub, 11.01); eq(o.disc, 1.1); eq(o.tax, .99); eq(o.total, 15.9); eq(o.due, 11.9);
+});
+t('invoice renders items, totals and switches document types', async () => {
+  await go('invoice'); set('#inv-items', JSON.stringify([{ d:'Widget', q:2, p:50 }, { d:'Gadget', q:1, p:100 }])); set('#inv-tax', '10'); set('#inv-disc', '0'); set('#inv-shipc', '0'); set('#inv-paid', '0'); set('#inv-cur', 'USD');
+  eq($$('#inv-rows tr').length, 2); inc(txt('#inv-paper .pp-tot'), '$220.00'); inc(txt('#inv-paper h1'), 'Invoice');
+  set('#inv-t', 'credit'); inc(txt('#inv-paper .pp-tot'), '−$220.00'); inc(txt('#inv-paper'), 'Credit to'); assert(val('#inv-no').startsWith('CN-'), 'number prefix should follow type');
+  set('#inv-t', 'packing'); assert(!$('#inv-paper .pp-tot'), 'packing slip shows no prices'); inc(txt('#inv-paper .pp-count'), '3 items');
+  set('#inv-t', 'receipt'); inc(txt('#inv-paper .pp-stamp'), 'PAID');
+  set('#inv-t', 'invoice'); set('#inv-cur', 'JPY'); inc(txt('#inv-paper .pp-tot'), '¥220'); set('#inv-cur', 'USD');
+});
+t('invoice line editor adds, edits and removes rows', async () => {
+  await go('invoice'); set('#inv-items', JSON.stringify([{ d:'A', q:1, p:10 }])); click('#inv-add'); eq($$('#inv-rows tr').length, 2);
+  const row = $$('#inv-rows tr')[1]; const d = row.querySelector('[data-k="d"]'), p = row.querySelector('[data-k="p"]');
+  d.value = 'B'; d.dispatchEvent(new (W().Event)('input', { bubbles:true })); p.value = '5'; p.dispatchEvent(new (W().Event)('input', { bubbles:true }));
+  eq(JSON.parse(val('#inv-items'))[1].d, 'B'); inc(txt('#inv-paper .pp-items'), 'B');
+  row.querySelector('.del').click(); eq($$('#inv-rows tr').length, 1); eq(JSON.parse(val('#inv-items')).length, 1);
+  set('#inv-no', 'INV-0099'); click('#inv-next'); eq(val('#inv-no'), 'INV-0100');
+});
+t('printing clones the paper to a top-level container', async () => {
+  await go('invoice'); const orig = W().print; W().print = () => { assert(D().querySelector('#print-root .paper'), 'no print root'); };
+  try { click('#inv-print'); } finally { W().print = orig; }
+  await wait(1100); assert(!D().querySelector('#print-root'), 'print root should be removed'); assert(!D().body.classList.contains('print-paper'), 'class should be removed');
+});
+
+/* ---------- batch 7: images ---------- */
+const mkCanvas = (w, h, fill) => { const c = D().createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); if (fill){ x.fillStyle = fill; x.fillRect(0, 0, w, h); } return c; };
+const px = (c, x, y) => [...c.getContext('2d').getImageData(x, y, 1, 1).data].join();
+t('pixel adjustments: invert, grayscale, brightness', async () => {
+  const run = (rgb, a) => { const d = new (W().Uint8ClampedArray)([...rgb, 255]); W().adjustPixels(d, 1, 1, { ...W().eval('ADJ_DEFAULT'), ...a }); return [...d.slice(0, 3)].join(); };
+  eq(run([10, 100, 200], { inv:100 }), '245,155,55'); eq(run([255, 0, 0], { gray:100 }), '54,54,54'); eq(run([100, 100, 100], { b:20 }), '151,151,151');
+  eq(run([100, 150, 200], {}), '100,150,200');
+  const c = mkCanvas(20, 20, '#808080'), x = c.getContext('2d'), id = x.getImageData(0, 0, 20, 20); W().boxBlur(id.data, 20, 20, 3); eq([...id.data.slice(0, 4)].join(), '128,128,128,255');
+});
+t('transform: quarter turns swap size, flips mirror pixels, straighten crops', async () => {
+  const c = mkCanvas(40, 20, '#fff'); c.getContext('2d').fillStyle = '#f00'; c.getContext('2d').fillRect(0, 0, 10, 10);
+  const r = W().transformImage(c, { quarter:1 }); eq(`${r.width}x${r.height}`, '20x40'); eq(px(r, 15, 5), '255,0,0,255');
+  const f = W().transformImage(c, { fh:true }); eq(px(f, 35, 5), '255,0,0,255'); eq(px(f, 5, 5), '255,255,255,255');
+  const s = W().transformImage(c, { angle:10 }); assert(s.width < 40 && s.height < 20 && Math.abs(s.width / s.height - 2) < .1, 'straighten keeps aspect and shrinks');
+});
+t('crop tool keeps a locked ratio', async () => {
+  await go('imgcrop'); set('#icr-r', '1'); await wait(40); eq(val('#icr-w'), val('#icr-h')); set('#icr-r', '1.7778'); await wait(40); eq(Math.round(+val('#icr-w') / +val('#icr-h') * 100), 178);
+  click('#icr-rr'); await wait(40); eq($('#icr-cv').width, 420);
+});
+t('beautifier, watermark and meme draw onto the canvas', async () => {
+  const s = mkCanvas(100, 50, '#00f'), b = W().beautify(s, { frame:'mac', bg:'ocean', pad:10, radius:10, shadow:0, color:'#fff' });
+  eq(`${b.width}x${b.height}`, `${100 + 20}x${50 + 3 + 20}`); const p0 = px(b, 1, 1).split(',').map(Number); assert(p0[0] < 45 && p0[1] > 135 && p0[2] > 165, 'ocean gradient corner: ' + p0);
+  const w = mkCanvas(200, 100, '#000'), x = w.getContext('2d'); W().drawWatermark(x, 200, 100, { text:'HELLO', color:'#ffffff', pos:'m-c', size:20, op:100, rot:0, bold:true, stroke:false });
+  const d = x.getImageData(0, 0, 200, 100).data; let lit = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200) lit++; assert(lit > 200, 'watermark text should light pixels');
+  await go('meme'); set('#mme-a', 'TOP'); set('#mme-b', ''); assert($('#mme-cv').width > 0, 'meme canvas');
+});
+t('image diff counts changed pixels', async () => {
+  const a = mkCanvas(10, 10, '#fff'), b = mkCanvas(10, 10, '#fff'); b.getContext('2d').fillStyle = '#000'; b.getContext('2d').fillRect(0, 0, 2, 5);
+  const d = W().imageDiff(a, b, 16); eq(d.count, 10); eq(d.pct, 10);
+  await go('imgcompare'); inc(txt('#cmp-info'), 'pixels differ');
+});
+t('combine lays out rows, columns and grids', async () => {
+  const L = [mkCanvas(100, 50, '#f00'), mkCanvas(200, 100, '#0f0'), mkCanvas(50, 50, '#00f')];
+  const r = W().combineImages(L, { layout:'row', gap:10, pad:5, fit:true }); eq(`${r.canvas.width}x${r.canvas.height}`, `${5 + 100 + 10 + 100 + 10 + 50 + 5}x60`);
+  const c = W().combineImages(L, { layout:'col', gap:0, pad:0, fit:false }); eq(`${c.canvas.width}x${c.canvas.height}`, '200x200');
+  const g = W().combineImages([...L, ...L], { layout:'grid', cols:3, gap:0, pad:0, fit:false }); eq(`${g.canvas.width}x${g.canvas.height}`, '600x200');
+  await go('combine'); inc(val('#cb2-css'), 'background-position');
+});
+t('split, placeholder and pixelate', async () => {
+  const tiles = W().splitTiles(mkCanvas(100, 90, '#fff'), 3, 3); eq(tiles.length, 9); eq(tiles.reduce((a, t) => a + t.canvas.width, 0), 300); eq(tiles[8].canvas.height, 30);
+  const svg = W().placeholderSvg(300, 200, '#ccc', '#333', '300 × 200'); inc(svg, 'width="300"'); inc(svg, '300 × 200');
+  await go('placeholder'); set('#phd-w', '640'); set('#phd-h', '360'); inc(decodeURIComponent(val('#phd-uri')), '640 × 360');
+  const c = mkCanvas(4, 4, '#000'), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 2, 4); W().pixelateRect(x, 0, 0, 4, 4, 4); eq(px(c, 0, 0), '128,128,128,255');
+});
+t('pixel art: median cut is exact for few colours, quantize maps to nearest', async () => {
+  const d = new (W().Uint8ClampedArray)([255,0,0,255, 255,0,0,255, 0,0,255,255, 0,255,0,255]);
+  eq(W().medianCutPalette(d, 8).map(p => p.join('.')).sort().join(), '0.0.255,0.255.0,255.0.0');
+  const pal = [[0, 0, 0], [255, 255, 255]], q = W().quantize(new (W().Uint8ClampedArray)([10,10,10,255, 240,240,240,255]), 2, 1, pal, false); eq([...q].join(), '0,1');
+  await go('pixelart'); inc(txt('#pa-info'), 'colours');
+});
+t('GIF encoder writes a valid, lossless animated GIF', async () => {
+  const fr = ['#ff0000', '#00ff00'].map(c => mkCanvas(16, 8, c).getContext('2d').getImageData(0, 0, 16, 8).data);
+  const g = W().gifEncode(fr, 16, 8, { delay:200 }); eq(String.fromCharCode(...g.slice(0, 6)), 'GIF89a'); eq(g[g.length - 1], 0x3b);
+  if ('ImageDecoder' in W()){
+    const dec = new (W().ImageDecoder)({ data:g, type:'image/gif' }); await dec.tracks.ready; eq(dec.tracks.selectedTrack.frameCount, 2);
+    const { image } = await dec.decode({ frameIndex:1 }); const c = mkCanvas(16, 8); c.getContext('2d').drawImage(image, 0, 0); eq(px(c, 3, 3), '0,255,0,255'); eq(image.duration, 200000);
+  }
+  await go('gifmaker'); inc(txt('#gf-info'), 'frames'); assert($('#gf-img').src.startsWith('blob:'), 'gif preview');
+});
+t('app icons render at their exact sizes', async () => {
+  const s = mkCanvas(64, 32, '#f00'); eq(W().iconCanvas(s, 180, {}).width, 180);
+  const m = W().iconCanvas(s, 100, { mask:true }); eq(px(m, 2, 2), '255,255,255,255');
+  await go('appicons'); eq($$('#ai-pv canvas').length, 4); inc(val('#ai-man'), 'maskable');
+});
+t('filters, redact and watermark tools wire up', async () => {
+  await go('imgfilter'); set('#if-pre', 'noir'); eq(val('#if-gray'), '100'); click('#if-reset'); eq(val('#if-gray'), '0');
+  await go('imgredact'); const cv = $('#rdc-cv'), r = cv.getBoundingClientRect(), ev = (type, x, y) => cv.dispatchEvent(new (W().PointerEvent)(type, { clientX:r.left + x, clientY:r.top + y, pointerId:1, bubbles:true }));
+  ev('pointerdown', 10, 10); ev('pointermove', 80, 60); ev('pointerup', 80, 60); inc(txt('#rdc-n'), '1 region'); click('#rdc-u'); eq(txt('#rdc-n'), '');
+  await go('watermark'); set('#wm-p', 'b-r'); set('#wm-t', 'test'); assert($('#wm-cv').width > 0, 'watermark canvas');
+});
+
+/* ---------- batch 8: PDF ---------- */
+/* A hand-built PDF 1.5: catalog, page tree and pages inside a compressed
+   object stream, an xref stream, and an incremental update that retitles it. */
+const OBJSTM_PDF = 'JVBERi0xLjUKJeLjz9MKNSAwIG9iago8PCAvTGVuZ3RoIDQ0ID4+CnN0cmVhbQpCVCAvRjEgMjQgVGYgNzIgNzAwIFRkIChPYmpTdG0gcGFnZSAxKSBUaiBFVAplbmRzdHJlYW0KZW5kb2JqCjYgMCBvYmoKPDwgL0xlbmd0aCA0NCA+PgpzdHJlYW0KQlQgL0YxIDI0IFRmIDcyIDcwMCBUZCAoT2JqU3RtIHBhZ2UgMikgVGogRVQKZW5kc3RyZWFtCmVuZG9iago4IDAgb2JqCjw8IC9UeXBlIC9PYmpTdG0gL04gNiAvRmlyc3QgMzMgL0ZpbHRlciAvRmxhdGVEZWNvZGUgL0xlbmd0aCAyMjYgPj4Kc3RyZWFtCnicdU5NS8NAEL37K96xPc1+JA2B0kMDIohYorfSw5od2kDMSnYi+u9ls6IoCsMwb95780ZDwcAWsNBFiQK6tqhgSoMaVlXYbkGP7y8Mapy4IZxBB3fmCAOFFrvd1bciE3Tb+4ijXfgi9ROoCfMoMKA79r3bhzccFRQ22qCqzQnUcgzz1HFcEq/DKHnQqD6Dcv2KS33i5XRSURNG4VEiyr/f+1e/ybgN4oRRq5/W5R96mJ9kgWmpQXsXOTM3PLyy9J37svUyMFb3g4ekcQ06TMHPHU9YXdzon53ndVJ/AKs4ak0KZW5kc3RyZWFtCmVuZG9iagoxMCAwIG9iago8PCAvVHlwZSAvWFJlZiAvU2l6ZSAxMSAvVyBbMSA0IDFdIC9Sb290IDEgMCBSIC9JbmZvIDkgMCBSIC9GaWx0ZXIgL0ZsYXRlRGVjb2RlIC9MZW5ndGggNDggPj4Kc3RyZWFtCnicJclBCsAgDADBSargTfCffamPajFehoUFX2Ioo8zyCUzH9952et/uQS4/X5oCqgplbmRzdHJlYW0KZW5kb2JqCnN0YXJ0eHJlZgo1MzAKJSVFT0YKMTEgMCBvYmoKPDwgL1RpdGxlIChOZXcgdGl0bGUpIC9Qcm9kdWNlciAoaGFuZG1hZGUpID4+CmVuZG9iagp4cmVmCjExIDEKMDAwMDAwMDcyNiAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDEyIC9Sb290IDEgMCBSIC9JbmZvIDExIDAgUiAvUHJldiA1MzAgPj4Kc3RhcnR4cmVmCjc4OAolJUVPRgo=';
+const b64u8 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const pdfOf = async u => W().pdfLoad(u);
+t('PDF lexer reads every object type', async () => {
+  const L = new (W().eval('PdfLexer'))(new TextEncoder().encode('<< /A 1 /B [2 -3.5 (a\\(b\\)c\\101) <48 49>] /C 4 0 R /D true /E null /F#20x 5 /G << >> >>'));
+  const d = L.obj(); eq(d.get('A'), 1); eq(d.get('B')[1], -3.5); eq(W().pdfText(d.get('B')[2]), 'a(b)cA'); eq(W().pdfText(d.get('B')[3]), 'HI');
+  eq(d.get('C').num, 4); eq(d.get('D'), true); eq(d.get('E'), null); assert(d.has('F x'), 'name with #20 escape');
+});
+t('PDF loader handles object streams, xref streams and incremental updates', async () => {
+  const d = await pdfOf(b64u8(OBJSTM_PDF)); eq(d.pages.length, 2); eq(d.version, '1.5'); eq(W().pdfInfo(d).Title, 'New title');
+  eq(d.pages.map(p => W().pdfPageBox(d, p).rot).join(), '0,90'); eq(W().pdfPageBox(d, d.pages[0]).w, 612);
+  let e = ''; try { await pdfOf(new TextEncoder().encode('hello')); } catch (x){ e = x.message; } inc(e, 'Not a PDF');
+  const enc = new TextEncoder().encode('%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\ntrailer << /Root 1 0 R /Encrypt 5 0 R >>\n'); e = ''; try { await pdfOf(enc); } catch (x){ e = x.message; } inc(e, 'encrypted');
+});
+t('PDF build: merge, reorder, rotate and round-trip', async () => {
+  const a = await pdfOf(W().eval('PDF_SAMPLE(3)')), o = await pdfOf(b64u8(OBJSTM_PDF));
+  const m = await pdfOf(W().pdfBuild([...a.pages.map(page => ({ doc:a, page })), { doc:o, page:o.pages[1], rotate:90 }], { info:{ Title:'Mix ✓' } }));
+  eq(m.pages.length, 4); eq(W().pdfPageBox(m, m.pages[3]).rot, 180); eq(W().pdfInfo(m).Title, 'Mix ✓');
+  const txt = new TextDecoder('latin1').decode(W().pdfBuild([{ doc:o, page:o.pages[0] }])); inc(txt, 'ObjStm page 1'); assert(!txt.includes('ObjStm page 2'), 'unselected page content must not be copied');
+});
+t('page ranges parse like a print dialog', async () => {
+  const r = (s, n) => W().parseRanges(s, n).map(i => i + 1).join();
+  eq(r('1-3, 5', 10), '1,2,3,5'); eq(r('8-', 10), '8,9,10'); eq(r('3-1', 5), '3,2,1'); eq(r('last', 4), '4'); eq(r('2-end', 4), '2,3,4');
+  let e = ''; try { r('12', 10); } catch (x){ e = x.message; } inc(e, 'outside 1–10');
+});
+t('PDF stamping adds fonts and keeps text upright on rotated pages', async () => {
+  const o = await pdfOf(b64u8(OBJSTM_PDF)), ov = W().numberOverlay({ fmt:'Page {n} of {total}', start:1, total:2, size:12, pos:'b-c', margin:30, color:'#000000' });
+  const out = W().pdfBuild(o.pages.map((page, i) => ({ doc:o, page, overlay: ov(i) }))), s = new TextDecoder('latin1').decode(out);
+  inc(s, '(Page 2 of 2) Tj'); inc(s, '/BaseFont /Helvetica'); inc(s, '0 1 -1 0 612 0 cm');
+  eq(W().pdfVisibleMatrix({ x0:0, y0:0, w:100, h:200, rot:270 }).join(), '0,-1,1,0,0,200');
+  const wm = W().watermarkOverlay({ text:'DRAFT', size:40, color:'#ff0000', opacity:.3, angle:45, pos:'center' })(600, 800); inc(wm, '/PTa30 gs'); inc(wm, '(DRAFT) Tj');
+});
+t('text and images to PDF', async () => {
+  const t1 = await pdfOf(W().textToPdf('word '.repeat(3000), { numbers:true })); eq((await pdfOf(W().textToPdf('a\fb\fc'))).pages.length, 3); assert(t1.pages.length >= 3, 'long text paginates: ' + t1.pages.length);
+  const s = new TextDecoder('latin1').decode(W().textToPdf('€ “hi”')); inc(s, '(\\200 \\223hi\\224) Tj');
+  eq(W().eval("helvWidth('Hello', 10)"), 22.78);
+  const c = mkCanvas(30, 20, '#f00'), jpg = new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/jpeg', .9))).arrayBuffer());
+  eq(JSON.stringify(W().jpegInfo(jpg)), '{"h":20,"w":30,"c":3}');
+  const p = await pdfOf(await W().imagesToPdf([{ type:'image/jpeg', bytes:jpg, img:c }, { type:'image/png', img:c }], { size:'fit' })); eq(p.pages.length, 2); eq(W().pdfPageBox(p, p.pages[0]).w, 22.5);
+});
+t('PDF tools load their samples and react', async () => {
+  await go('pdfmerge'); await wait(120); eq($$('#pm2-list .pdfrow').length, 2); inc(txt('#pm2-info'), '5 pages');
+  $('#pm2-list [data-a="down"]').click(); inc(txt('#pm2-list .pdfrow b'), 'sample-b');
+  await go('pdforganize'); await wait(120); eq($$('#po2-grid .pcard').length, 6); $$('#po2-grid .pcard')[1].click(); click('#po2-r'); inc(txt('#po2-grid'), '+90°'); click('#po2-d'); eq($$('#po2-grid .pcard').length, 5); click('#po2-undo'); eq($$('#po2-grid .pcard').length, 6);
+  await go('pdfsplit'); await wait(120); set('#ps2-m', 'every'); set('#ps2-n', '2'); inc(txt('#ps2-info'), '3 files'); set('#ps2-m', 'extract'); set('#ps2-r', '9'); inc(txt('#ps2-err'), 'outside');
+  await go('pdfmeta'); await wait(120); eq(txt('#pmd-n'), '1'); eq(val('#pmd-Title'), 'Sample'); inc(txt('#pmd-sz'), 'A4');
+  await go('pdfnumbers'); await wait(120); inc(txt('#pn2-info'), 'Page 1 of 3');
+});
+
+/* ---------- batch 9: media ---------- */
+t('WAV encoder writes valid 16-bit PCM that decodes back', async () => {
+  const ch = W().synthTone({ type:'sine', freq:1000, dur:.25, vol:.5 }), u = W().encodeWav(ch, 44100);
+  eq(String.fromCharCode(...u.slice(0, 4)) + String.fromCharCode(...u.slice(8, 12)), 'RIFFWAVE'); eq(u.length, 44 + 11025 * 2 * 2);
+  const ab = await W().eval('actxGet()').decodeAudioData(u.buffer.slice(0)); eq(ab.numberOfChannels, 2); assert(Math.abs(ab.duration - .25) < .002, 'duration ' + ab.duration);
+});
+t('audio processing trims, fades, normalises and mixes', async () => {
+  const L = new Float32Array(100).fill(.25), R = new Float32Array(100).fill(-.25);
+  const o = W().processAudio([L, R], 100, { start:.1, end:.6, normalize:true, mono:false }); eq(o[0].length, 50); assert(Math.abs(o[0][25] - .891) < .001, 'normalised to -1 dBFS: ' + o[0][25]);
+  const m = W().processAudio([L, R], 100, { mono:true }); eq(m.length, 1); eq(m[0][10], 0);
+  const f = W().processAudio([new Float32Array(10).fill(1)], 10, { fadeIn:.5 }); eq(f[0][0], 0); eq(+f[0][2].toFixed(2), .4);
+  const pk = W().wavePeaks(new Float32Array([0, .5, -1, .2]), 2); eq([...pk].join(), '0,0.5,-1,0.20000000298023224');
+  eq(W().eval('fmtSec(75.5)'), '1:15.50'); eq(W().eval('dbfs(0.5)').toFixed(2), '-6.02');
+});
+t('pitch detection finds notes and ignores silence', async () => {
+  for (const f of [110, 261.63, 440, 880]){ const r = 48000, d = new Float32Array(4096); for (let i = 0; i < d.length; i++) d[i] = .4 * Math.sin(2 * Math.PI * f * i / r) + .1 * Math.sin(4 * Math.PI * f * i / r);
+    const g = W().detectPitch(d, r); assert(Math.abs(g - f) / f < .002, `${f} Hz detected as ${g}`); }
+  eq(W().detectPitch(new Float32Array(4096), 48000), 0);
+  const n = W().eval('noteOf(445)'); eq(`${n.name}${n.oct} ${n.cents}`, 'A4 20'); eq(W().eval('noteOf(261.63)').name, 'C');
+});
+t('tap tempo and the tone generator', async () => {
+  eq(W().tapBpm([0, 500, 1000, 1500]), 120); eq(W().tapBpm([0]), 0);
+  await go('tapbpm'); set('#tb-b', '100'); inc(txt('#tb-t'), '600.0 ms'); inc(txt('#tb-t'), '900.0 ms');
+  const [Lw, Rw] = W().synthTone({ type:'white', dur:.1, vol:1, pan:1 }); eq(Lw.every(x => x === 0), true); assert(Rw.some(x => x !== 0), 'right channel has noise');
+  await go('tonegen'); $$('#tool-tonegen [data-f]')[2].click(); eq(txt('#tg-f-o'), '1000 Hz');
+});
+t('audio editor loads its demo and tracks the selection', async () => {
+  await go('audioedit'); await wait(50); eq(txt('#ae-d'), '0:03.00'); inc(txt('#ae-sr'), 'stereo'); set('#ae-s', '1'); set('#ae-e', '2.5'); inc(txt('#ae-sel'), '(1.50 s)');
+});
+t('media tools explain missing capabilities instead of failing', async () => {
+  for (const id of ['recorder', 'tuner', 'screenrec', 'webcam', 'video2gif', 'vframes', 'tts']){ await go(id); assert($('#tool-' + id + ' button'), id + ' has controls'); }
+  eq(W().eval("extOf('audio/webm;codecs=opus')"), 'webm'); eq(W().eval("extOf('video/mp4')"), 'mp4'); eq(W().eval("extOf('audio/mp4')"), 'm4a');
+});
+
+/* ---------- social ---------- */
+t('X weighting counts URLs as 23 and emoji/CJK as 2', async () => {
+  const x = s => W().eval('xLength')(s);
+  eq(x('hello'), 5); eq(x('héllo — “ok”'), 12); eq(x('日本語'), 6); eq(x('👍🏽'), 2); eq(x('go https://example.com/a/very/long/path?q=1 now'), 3 + 23 + 4);
+  eq(W().eval('mastodonLength')('a https://x.co b'), 27); eq(W().eval('graphemes')('é👨‍👩‍👧').length, 2);
+  await go('postcheck'); set('#pc2-in', 'x'.repeat(290)); const over = $$('#pc2-tbl tr.over').map(r => r.cells[0].textContent); assert(over.some(s => s.startsWith('X / Twitter')), 'X flagged'); assert(!over.some(s => s.startsWith('Bluesky')), 'Bluesky fits');
+  set('#pc2-in', 'hi #one #Two @me https://a.co'); inc(txt('#pc2-stats'), '2 hashtags'); inc(txt('#pc2-stats'), '1 mentions'); inc(txt('#pc2-stats'), '1 links');
+});
+t('thread splitter keeps every word, fits the limit and numbers posts', async () => {
+  const split = W().splitThread, len = s => [...s].length;
+  const src = 'One short sentence. ' + 'Lorem ipsum dolor sit amet consectetur. '.repeat(30) + '\n\nNew paragraph here!';
+  for (const lim of [50, 140, 280]){ const ps = split(src, lim); assert(ps.every(p => len(p) <= lim), `fits ${lim}`); ps.forEach((p, i) => assert(p.endsWith(` ${i + 1}/${ps.length}`), 'counter ' + p));
+    eq(ps.map(p => p.replace(/ \d+\/\d+$/, '')).join(' ').replace(/\s+/g, ' '), src.replace(/\s+/g, ' ').trim()); }
+  eq(split('x'.repeat(120), 50, { counter:'none' }).map(len).join(), '50,50,20');
+  eq(split('Short.', 280).join(), 'Short. 1/1'); const em = split('a. '.repeat(100), 40, { counter:'emoji' }); assert(em[0].endsWith(' 🧵') && em[1].endsWith(` 2/${em.length}`), 'emoji counter');
+  await go('thread'); set('#th-p', '500'); assert($$('#th-out .post').length >= 1, 'renders posts');
+});
+t('hashtag formatter normalises, dedupes and keeps Instagram line breaks', async () => {
+  const h = W().toHashtag; eq(h('sunrise hike'), '#SunriseHike'); eq(h('Café au lait', 'lower'), '#caféaulait'); eq(h('##already Tag', 'keep'), '#alreadyTag'); eq(h(' - '), '');
+  eq(W().suggestTags('The coffee was great. Coffee and hiking, hiking again, hiking!', 2).join(), 'hiking,coffee');
+  await go('hashtags'); set('#hsh-c', 'Line one\n\nLine two'); set('#hsh-t', 'fog, Fog, morning walk\nfog'); set('#hsh-s', 'camel');
+  eq($('#hsh-out').value, 'Line one\n⠀\nLine two\n⠀\n#Fog #MorningWalk'); set('#hsh-n', '1'); inc(txt('#hsh-chips'), '+1 over');
+});
+t('social image maker renders every platform size', async () => {
+  await go('socialimg');
+  for (const [k, [w, h]] of Object.entries(W().eval('SOCIAL_SIZES'))){ set('#smi-sz', k); eq(txt('#smi-info'), `${w} × ${h}`); }
+  set('#smi-sz', 'og'); set('#smi-t', 'word '.repeat(80)); const cv = $('#smi-cv'), d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; let lit = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] > 200 && d[i + 2] > 200) lit++;
+  assert(lit > 1000, 'title text drawn'); const c = W().coverCrop(W().sampleImage(400, 200), 90, 160, 0, .5); eq(`${c.width}x${c.height}`, '90x160');
+});
+t('social resizer previews and zips the chosen sizes', async () => {
+  await go('socialsizes'); await wait(150); eq($$('#ss-grid img').length, Object.keys(W().eval('SOCIAL_SIZES')).length);
+  $$('#ss-pick input').slice(2).forEach(i => i.checked = false); $('#ss-pick').dispatchEvent(new Event('change')); eq($$('#ss-grid img').length, 2); inc(txt('#ss-info'), '2 sizes');
+  let got; const orig = W().saveBlob; W().saveBlob = (b, n) => got = { b, n }; $('#ss-save').click(); for (let i = 0; i < 50 && !got; i++) await wait(50); W().saveBlob = orig;
+  const u = new Uint8Array(await got.b.arrayBuffer()); eq(String.fromCharCode(u[0], u[1]), 'PK'); const names = new TextDecoder().decode(u); inc(names, '-1200x630.jpg'); inc(names, '-1600x900.jpg');
+});
+t('meta tag generator escapes values and warns on lengths', async () => {
+  await go('ogmeta'); set('#og-t', 'A "quoted" <title> & more'); const o = $('#og-out').value;
+  inc(o, '<meta property="og:title" content="A &quot;quoted&quot; &lt;title> &amp; more">'); inc(o, 'twitter:card" content="summary_large_image"');
+  set('#og-i', ''); inc($('#og-out').value, 'content="summary"'); assert(!$('#og-out').value.includes('og:image'), 'no image tags');
+  set('#og-d', 'x'.repeat(200)); inc(txt('#og-warn'), 'description is 200 chars'); set('#og-i', 'http://a/b.png'); inc(txt('#og-warn'), 'absolute https');
+});
+
+/* ---------- image batch 2 ---------- */
+t('image effects produce the expected pixels', async () => {
+  const FX = W().eval('FX'), d = new Uint8ClampedArray([0,0,0,255, 255,255,255,255, 100,150,200,255, 30,30,30,128]), run = k => [...FX[k].run(d, 2, 2, FX[k].p)];
+  eq(run('posterize').slice(8, 12).join(), '85,170,170,255'); eq(run('solarize').slice(8, 12).join(), '100,105,55,255'); eq(run('threshold').slice(8, 11).join(), '255,255,255');
+  eq(run('duotone').slice(0, 3).join(), '30,27,75'); eq(run('duotone').slice(4, 7).join(), '251,191,36'); eq(run('gamma')[4], 255); eq(run('gamma')[0], 0);
+  for (const k of Object.keys(FX)) eq(run(k)[15], 128);
+  const g = new Uint8ClampedArray(64 * 4); for (let i = 0; i < 64; i++){ g.fill(i < 32 ? 0 : 255, i * 4, i * 4 + 3); g[i * 4 + 3] = 255; } const e = FX.edges.run(g, 8, 8, { inv:false }); assert(e[3 * 8 * 4] > 200 && e[4 * 8 * 4] > 200 && e[0] === 0 && e[7 * 8 * 4] === 0, 'edge found at the boundary');
+  const gray = new Uint8ClampedArray(16 * 16 * 4).fill(128); for (let i = 3; i < gray.length; i += 4) gray[i] = 255; const dt = FX.threshold.run(gray, 16, 16, { t:128, dither:true }); let on = 0; for (let i = 0; i < dt.length; i += 4) on += dt[i] === 255; assert(on > 100 && on < 160, 'dither ~50%: ' + on);
+  await go('imgfx'); set('#fx-e', 'halftone'); assert($('#fx-cell'), 'effect options render');
+});
+t('background keying respects flood fill and ink alpha', async () => {
+  const w = 5, h = 5, d = new Uint8ClampedArray(w * h * 4).fill(255); for (let y = 1; y < 4; y++) for (let x = 1; x < 4; x++) if (!(x === 2 && y === 2)){ const i = (y * w + x) * 4; d[i] = 200; d[i + 1] = d[i + 2] = 0; }
+  const a = W().keyOut(d.slice(), w, h, { rgb:[255,255,255], tol:10, soft:0, flood:true }), b = W().keyOut(d.slice(), w, h, { rgb:[255,255,255], tol:10, soft:0, flood:false });
+  eq(a[3], 0); eq(a[(2 * w + 2) * 4 + 3], 255); eq(a[(w + 1) * 4 + 3], 255); eq(b[(2 * w + 2) * 4 + 3], 0);
+  eq([...W().inkExtract(new Uint8ClampedArray([0,0,0,255, 255,255,255,255, 140,140,140,255]), { t:170, soft:50, color:'#ff0000' })].join(), '255,0,0,255,255,0,0,0,255,0,0,153');
+  eq(JSON.stringify(W().alphaBounds(new Uint8ClampedArray([0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,255]), 2, 2)), '{"x":1,"y":1,"w":1,"h":1}');
+  await go('bgremove'); await wait(50); inc(txt('#bg-info'), '80% transparent'); $('#bg-m [data-m=ink]').click(); $('#bg-trim').click(); rx(txt('#bg-info'), /^\d+ × \d+ · 9\d% transparent/);
+});
+t('frame tool clips to a circle and adds borders', async () => {
+  await go('imgframe'); $('#frm-sh [data-s=circle]').click(); const c = $('#frm-cv'), x = c.getContext('2d');
+  eq(c.width, c.height); eq(x.getImageData(2, 2, 1, 1).data[3], 0); eq(x.getImageData(c.width / 2, c.height / 2, 1, 1).data[3], 255);
+  const w0 = c.width; set('#frm-b', '40'); assert(c.width > w0, 'border grows the canvas');
+});
+t('text on image: caption bar grows the canvas', async () => {
+  await go('textimg'); const h0 = $('#tx-cv').height; $('#tx-m [data-m=bottom]').click(); assert($('#tx-cv').height > h0, 'caption adds height'); eq($('#tx-cv').width, 960);
+});
+t('QR builders make standard payloads', async () => {
+  const q = W().eval('qrPayload');
+  eq(q('wifi', { ssid:'My;Net', pass:'a"b', sec:'wpa', hid:'yes' }), 'WIFI:T:WPA;S:My\\;Net;P:a\\"b;H:true;;'); eq(q('wifi', { ssid:'Open', pass:'x', sec:'nopass', hid:'' }), 'WIFI:T:nopass;S:Open;;');
+  eq(q('email', { to:'a@b.c', sub:'Hi there', body:'' }), 'mailto:a@b.c?subject=Hi%20there'); eq(q('geo', { lat:'1.5', lon:'-2' }), 'geo:1.5,-2'); eq(q('tel', { to:'+1 (555) 0100' }), 'tel:+15550100');
+  inc(q('vcard', { fn:'Ada', ln:'Lovelace', org:'A, B', title:'', tel:'', email:'', url:'' }), 'N:Lovelace;Ada;;;\nFN:Ada Lovelace\nORG:A\\, B'); inc(q('event', { sum:'Lunch', start:'2027-01-15 12:30', end:'2027-01-15 13:30', loc:'' }), 'DTSTART:20270115T123000');
+  await go('qr'); set('#qr-k', 'wifi'); eq(val('#qr-in'), 'WIFI:T:WPA;S:Office Guest;P:correct horse battery;;'); set('#qr-f-ssid', 'Lab'); inc(val('#qr-in'), 'S:Lab;'); inc(txt('#qr-meta'), 'version');
+  set('#qr-k', 'text'); eq(val('#qr-in'), 'https://example.com');
+});
+
+/* ---------- PDF batch 2 ---------- */
+t('PDF layout: booklet order, n-up grid, fit and crop geometry', async () => {
+  eq(JSON.stringify(W().bookletOrder(8)), '[[7,0],[1,6],[5,2],[3,4]]'); eq(JSON.stringify(W().bookletOrder(5)), '[[null,0],[1,null],[null,2],[3,4]]');
+  eq(JSON.stringify(W().interleaveOrder(3, 3)), '[[0,0],[1,2],[0,1],[1,1],[0,2],[1,0]]'); eq(JSON.stringify(W().interleaveOrder(2, 1, { reverseB:false })), '[[0,0],[1,0],[0,1]]');
+  eq(JSON.stringify(W().eval('matMul')(W().eval('matInv')([0, 1, -1, 0, 612, 0]), [0, 1, -1, 0, 612, 0]).map(v => Math.round(v * 1e6) / 1e6 + 0)), '[1,0,0,1,0,0]');
+  const doc = await W().pdfLoad(W().eval('PDF_SAMPLE')(5)), n4 = W().nupSheets(doc, doc.pages, { n:4, paper:'A4', margin:18, gap:9 });
+  eq(n4.length, 2); eq(n4[0].items.length, 4); eq(n4[1].items.length, 1); assert(n4[0].items[0].y > n4[0].items[2].y, 'first row on top'); assert(n4[0].items[0].x < n4[0].items[1].x, 'left to right');
+  const n2 = W().nupSheets(doc, doc.pages, { n:2, paper:'A4', margin:0, gap:0 }); assert(n2[0].w > n2[0].h, '2-up portrait pages go on a landscape sheet');
+  const fit = W().fitSheets(doc, doc.pages, { paper:'Letter', margin:36 }); eq(fit[0].w, 612); eq(fit[0].h, 792);
+  const cr = W().marginSheets(doc, doc.pages, { add:10, l:20, r:30, t:40, b:50 }); eq(Math.round(cr[0].w), Math.round(595.28 - 50 + 20)); eq(cr[0].items[0].x, -10);
+  const out = await W().pdfLoad(await W().pdfCompose(W().bookletSheets(doc, doc.pages, { paper:'auto' })));
+  eq(out.pages.length, 4); eq(Math.round(W().pdfPageBox(out, out.pages[0]).w), 1191);
+  const txt = await W().pdfExtractText(out); inc(txt[0], 'Sample page 1'); assert(!txt[0].includes('Sample page 2'), 'sheet 1 holds pages 8(blank) and 1');
+});
+t('PDF stamps: Bates labels and header/footer tokens', async () => {
+  eq(W().eval('batesLabel')('ABC', 42, 6), 'ABC000042'); eq(W().stampText('{file} p{n}/{total} {bates} {date}', { n:2, total:9, file:'x', date:'2026-01-02', bates:'B1' }), 'x p2/9 B1 2026-01-02');
+  const doc = await W().pdfLoad(W().eval('PDF_SAMPLE')(2)), out = await W().pdfLoad(W().pdfBuild(doc.pages.map((page, i) => ({ doc, page, overlay: W().stampOverlay({ tr:'SECRET', br: W().eval('batesLabel')('X', i + 7, 4) }, { size:9, margin:20, color:'#000000' }) }))));
+  const t2 = await W().pdfExtractText(out); inc(t2[0], 'SECRET'); inc(t2[0], 'X0007'); inc(t2[1], 'X0008');
+  await go('pdfstamp'); await wait(150); inc(txt('#pst-info'), 'Bates ABC000001–ABC000003');
+});
+t('PDF text extraction: encodings, Differences, ToUnicode and reading order', async () => {
+  eq(W().glyphUnicode('eacute'), 'é'); eq(W().glyphUnicode('uni0041'), 'A'); eq(W().glyphUnicode('fi'), 'ﬁ'); eq(W().glyphUnicode('a.sc'), 'a'); eq(W().glyphUnicode('nonsense'), '');
+  const doc = await W().pdfLoad(W().textToPdf('Héllo “world” – café\n\nSecond paragraph here.\f€ page two')), pages = await W().pdfExtractText(doc);
+  eq(pages[0], 'Héllo “world” – café\n\nSecond paragraph here.'); eq(pages[1], '€ page two');
+  // A hand-built page: custom Differences encoding, a ToUnicode CMap on a 2-byte font, TJ kerning gaps and text drawn bottom-up.
+  const cmap = '/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <0000> <FFFF> endcodespacerange 2 beginbfchar <0001> <0048> <0002> <0069> endbfchar 1 beginbfrange <0010> <0012> <0061> endbfrange endcmap end end';
+  const content = 'BT /F1 12 Tf 72 600 Td (\x01\x02) Tj ET BT /F2 12 Tf 72 700 Td [<00010002> -3000 <00100011 0012>] TJ ET';
+  const pdf = `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 5 0 R/F2 6 0 R>>>>/Contents 4 0 R>>endobj\n4 0 obj<</Length ${content.length}>>stream\n${content}\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding<</Differences[1/T/eacute]>>>>endobj\n6 0 obj<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/Identity-H/DescendantFonts[7 0 R]/ToUnicode 8 0 R>>endobj\n7 0 obj<</Type/Font/Subtype/CIDFontType2/BaseFont/X/DW 500>>endobj\n8 0 obj<</Length ${cmap.length}>>stream\n${cmap}\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF`;
+  const d2 = await W().pdfLoad(Uint8Array.from(pdf, c => c.charCodeAt(0) & 255)); eq((await W().pdfExtractText(d2))[0], 'Hi abc\n\nTé');
+});
+t('PDF images: JPEG passthrough, Flate with soft mask, inspector and blanks', async () => {
+  const doc = await W().pdfLoad(await W().pdfSampleWithImages()), imgs = W().pdfAllImages(doc); eq(imgs.length, 2);
+  eq(W().eval('filtersOf')(imgs[0].st).join(), 'DCTDecode'); const c = await W().pdfImageCanvas(doc, imgs[1].st); eq(`${c.width}x${c.height}`, '200x200');
+  const px = c.getContext('2d').getImageData(100, 40, 1, 1).data, corner = c.getContext('2d').getImageData(2, 2, 1, 1).data; eq(px[3], 255); assert(px[0] > 100 && px[2] > 200, 'purple disc'); eq(corner[3], 0);
+  const R = W().pdfInspect(doc); eq(R.images, 2); eq(R.pages, 2); assert(R.cats.Images > 5000, 'images dominate size'); inc(R.spaces.join(), 'RGB');
+  const bl = await W().pdfBlankScan(await W().pdfLoad(W().textToPdf('A\f\fB\f'))); eq(bl.map(x => x.blank).join(), 'false,true,false,true');
+  await go('pdfimages'); for (let i = 0; i < 40 && $$('#pim-grid figure').length < 2; i++) await wait(50); eq($$('#pim-grid figure').length, 2); inc(txt('#pim-info'), '2 images');
+  await go('pdfinspect'); await wait(100); inc(txt('#pin-out'), 'Helvetica'); await go('pdfblank'); for (let i = 0; i < 40 && !/look blank/.test(txt('#pbl-info')); i++) await wait(50); inc(txt('#pbl-info'), '2 of 4 pages look blank');
+  await go('pdftext'); for (let i = 0; i < 40 && !val('#ptx-out'); i++) await wait(50); inc(val('#ptx-out'), '--- page 2 ---'); chk('#ptx-pb', false); assert(!val('#ptx-out').includes('---'), 'page marks off');
+});
+t('PDF attachments are listed from the EmbeddedFiles tree', async () => {
+  const body = 'hello attachment', pdf = `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R/Names<</EmbeddedFiles<</Names[(a.txt) 5 0 R]>>>>>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>endobj\n5 0 obj<</Type/Filespec/F(a.txt)/EF<</F 6 0 R>>/Desc(note)>>endobj\n6 0 obj<</Type/EmbeddedFile/Length ${body.length}/Params<</Size ${body.length}>>>>stream\n${body}\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF`;
+  const doc = await W().pdfLoad(Uint8Array.from(pdf, c => c.charCodeAt(0))), at = W().pdfAttachments(doc); eq(at.length, 1); eq(at[0].name, 'a.txt'); eq(at[0].desc, 'note'); eq(new TextDecoder().decode(await W().pdfDecode(at[0].st)), body);
+});
+
+/* ---------- media batch 2 ---------- */
+t('time-stretch keeps pitch; pitch shift keeps length', async () => {
+  const sr = 22050, n = sr, c = new Float32Array(n); for (let i = 0; i < n; i++) c[i] = .5 * Math.sin(2 * Math.PI * 440 * i / sr);
+  for (const s of [.5, 1.5]){ const r = W().timeStretch([c], sr, s)[0]; eq(r.length, Math.round(n / s)); const f = W().detectPitch(r.slice(r.length >> 2, (r.length >> 2) + 4096), sr); assert(Math.abs(f - 440) < 2, `tempo ${s}: ${f} Hz`); }
+  const pf = Math.pow(2, 12 / 12), x = W().resampleBy(W().timeStretch([c], sr, 1 / pf), pf)[0]; assert(Math.abs(x.length - n) < 4, 'length kept'); const f2 = W().detectPitch(x.slice(4000, 8096), sr); assert(Math.abs(f2 - 880) < 4, 'octave up: ' + f2);
+  eq(W().resampleBy([new Float32Array([0, 1, 2, 3])], 2)[0].join(), '0,2');
+});
+t('silence removal, joins and crossfades', async () => {
+  const m = W().demoMelody(), r = W().removeSilence(m.chs, m.sr, { db:-45, minGap:.5, keep:.2 }); eq(r.cuts, 2); assert(Math.abs(r.chs[0].length / m.sr - 1.8) < .02, 'about 1.8 s left');
+  eq(W().removeSilence([new Float32Array(1000).fill(.5)], 1000, {}).removed, 0);
+  const a = { chs:[new Float32Array(100).fill(1)], sr:100 }, b = { chs:[new Float32Array(100).fill(1), new Float32Array(100).fill(.5)], sr:100 };
+  const g = W().joinAudio([a, b], { gap:.5, sr:100 }); eq(g.length, 2); eq(g[0].length, 250); eq(g[1][149], 0); eq(g[1][160], .5); eq(W().joinAudio([a, b], { xfade:.2, sr:100 })[0].length, 180);
+  await go('audiojoin'); eq($$('#aj-list .ajrow').length, 2); $('#aj-list [data-dn="0"]').click(); inc(txt('#aj-list .ajrow b + span'), 'demo B');
+});
+t('FFT, spectrogram and DTMF round trip', async () => {
+  const n = 256, re = new Float32Array(n), im = new Float32Array(n); for (let i = 0; i < n; i++) re[i] = Math.cos(2 * Math.PI * 10 * i / n); const m = W().fftMag(re, im); eq(m.indexOf(Math.max(...m)), 10); eq(Math.round(m[10]), 128);
+  eq(W().dtmfDecode(W().dtmfEncode('0123456789*#ABCD', { sr:8000 }), 8000), '0123456789*#ABCD'); eq(W().dtmfDecode(W().dtmfEncode('1 1,22', { sr:44100, tone:.06, gap:.05 }), 44100), '1122'); eq(W().dtmfDecode(new Float32Array(8000), 8000), '');
+  const [L, R] = W().binauralChs({ carrier:200, beat:10, dur:1, sr:8000, vol:.5, fade:.01 }); eq(L.length, 8000); assert(Math.abs(W().detectPitch(L.slice(2000, 6000), 8000) - 195) < 1.5, 'left 195 Hz'); assert(Math.abs(W().detectPitch(R.slice(2000, 6000), 8000) - 205) < 1.5, 'right 205 Hz');
+  await go('spectrogram'); for (let i = 0; i < 40 && !/loudest/.test(txt('#spg-info')); i++) await wait(50); rx(txt('#spg-info'), /loudest at ≈ (9[5-9]\d|10[0-4]\d) Hz/);
+  await go('binaural'); inc(txt('#bb-info'), 'left 195.00 Hz · right 205.00 Hz'); $('#bb-pre [data-f="6"]').click(); inc(txt('#bb-info'), 'left 197.00 Hz');
+});
+t('PDF inspector escapes hostile names', async () => {
+  const pdf = `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Resources<</Font<</F1 4 0 R>>>>/Annots[5 0 R]>>endobj\n4 0 obj<</Type/Font/Subtype/#3Cimg#20src#3Dx#20onerror#3Dwindow.__pwn#3D1#3E/BaseFont/Evil>>endobj\n5 0 obj<</Type/Annot/Subtype/#3Cb#3Ehi#3C#2Fb#3E/Rect[0 0 1 1]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF`;
+  await go('pdfinspect'); const dt = new DataTransfer(); dt.items.add(new File([Uint8Array.from(pdf, c => c.charCodeAt(0))], 'evil.pdf', { type:'application/pdf' })); const f = $('#pin-file'); Object.defineProperty(f, 'files', { value: dt.files, configurable:true }); f.dispatchEvent(new Event('change'));
+  for (let i = 0; i < 40 && !/evil\.pdf/.test(txt('#pin-out')); i++) await wait(50); inc(txt('#pin-out'), '<img src=x'); eq($$('#pin-out img, #pin-out b:not(:empty)').filter(e => e.textContent === 'hi').length, 0); eq(W().__pwn, undefined);
+});
+
+const MEDIA_FX = {"mp4": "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", "mkv": "GkXfo6NChoEBQveBAULygQRC84EIQoKIbWF0cm9za2FCh4EEQoWBAhhTgGcBAAAAAAAH2hFNm3TAv4T2MY8DTbuLU6uEFUmpZlOsgaFNu4tTq4QWVK5rU6yB8U27jFOrhBJUw2dTrIIByU27jFOrhBxTu2tTrIIHvuwBAAAAAAAAUwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFUmpZsu/hPeUgTkq17GDD0JATYCNTGF2ZjYzLjE2LjEwMFdBjUxhdmY2My4xNi4xMDBzpJBlbQauTKTE1unAK5yKjeDcRImIQGoAAAAAAAAWVK5rQNK/hBkhfx2uAQAAAAAAAFLXgQFzxYgxdM2G8vFPi5yBACK1nIN1bmSIgQCGhVZfVlA5g4EBI+ODhAX14QDglLCBILqBGJqBAlWwiFWxgQBVuYECVe6BAOwBAAAAAAAAAgAArgEAAAAAAABo14ECc8WIkSt+PCeN6hOcgQAitZyDZ2VyiIEAhoZBX09QVVNWqoNjLqBWu4QExLQAg4ECI+ODhAExLQDhkZ+BAbWIQOdwAAAAAABiZIEQVe6BAGOik09wdXNIZWFkAQE4AYC7AAAAAAASVMNnQOC/hOdCMdNzc6BjwIBnyJpFo4dFTkNPREVSRIeNTGF2ZjYzLjE2LjEwMHNz2mPAi2PFiDF0zYby8U+LZ8ilRaOHRU5DT0RFUkSHmExhdmM2My4yNC4xMDAgbGlidnB4LXZwOWfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDAuMjAwMDAwMDAwAHNz12PAi2PFiJErfjwnjeoTZ8iiRaOHRU5DT0RFUkSHlUxhdmM2My4yNC4xMDAgbGlib3B1c2fIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDAuMjA4MDAwMDAwAB9DtnVFCb+EoFdCyOeBAKOdggAAgAiCiDVdQX/M1MatlXjtst1/EGzDdwlgtYijQ4WBAACAokmDQuAB8AF2CDgkHBhCAAAwcAAAfs3Q////iy7//3r5zLLg7nPzg+Ayvtp2SX3J7mRP4S72hPzU3wjieyy9sjxPoRfp1x////4su///3vuSJ0N78WhLEGMNez5K/9cieQxUhZp/A3loaGB//+bmaJOUnLL/qUcYt6HH////xZd////8kvO9p3o9HnnF/ZXII2xlP65E8hipCzT+BvLQ0MD//49Mxhu+LGCKo6Rh+5/kT///9zDyg32DxCAPxcDUyOAef//9yLwM57ql8y7f6lHGLehcq///7kXs626kKwAkHc4gOmRun///+xNQAx8bACG/ch////+w/gU3///+xNQ4f///Yfx////9iah5Pyt/0byzO3Ny6zmOzqRuVw76tk7f//XHX//ptyNiHu16bO5eBoO8/Vgf///+uOMSlKPHP5X+lv7/+mf39s+/+Tl////4a5bwcafmJ//y/X4Gs/8x/1DTLnf//9NrKaxCCw/3/8M/v/7chSPT7j66////sP4////+w/j//97lO59GmE3//L9fgaz/zH/UNMtMH6rPiek5o1WcVS8/Gok8VbT8th/rbOGd//odt8eaIDvBzHRpEkmhgeT87T+YIr8H//+gFWzJblkf/xLCv3xP1bl3QiMhzIER6aeTHDjFmy4dqnX///+m1zqcADDCb///Pt3qbVB8zZpH///uhOWLiunH//+AJxo4z///in988jL///R4R//7kXlZxiPP4Lejzhl20dNB4YS///sEb3//88lf+rCfGXmCg6hjUuwmH//6dzprqTn//+RP8HU//XnOErSd6dOzA9f//+qXzwwiAmf//9S/Rr3//o+BN8r1obSNRjH///w9+00R5///mrXv/yQvPG///+GbkP/+BLkdxQ4BQf5////l+vfUmD0g17H/nA1////8jkANv////Luf2gOmdf///ocrh//2sHocaJqh+kU241///8Io/+Pn/9a6f//7vyn3wf//P5f/fsv8BH1izeSd/Z7sJRGCG0iIQq++nl+Csvzf0HfbE0EirScOlIP9gik7QXv//kxf4lm9f//57cUP//8c1TAqWuNZfLONpkhOdShX/5nh5gobn//68FQ5x//SzIeLbX/9oT4/n//8U8oSe45r///Nc///lj+9DwFX/YOXZj/flCu8MBUK/zMkdfP8b//8TovvkZf//54Ao5aCABWACKCx2UqXSjH5yyXiQM6ij5Ngo5SCACmACJyMlsydMjtFzh2UoZI7MKOSggA9gAicjJbMnTI6NkqFLW0ao5GCAFGACJyMlsydMkxQ6Kne0KOVggBlgAicjJbMnTNvN40qRJ1V/bQro+2BAGQApgBAkpwQSUAAAyAAAAbH/3Yt+l8SdTxPbAmT/8lD+4q+aeok/AQf/6iR/14OnshCaqErAn/+3uH+ZO/lKxajIPW6X9HsZ/Yxxp6F/SL/VXSfnCwVeSefw+Zp0AdFNZ/wgd8Khc7dywAAo5WCAHmACJyMlsydM283msBmUKyIEYCjlYIAjYAInIyWzJ0yO0XOIJRK9bczEKOVggChgAicjJbMnTI7RYVIAPb3zbaYo5OCALWACJyMlsydMkxQ6hV0S3k8oKKhloIAyQAIBhsApjyxLEwlDQR7WNeCUKCbgQd1ooQAzf5gHFO7a5e/hC7IUSa7j7OBALeK94EB8YICr/CBKA==", "mp3": "SUQzBAAAAAAAR1RJVDIAAAAGAAADU2luZQBUUEUxAAAACgAAA1Bvd2VydG95AFRTU0UAAAAPAAADTGF2ZjYzLjE2LjEwMAAAAAAAAAAAAAAA/+M4xAAAAAAAAAAAAEluZm8AAAAPAAAACQAAA2AAVVVVVVVVVVVVVVVqampqampqampqaoCAgICAgICAgICAlZWVlZWVlZWVlZWqqqqqqqqqqqqqqsDAwMDAwMDAwMDA1dXV1dXV1dXV1dXq6urq6urq6urq6v//////////////AAAAAExhdmM2My4yNAAAAAAAAAAAAAAAAALyYAAAAAAAAANg0zOB5wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/+MYxAAK+I7FuUMAAqoFKLbQHd3d3P4iIifu7u//1wMDA3NQQOIg+D78EHXf4Y4DfpDHLv5zp93SJoc4WcQ3/GVEJRyhC3+D/+MYxA8QmUKQAZRQAG8H6ge5ABlxEnAPiYDmR1gd6mHvgGgCQCorCKC6//IR6KpEPh8ab//5CgNCUJA1/4lOg1W0AAWyC2TV/+MYxAcNwJ5yWdUAAvb//UZEWNiHBdIGzQGARIBhnpAY6EABwiDIw7ybIiXTnW/0f7f9///t+/1f//+v6SB///31WkXtMCCM/+MYxAsNsKY0KAa8RokjQJTj2DDAFLNt2gsz0A/zCdBCMDIAsoAKUTROVKw7D/p///////////+lIAAINP9f/8IG5rwetigC/+MYxA8OaKY9kD58YFzwkMJsL81xGIzM1CVMIQCYwLwDzAQAIAgACJ7DHDx////7/////0///1L///k7epdA4BMCEwKbAyHB/+MYxBAKWKY0AAb8RCPQYQHRBgcjAEgOoWAuAIB4YAGRACJstRv1FAAFEEtA/3//0CYNSBi5BQoGBwmBh0igcJaYGtg8GqBz/+MYxCEMiKZyWVUAAkZMmzZAw+//+3/+r/7Pu9f0KgAlAGKgEEEF/lwuMXP8SgRAPQC4SXwOYfE/yMA3sQWAnBCQDJJTX/8A/+MYxCkWuZqpsZSAAhQB8T+JvDLY4/9ttpTIObnSLm6y////m6JfNwXDwP//gMPA+AzRP//GmibjSXf//ouRO1ct2AA//ZmX/+MYxAkM8LbRucMIA/4zMpcYMzNxmZtVAm/VVAQp/QUGCvBQUKf4KDHf0FChvgoMFP8FChv+SClMQU1FNC4wVVVVVVVVVVVV", "ogg": "T2dnUwACAAAAAAAAAAA2npruAAAAAFXcqpUBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAADaemu4BAAAA4G2xNgFMT3B1c1RhZ3MNAAAATGF2ZjYzLjE2LjEwMAIAAAAdAAAAZW5jb2Rlcj1MYXZjNjMuMjQuMTAwIGxpYm9wdXMKAAAAdGl0bGU9T3B1c09nZ1MABHg5AAAAAAAANp6a7gIAAAD0g8pjEA0WEBQSEhAQExEQDRISDxAIg22C0Bz96kn+AT/ACKcaXYqYLl9vBctKGu2388jWBcFewAihLxDkXfvcUmoXOHqYDFAIoUzAPetxsBm7H+Lq7h5xSagT8AihONB3MqpWvrkUlSo5WyDfIAihONB3L0ePQ7jNJdjBZf5ywAihONB3MqpcM1Tok/tMDY8IoS8Q5F373AbPUIb5sxwgCKE40Hcyqla52rjCKJHx4ISmgAihONB3MqpnIuuLTPQZrfSACKFIA0bVUnPahHc+0W1ToAihONB3MqpWQMuUTDkIoTjQdzKqXk2sxfdkq5yMSKAIoTjQdzKqVrnaw0/eKiCp2BAIoTjQdzKqXlEFoDXzrIAIBkQ+QjevBS7/LhAFO+KC", "flac": "ZkxhQwAAACIEAAQAAAGXAAGgAfQA8AAAB9Bzo0TVmdkj1rWk/tYV91ERBAAARA0AAABMYXZmNjMuMTYuMTAwAgAAABIAAABhcnRpc3Q9RmxhYyBBcnRpc3QVAAAAZW5jb2Rlcj1MYXZmNjMuMTYuMTAwgQAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//ikCADBTgAABWsKMg3FD7YPzQ4FCpTmK82ujDGz62hRHzHh7v3ygAFJmGBEkIIFSUKBSFgU5TmThTM5ECJmFJhECyUOGTJoRJocIgShzKRA6ARCHChENCRDJhkzkoZmTAiBmUOUCIThSU5yFA5CkoEYUmYYESQggVJQoFIWBTlOZOFMzkQImYUmEQLJQ4ZMmhEmhwiBKHMpEDoBEIcKEQ0JEMmGTOShmZMCIGZQ5QIhOFJTnIUDkKSgRhSZhgRJCCBUlCgUhYFOU5k4UzORAiZhSYRAslDhkyaESaHCIEocykQOgEQhwoRDQkQyYZM5KGZkwIgZlDlAiE4UlOchQOQpKBGFJmGBEkIIFSUKBSFgU5TmThTM5ECJmFJhECyUOGTJoRJocIgShzKRA6ARCHChENCRDJhkzkoZmTAiBmUOUCIThSU5yFA5CkoEYUmYYESQggVJQoFIWBTlOZOFMzkQImYUmEQLJQ4ZMmhEmhwiBKHMpEDoBEIcKEQ0JEMmGTOShmZMCIGZQ5QIhOFJTnIUDkKSgRhSZhgRJCCBXm3/+HQIAQPPok4OegtQBtABgvwG9wPzD/Ck5ixGq5Q4B+fAT28tgfj98IAIQsCnKcycMz5ECJmBSYRAqShwyYTQiSocCIEocykQOgEQhwoRCoSIZMMmclMySYEQMyIcoEQhwpKcshQOEKSIEYUmYYESQggVJQoFCFgU5TmThmfIgRMwKTCIFSUOGTCaESVDgRAlDmUiB0AiEOFCIVCRDJhkzkpmSTAiBmRDlAiEOFJTlkKBwhSRAjCkzDAiSEECpKFAoQsCnKcycMz5ECJmBSYRAqShwyYTQiSocCIEocykQOgEQhwoRCoSIZMMmclMySYEQMyIcoEQhwpKcshQOEKSIEYUmYYESQggVJQoFCFgU5TmThmfIgRMwKTCIFSUOGTCaESVDgRAlDmUiB0AiEOFCIVCRDJhkzkpmSTAiBmRDlAiEOFJTlkKBwhSRAjCkzDAiSEECpKFAoQsCnKcycMz5ECJmBSYRAqShwyYTQiSocCIEocykQOgEQhwoRCoSIZMMmclMySYEQMyIcoEQhwpKcshQOHfXg==", "wav": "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", "gif": "R0lGODlhYQA9AIUAAPr6+vj4+Ovr6+Hh4Z3jReDg4NTU1KPd+7/B98W7reeZXwz0bCjYaC7SHjTM1FCw0Eq2GlaqhnKOgoqKin6C7omJiXiIOAN9W3V1dXR0dHNzc5pm6qBgoMI+Uk1NTT4+Pt4iTlkn4VMtK00zdQ9xxytVwwl3ESVbDTFPeTo6OisrKyoqKsgePOoWuuQcBHsFk3UL3RUVFRQUFA8PDwkJCQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEDAAAh+QQABQAAACwAAAAAYQA9AAAI/wBrABhIsKDBgwgTKlzIsKHDhxAjSnRIYqJFhCMuatzIsaPHjyA5bghJsqTJkyhDKki58ATLlzBjXnQg06CEmjgbstjJk0XOnwN7Cu3JEAHQj0OTEj2KUqnTnR8XAIVg8KlVpiStas0ZoqTWr1g7fh0bduNYsAZdlHV4luxaiW3RakQBNO7WtxDtyoVJwaPeu3h1/n0amO1gpwdNFK56WOliho0dc4yAM3LSx5At8/x5QKxmqJgXfgYdWuHnhQ1Kny6duTHJFz9ds344eHZEvbbhts1tcS9EEbwJXg5O3CAHoCCKK1+OsATz58wtvKXxofoEAR5SeBAAHeKMghomAFGogCFwApTfCa4YAKCACgAXujdMP1BGAAABYsh3SL26Afv46TfRA8XRB8B67b23H0MGhjdeBjARUJaB2GnH3YL7tQAUAxh2+BgMHoaIVwdABQQAIfkEBAgAAAAsAAAAAE8APQCF+vr6Lvoe6urq4uLixeOtue9B1NTU58Ffmo7qj4+PioqKlJQ0NPTUUNjQSt4aVtKGcraCfqrueLA4D5nHA6VboIigwmZSXV1d6j663kpOWU/hTVt1U1UrPj4+K33DMXd5JYMNyDw8dTPdey2TnQtFowX7bzknOzs7KABoDw8PBiK2DBxsDg4OCQkJACgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACP8AAQgcSLCgwYMGRSBcyLChw4cQI0qcSLHiQwsWDbrIyLGjx48gD04AuSGkyZMoU6JEoLKly5cwCx4ACQJkiJs4Q8RUmbNnzpYMQEIY6LPoz50cjSq9idTi0qdNJz6dGhXi1KsNV4B0YPUq1qoLvX4FqSGp2LFgCZ5Fm1bgWqptib6FG3cu3YMfQJpgaBdqXAB9l5qMUDGw0r+ADRdFrHgx48Y4EbuFzNThA5ALwlLWKTlxY5UlCkPuLNcwabWBA5xGPXe1wdYVR4As8HCta753by9U4Vi379Ucfgv/XQFkhuHIQ7bowFwBAAEXWFD0QDpFwRMJrCc/qH3gAADdW0ovaBl+YPntApczN2DeNYGI58ELpIC+vcH42+Pjd9igvv+0JPwnYFMYgITCgAgKFBAAIfkECAwAAAAsAAAAAE8APACG+vr6VvqG+fn5+Pj47+/v7u7u5eXl4e+p5+lf2NjY1NTU09PTxMTEmrbqlLw0ftLueNg4ct6CD8HHA81btbW1oLCgp6eno6OjnZ2dm5ubvJScwo5Smpqa6ma6ioqKU30rTYN1K6XDJasNWXfhYGBgdVvdb2EnyFo8e1WTUFBQSkpKPj4+oy37lzmPnTNFxQutuRdBPT09Ozs7SgYaUADQBkq2MjIyAFAALi4uKioqNBzUKChoFRUVIxIMDw8PCwsLCQkJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACP8AAQgcSLCgwYMIEypcKLADw4cAdkCcSLGixYsYM2p8WGKjx48gQ4rUuAHkjZEoU6oEKQEkiJUwY8qc2YDgiZs4T8xUmbNnzp0gfQr9iQCkCJ5Dk+oEelGp04o6QEZg6LQq04lVs16lmlXr1oRdvX41GLarxxkfy4odO1CtVYgjQLYg6/YtWwB17bLN+/QuXr5J/f4FLPSjCY2EhwpOXHjiA5AaCjL+KXjw5MqWGWPODHgzZ74CA4B0sFGzZ4GENbIAeeAg6NOS3cJ2XXY2WL22b/eEiAIkjNzAgwOoIbw47A/GPQNZwdwDAA4ycFDYXKGiD4IGYgxY0CO5wesDF1hBAECAh/eC4AtiIFExxOblzBUITJDDwHmC6QUWsMFAJoSV+QmQwgX3oUdQBj8wp8JpL4A0QYEQMkVDhBTK5IJIAQEAIfkEBBAAAAAsAAAAAGEAPQCF+vr6fvru9/f39vb29PT08PDw6enp4eHh3d3d1NTU09PTvr6+uLi4t7e3sLCwvLycwrZSzJ60qKio5JQEmt7qoNiglOQ0PLycD+nHA/VbCe8RJdMNioqKiIiIWZ/hYZcpdYPde32ThoaGyHg8AHgAnVvFampqnVtFvzn3uT9BW1tbVFRUQ0NDPz8/Pj4+BnK2KFBoLkoeOUGJ0yWreAA4cgaCUTB2ODg4Si4aMTExIyMjHh4eEhISDw8PCgoKCQkJCP8AAQgcSLCgwYMIEypcyLChw4cQF56ISLGixYsYM2rciDECR4owPoocSbKkyZMAQKBcybKly5IQXhYkIbOmTY4jcuocoRDDTQAXSu4cuvOnS6JIixrFSEFh0qc5lwqFClWqSKpYS26oibWr1Yxdwwp88bMGxrBev1ZEK1ZtQxQD2aZ1+1BuVroO7c7liIOl3rt4F/6lKtDDzxAUB1cNLFhxUsYKJzh+DDnhZKSVnV7WafLDys2cM1sGzZNggJ8PEm8W3fgy64QaALh+3fov7YaDXVo4avc2RLlvf84AC9i3RczGH8ZIzry5QsQ3UzifTh0A2ek/XGjnUGCFixwOqj9Y7EFQRAcAB3ac9EyX/EADBAA00CHeoXuCKnwwcFthZXbtCQzkQF/1MXQfACYMAIAAPBRoIH4SALDADRH51NyBCLTgAgsKOAgZDR6GCNlwN2Ug4ol0yeBbQAAh+QQIFAAAACwAAAAAVAA9AIX6+vol+w3z8/Pt7e3h4eHU1NTqtrrkvATIljy85JzC3lK/v7+xsbF1q92mpqaioqJ7pZMr9cNN03VTzStvsScGmrYAoACjffudg0W5Z0G/YffFW62XiY+KiopoaGhbW1vhP6nnOV9WSoZQUNBOTk4oeGguch5KVho+Pj44ODiaBup4KDiUDDSgAKByLoI2NjYpKSkPDw8DHVsJFxENDQ0NCwUJCQkICAgDAwMAAAAAAAAAAAAAAAAAAAAAAAAAAAAI/wABCBxIkKCMgggTKlzIsKHDhxAjSpxIsWLBERYzatzIsaNHjhg+ihxJsqRJhQZKljjJsqXLlwwbwJz5EoHNmwhoclSwEKdPnAst6KT4syjQoRuNKrXJUcLMpVCRVoRKlaaKqVSrSn2YtevWhiG6ZiUY4GtBsV7NJkQ71qKLk2y1qiUYt61LDRDryp0LQG9UvgL9LiV4Qq1gpYADHy6qkQPJxYwT94V8U+cBrpSZSp6cebNiyAopGKbseSBojwlMHi6N0K/ZGRLrsu6JdvZCEZwHS2RROrLtkRdKgvhNvLhAE8aTz4bA0QaK5x0EZmBwQ/nCGAgHpKBhXSH2gh4cfD5/WGH2eIELSAA4332g8+cFBLwgsP7kBJrnH8B4juND+4LsDRTgVi1oNCAANfyn4FcRLOjgUCs8KCFMG0wUEAAh+QQEMgAAACwAAAAAYQA9AIX6+vpN+3X39/fb29vY2NjW1tbq3rrU1NTe6k7k5ATItDzBwcG2trZ7zZN1091v2SdT9SsAyAAGwrYMvGyjpfutra2qqqqfn5+XsY+dq0WUlJSRkZG/iffFg62KioqGhoZ5eXnkZIR4UDgooGgumh5KfhpQeNBWcoZvb29ubm5jY2NyVoJVVVVLS0tGRkZAQEADRVuaLuqgKKCUNDS/CXc+Pj46OjoxF3kJPxElIw0rIQ8gICArHcMUFBQPDw8JCQkI/wABCBxIsKDBgwgTDhShsKHDhxAjSpxIsaLFixgHdsh4EQbHjyBDihxJEqOJkihTqlzJUmGGljBjypwp0QBNgSNuTlTAs6cCnTd9CvWp00HLoUiJAk2ZtCnPpQ9p7HTq1GAEqBepasX6UatXjAGweh3LNevYrTBjjDxLtuxUtlTdFgzREC5agTnkKrT7Va9DvncprtAJOK7fuoWbxuQAMrHiw3sdI4UMYAJCyZMJlqBMELNSzpc9P82IIajon6ATir6ZoLHn1IgdwwZwI3Lhhg9mA7it+yHfklKXwu1NsW9ZHCozE1/e8oTOGcyjl6Sgk6706yR/1NjugcGO7SBKklc47IPgBQ3YK5Yf+KGC3AYt1wtMoUJHCwLpI2rffgDFBgAWvJAfRPIBMIAAAAjQQ0QSYFcgC+4tIOCADhVYgA01uIAfShBQ6GFqMuiEwIckQsZDiSgSFBAAOw=="};
+const PIL_GIF_PX = [[[0, 0, 0, 255], [200, 30, 60, 255], [250, 250, 250, 255], [250, 250, 250, 255], [250, 250, 250, 255]], [[250, 250, 250, 255], [200, 60, 60, 255], [250, 250, 250, 255], [250, 250, 250, 255], [250, 250, 250, 255]], [[250, 250, 250, 255], [250, 250, 250, 255], [200, 90, 60, 255], [250, 250, 250, 255], [250, 250, 250, 255]], [[250, 250, 250, 255], [250, 250, 250, 255], [200, 120, 60, 255], [200, 120, 60, 255], [91, 91, 91, 255]], [[250, 250, 250, 255], [250, 250, 250, 255], [250, 250, 250, 255], [200, 150, 60, 255], [78, 78, 78, 255]], [[250, 250, 250, 255], [250, 250, 250, 255], [250, 250, 250, 255], [200, 180, 60, 255], [43, 33, 15, 255]]];
+/* ---------- media batch 3 ---------- */
+t('media inspector reads real encoder output (ffprobe-checked)', async () => {
+  const P = k => W().parseMediaFile(b64u8(MEDIA_FX[k]));
+  let r = P('mp4'); inc(r.format, 'MP4'); assert(Math.abs(r.duration - .2) < .01, 'mp4 duration'); const v = r.tracks.find(t => t.kind === 'video'), a = r.tracks.find(t => t.kind === 'audio');
+  eq(v.codec, 'H.264 / AVC'); eq(`${v.w}x${v.h}`, '64x48'); eq(Math.round(v.fps), 25); eq(a.codec, 'AAC'); eq(a.rate, 8000); eq(a.channels, 1); eq(r.tags.Title, 'Tiny'); eq(r.tags['Location (GPS)'], '+51.5007-000.1246/');
+  r = P('mkv'); inc(r.format, 'Matroska'); assert(Math.abs(r.duration - .208) < .005, 'mkv duration'); eq(r.tracks[0].codec, 'VP9'); eq(`${r.tracks[0].w}x${r.tracks[0].h}`, '32x24'); eq(r.tracks[1].codec, 'Opus'); eq(r.tracks[1].lang, 'ger'); eq(r.tracks[1].rate, 48000);
+  r = P('mp3'); inc(r.format, 'Layer III'); eq(r.tracks[0].rate, 8000); eq(r.tracks[0].channels, 1); eq(r.tags.Title, 'Sine'); eq(r.tags.Artist, 'Powertoy'); assert(Math.abs(r.duration - .566) < .002, 'mp3 duration (LAME delay/padding trimmed) ' + r.duration);
+  r = P('ogg'); eq(r.format, 'Ogg Opus'); eq(r.tracks[0].channels, 1); eq(r.tags.Title, 'Opus'); assert(Math.abs(r.duration - .3065) < .01, 'ogg duration ' + r.duration);
+  r = P('flac'); eq(r.format, 'FLAC'); eq(r.tracks[0].rate, 8000); eq(r.tracks[0].bits, 16); eq(r.duration, .25); eq(r.tags.Artist, 'Flac Artist');
+  r = P('wav'); eq(r.tracks[0].codec, 'PCM'); eq(r.tracks[0].bits, 16); eq(r.duration, .1);
+  eq(W().parseMediaFile(new Uint8Array(16)), null);
+  await go('mediainfo'); const dt = new DataTransfer(); dt.items.add(new File([b64u8(MEDIA_FX.mp4)], 'clip.mp4', { type:'video/mp4' })); const f = $('#mif-file'); Object.defineProperty(f, 'files', { value: dt.files, configurable:true }); f.dispatchEvent(new Event('change'));
+  for (let i = 0; i < 80 && !/clip\.mp4/.test(txt('#mif-out')); i++) await wait(50); inc(txt('#mif-out'), 'H.264 / AVC · 64×48 · 25 fps'); inc(txt('#mif-out'), 'records where it was made');
+});
+t('GIF decoder matches PIL on an interlaced, multi-palette, disposal-mode GIF', async () => {
+  const G = W().gifDecode(b64u8(MEDIA_FX.gif)); eq(`${G.w}x${G.h}`, '97x61'); eq(G.loop, 3); eq(G.frames.map(f => f.delay).join(), '50,80,120,160,200,500');
+  let bad = 0; G.frames.forEach((f, i) => [[0,0],[20,25],[50,25],[70,30],[10,50]].forEach(([x, y], k) => { const q = (y * G.w + x) * 4, want = PIL_GIF_PX[i][k], got = [...f.rgba.slice(q, q + 4)]; if (!(want[3] === 0 && got[3] === 0) && want.join() !== got.join()) bad++; })); eq(bad, 0);
+  const enc = await W().sampleGif(), back = W().gifDecode(enc); eq(back.frames.length, 12); eq(back.frames[11].delay, 600);
+  const white = new Uint8ClampedArray(64).fill(255), black = new Uint8ClampedArray(64).map((_, i) => i % 4 === 3 ? 255 : 0);
+  const g2 = W().gifDecode(W().gifEncode([white, black], 4, 4, { delay:[30, 70] })); eq(g2.frames.map(f => f.delay).join(), '30,70'); eq(g2.frames[0].rgba[0], 255); eq(g2.frames[1].rgba[0], 0);
+  let msg = ''; try { W().gifDecode(new Uint8Array(10)); } catch (e){ msg = e.message; } inc(msg, 'Not a GIF');
+  await go('gifframes'); for (let i = 0; i < 40 && $$('#gfx-list figure').length < 12; i++) await wait(50); eq($$('#gfx-list figure').length, 12); inc(txt('#gfx-info'), '12 frames'); $('#gfx-list figure').click(); assert($('#gfx-list figure').classList.contains('off'), 'click drops a frame');
+});
+t('video edit geometry: crop aspect, rotation and even sizes', async () => {
+  const g = W().videoGeom; eq(JSON.stringify(g(1920, 1080, { aspect:'1:1', rot:0, width:0 })), '{"cx":420,"cy":0,"cw":1080,"ch":1080,"ow":1080,"oh":1080}');
+  const v = g(1920, 1080, { aspect:'9:16', rot:0, width:720 }); eq(`${v.ow}x${v.oh}`, '608x1080'); eq(v.cw, 608);
+  const r = g(1920, 1080, { aspect:'orig', rot:90, width:0 }); eq(`${r.ow}x${r.oh}`, '1080x1920'); const r2 = g(1280, 720, { aspect:'9:16', rot:90, width:0 }); eq(`${r2.ow}x${r2.oh}`, '720x1280'); eq(r2.cw, 1280);
+  const o = g(321, 241, { aspect:'orig', rot:0, width:0 }); eq(o.ow % 2 + o.oh % 2, 0);
+  await go('videoedit'); assert($('#ved-go'), 'export button');
+});
+
+/* ---------- data batch ---------- */
+t('readTable sniffs delimiters, pads ragged rows and keeps real widths', () => {
+  const R = (s, o) => W().readTable(s, o);
+  eq(R('a\tb,c\tz\n1\t2,3\t4').delim, '\t'); eq(R('a;b;c\n1;"2;5";3').delim, ';'); eq(R('a,b\n1,2').delim, ',');
+  const T = R('\uFEFFname,age\n"Lee, A",3\nB\n'); eq(T.head.join('|'), 'name|age'); eq(T.rows[0][0], 'Lee, A'); eq(T.rows[1].length, 2); eq(T.widths.join(), '2,1');
+  eq(R('x,y\n1,2', { header: false }).head.join('|'), 'Column 1|Column 2'); eq(R('', {}).rows.length, 0);
+  eq(W().eval('asNum')('$1,234.50'), 1234.5); eq(W().eval('asNum')('12%'), 12); assert(isNaN(W().eval('asNum')('1,23')), '1,23 is not a number'); assert(isNaN(W().eval('asNum')('n/a')), 'n/a');
+});
+t('CSV studio pipeline: tidy, replace, split, merge, filter, dedupe, sort, columns', () => {
+  const T = W().readTable('id,name,city,spend\n3, Ada  Love ,London,10\n1,Grace Hopper,NYC,200\n\n2,Ada Love,london,9\n4,Alan Turing,Paris,n/a');
+  const X = o => W().csvTransform(T, o);
+  let r = X({ trim: true, dropEmpty: true }); eq(r.rows.length, 4); eq(r.rows[0][1], 'Ada Love'); inc(r.log.join(), '1 empty row dropped');
+  r = X({ trim: true, dropEmpty: true, dedupe: 'name', dedupeCase: true }); eq(r.rows.length, 3);
+  r = X({ dropEmpty: true, dedupe: 'city', dedupeCase: true }); eq(r.rows.map(x => x[0]).join(), '3,1,4');
+  r = X({ dropEmpty: true, sortCol: 'spend', sortDir: 1 }); eq(r.rows.map(x => x[0]).join(), '2,3,1,4');
+  r = X({ dropEmpty: true, sortCol: 'spend', sortDir: -1 }); eq(r.rows.map(x => x[3]).join(), 'n/a,200,10,9');
+  r = X({ dropEmpty: true, filterCol: 'spend', filterOp: '>', filterVal: '9' }); eq(r.rows.map(x => x[0]).join(), '3,1');
+  r = X({ dropEmpty: true, filterCol: 'city', filterOp: '=', filterVal: 'LONDON' }); eq(r.rows.length, 2);
+  r = X({ dropEmpty: true, filterCol: 'name', filterOp: 'regex', filterVal: '^a' }); eq(r.rows.length, 2);
+  r = X({ trim: true, dropEmpty: true, splitCol: 'name', splitSep: ' ', splitMax: 2 }); eq(r.head.join('|'), 'id|name 1|name 2|city|spend'); eq(r.rows[1].slice(1, 3).join('|'), 'Grace|Hopper');
+  r = X({ dropEmpty: true, mergeCols: 'city, id', mergeSep: '-', mergeName: 'key' }); eq(r.head.join('|'), 'key|name|spend'); eq(r.rows[0][0], 'London-3');
+  r = X({ dropEmpty: true, find: 'a', repl: '$', icase: true, findCol: 'name' }); eq(r.rows[2][1], '$d$ Love'); inc(r.log.join(), '7 replacements');
+  r = X({ dropEmpty: true, find: '(\\w+) (\\w+)', repl: '$2, $1', regex: true, findCol: 'name' }); eq(r.rows[1][1], 'Hopper, Grace');
+  r = X({ dropEmpty: true, keep: 'spend, 2, nope' }); eq(r.head.join('|'), 'spend|name'); inc(r.log.join(), 'no column "nope"');
+  let msg = ''; try { X({ find: '(', regex: true }); } catch (e){ msg = e.message; } assert(msg, 'bad regex throws');
+});
+t('table formatter: Markdown, ASCII, box, HTML, LaTeX, wiki and JSON', () => {
+  const F = (f, o) => W().formatTable(['Name', 'Qty'], [['A|b', '5'], ['Zoë', '120']], f, o);
+  eq(F('md'), '| Name | Qty |\n| ---- | --: |\n| A\\|b |   5 |\n| Zoë  | 120 |');
+  eq(F('md', { compact: true, align: 'left' }).split('\n')[1], '| --- | --- |');
+  eq(F('ascii'), '+------+-----+\n| Name | Qty |\n+------+-----+\n| A|b  |   5 |\n| Zoë  | 120 |\n+------+-----+');
+  inc(F('box'), '┌──────┬─────┐'); inc(F('box'), '├──────┼─────┤');
+  inc(F('html'), '<td style="text-align:right">120</td>'); inc(W().formatTable(['x'], [['<b>']], 'html'), '&lt;b&gt;');
+  eq(W().formatTable(['a_b', 'c'], [['50%', '#1']], 'latex', { align: 'left' }), '\\begin{tabular}{|l|l|}\n  \\hline\n  a\\_b & c \\\\\n  \\hline\n  50\\% & \\#1 \\\\\n  \\hline\n\\end{tabular}');
+  inc(F('wiki'), '| A&#124;b ||'); eq(JSON.parse(F('json'))[1].Qty, 120); eq(JSON.parse(W().formatTable(['zip'], [['02134']], 'json'))[0].zip, '02134');
+  eq(W().formatTable(['a', 'b'], [['1,2', 'x"y']], 'csv'), 'a,b\n"1,2","x""y"');
+  eq(W().eval('cellW')('日本'), 4); eq(W().eval('cellW')('ab'), 2);
+  const P = s => W().parseAnyTable(s);
+  let T = P('| a | b |\n|---|:-:|\n| 1 | x\\|y |'); eq(T.from, 'Markdown'); eq(T.rows[0][1], 'x|y');
+  T = P(F('box')); eq(T.from, 'drawn table'); eq(T.rows[1].join(), 'Zoë,120');
+  T = P('[{"a":1,"b":{"c":2}},{"a":3,"d":null}]'); eq(T.head.join(), 'a,b,d'); eq(T.rows[0][1], '{"c":2}'); eq(T.rows[1][2], '');
+  T = P('{"x":{"n":1},"y":{"n":2}}'); eq(T.head.join(), 'key,n'); eq(T.rows[1].join(), 'y,2');
+  T = P('a\tb\n1\t2'); eq(T.from, 'TSV');
+});
+t('CSV profile flags ragged rows, bad values, dup headers and mangled IDs', () => {
+  const T = W().readTable('id,email,id,amount,phone\n1,a@x.com,1,10,4.47E+11\n2,bad-email,2,12,4.47E+11\n3,c@y.org,3,x,447123\n3,c@y.org,3,x,447123\n4,d@z.io\n');
+  const P = W().profileTable(T), txt2 = P.issues.map(i => i.text).join('\n');
+  inc(txt2, 'Header “id” appears 2 times'); inc(txt2, '1 row has a different number of fields'); inc(txt2, 'row 5');
+  inc(txt2, '“email”: 1 value does not look like an email address (row 2)'); inc(txt2, '1 duplicate row'); inc(txt2, '1.2E+15');
+  eq(P.cols[0].type, 'integer'); eq(P.cols[0].min, 1); eq(P.cols[0].max, 4); eq(P.cols[3].type, 'text');
+  const A = W().aggregate(W().readTable('k,v\nb,1\na,2\nb,3\n,4'), 0, 1, 'sum'); eq(JSON.stringify(A.pts), '[["b",4],["(blank)",4],["a",2]]');
+  const D = W().aggregate(W().readTable('d,v\n2024-03-01,1\n2024-01-01,2\n2024-02-01,3'), 0, 1, 'avg'); assert(D.ordered, 'dates are ordered'); eq(D.pts.map(p => p[0]).join(), '2024-01-01,2024-02-01,2024-03-01');
+  const many = W().readTable('c\n' + Array.from({ length: 40 }, (_, i) => 'v' + (i % 30)).join('\n')); const M = W().aggregate(many, 0, -1, 'count', 25); eq(M.pts.length, 25); eq(M.folded, 6); inc(M.pts[24][0], 'Other');
+});
+t('join, anti-join, append and split', () => {
+  const A = W().readTable('id,name\n1,Ada\n2,Grace\n3,Alan\n'), B = W().readTable('ID,name,team\n1,X,red\n1,Y,blue\n4,Z,green');
+  let r = W().joinTables(A, B, { mode: 'inner', ka: 0, kb: 0 }); eq(r.head.join('|'), 'id|name|name (B)|team'); eq(r.rows.length, 2);
+  r = W().joinTables(A, B, { mode: 'left' }); eq(r.rows.length, 4); eq(r.rows[3].join('|'), '3|Alan||');
+  r = W().joinTables(A, B, { mode: 'full' }); eq(r.rows.length, 5); eq(r.rows[4].join('|'), '4||Z|green'); inc(r.stats, '1 B rows unmatched');
+  r = W().joinTables(A, B, { mode: 'anti' }); eq(r.rows.map(x => x[1]).join(), 'Grace,Alan');
+  r = W().joinTables(A, B, { mode: 'append' }); eq(r.head.join('|'), 'id|name|ID|team'); eq(r.rows.length, 6); eq(r.rows[3].join('|'), '|X|1|red');
+  const C = W().joinTables(W().readTable('k\nAB'), W().readTable('k,v\nab,1'), { mode: 'inner', icase: true }); eq(C.rows.length, 1);
+  const T = W().readTable('c,v\nx,1\ny,2\nx,3\n\nz,4\ny,5');
+  eq(W().splitTable(T, { mode: 'rows', n: 2 }).map(p => p.rows.length).join(), '2,2,1');
+  eq(W().splitTable(T, { mode: 'files', n: 2 }).map(p => p.rows.length).join(), '3,2');
+  eq(W().splitTable(T, { mode: 'value', col: 0 }).map(p => p.key + p.rows.length).join(), 'x2,y2,z1');
+  eq(W().eval('fileSlug')('São Paulo / BR'), 'Sao-Paulo-BR');
+});
+t('JSON tree helpers: paths, stats, search, NDJSON, error positions', () => {
+  const P = (p, s) => W().jsonPathOf(p, s), path = ['store', 'in stock', 0, 'a'];
+  eq(P(path, 'js'), 'data.store["in stock"][0].a'); eq(P(path, 'jp'), "$.store['in stock'][0].a"); eq(P(path, 'jq'), '.store["in stock"][0].a');
+  eq(P([], 'jq'), '.'); eq(P([2, 'x'], 'jq'), '.[2].x'); eq(P(["it's"], 'jp'), "$['it\\'s']");
+  const v = { a: [1, 'two', null, { b: true }], c: { hello: 'World' } }, s = W().jsonStats(v);
+  eq(`${s.objects},${s.arrays},${s.strings},${s.numbers},${s.booleans},${s.nulls},${s.keys},${s.depth}`, '3,1,2,1,1,1,4,4');
+  eq(JSON.stringify(W().jsonSearch(v, 'WOR')), '[["c","hello"]]'); eq(JSON.stringify(W().jsonSearch(v, 'hel')), '[["c","hello"]]'); eq(W().jsonSearch(v, 'zzz').length, 0);
+  eq(W().parseJsonLoose('{"a":1}\n{"a":2}').kind, 'NDJSON');
+  let msg = ''; try { W().parseJsonLoose('{\n  "a": 1,\n  oops\n}'); } catch (e){ msg = e.message; } inc(msg, 'line 3');
+});
+t('data tools work end to end in the UI', async () => {
+  await go('csvstudio'); await wait(250);
+  inc(txt('#csvs-log'), '8 rows out'); inc(txt('#csvs-log'), '1 duplicate removed'); eq($$('#csvs-prev tbody tr').length, 8);
+  $('#csvs-sort').value = 'spend'; $('#csvs-sort').dispatchEvent(new Event('change')); $('#csvs-dir button[data-d="-1"]').click(); await wait(250);
+  eq($('#csvs-prev tbody tr td:nth-child(2)').textContent, 'Margaret Hamilton');
+  $('#csvs-fmt button[data-f="json"]').click(); await wait(50); eq(JSON.parse($('#csvs-out').value).length, 8);
+  await go('csvprofile'); await wait(250); inc(txt('#cpf-iss'), 'duplicate row'); eq($$('#cpf-cols tbody tr').length, 7); assert($('#cpf-cv').width > 100, 'chart drawn'); inc(txt('#cpf-note'), 'Rows per plan');
+  await go('csvjoin'); await wait(250); eq($('#cjn-ka').value, 'customer'); inc(txt('#cjn-log'), '3 of 4 A rows matched');
+  $('#cjn-mode button[data-m="anti"]').click(); await wait(50); inc(txt('#cjn-log'), '1 of 4 A rows have no match');
+  await go('csvsplit'); await wait(250); eq($$('#csx-list .ajrow').length, 3);
+  $('#csx-mode button[data-m="value"]').click(); $('#csx-col').value = 'plan'; $('#csx-col').dispatchEvent(new Event('change')); await wait(250); inc(txt('#csx-list'), 'data-Team.csv');
+  await go('jsontree'); await wait(250); eq($('#jtv-path').textContent, 'data');
+  set('#jtv-q', 'gibson'); await wait(350); inc(txt('#jtv-hits'), '1 match'); eq($('#jtv-path').textContent, 'data.store.books[1].author');
+  $('#jtv-ps button[data-p="jq"]').click(); eq($('#jtv-path').textContent, '.store.books[1].author');
+  set('#jtv-in', '{"a":'); await wait(350); inc(txt('#jtv-err'), 'JSON');
+  await go('tablefmt'); await wait(100); inc($('#tbf-out').value, '| Jupiter |'); inc(txt('#tbf-info'), 'TSV');
+  $('#tbf-fmt').value = 'box'; $('#tbf-fmt').dispatchEvent(new Event('change')); inc($('#tbf-out').value, '┌');
+});
+/* ---------- utilities batch ---------- */
+t('list formatter: SQL IN with quote escaping, arrays, Oracle chunks', () => {
+  const F = (i, f, o) => W().listFormat(i, f, o);
+  eq(F(['1', '2', '30'], 'sql'), 'IN (1, 2, 30)'); eq(F(['a', "O'Brien"], 'sql'), "IN ('a', 'O''Brien')"); eq(F(['a', 'b'], 'sql', { column: 'id' }), "id IN ('a', 'b')");
+  eq(F(['a', "it's"], 'py', { quote: 'single' }), "['a', 'it\\'s']"); eq(F(['1', 'x'], 'json'), '["1","x"]'); eq(F(['1', '2'], 'json'), '[1,2]'); eq(F(['x"y'], 'js'), '["x\\"y"]');
+  eq(F(['a', 'b'], 'values'), "VALUES\n  ('a'),\n  ('b')"); eq(F(['a', 'b', 'c'], 'csv', { quote: 'none', perLine: 2 }), 'a, b,\n  c');
+  const big = Array.from({ length: 2001 }, (_, i) => String(i)), s = F(big, 'sql', { column: 'id' }); eq((s.match(/id IN/g) || []).length, 3); assert(s.startsWith('(id IN (0, 1'), 'chunks are OR-ed in parentheses');
+  eq(W().splitList('a,b, c').length, 3); eq(W().splitList('a b\nc d').length, 2); eq(W().splitList('x\ty').length, 2);
+});
+t('regex library: every example matches and exports are well-formed', () => {
+  const L = W().eval('REGEX_LIB'), as = W().regexAs;
+  for (const [, n, src, flags, kind, ex] of L){ const ok = kind === 'v' ? new RegExp(src, flags).test(ex) : new RegExp(src, flags.includes('g') ? flags : flags + 'g').test(ex); assert(ok, 'example fails: ' + n); }
+  const email = L.find(x => /^Email/.test(x[1]));
+  assert(!new RegExp(email[2]).test('not an email'), 'email rejects junk'); assert(!new RegExp(L.find(x => x[1] === 'IPv4 address')[2]).test('256.1.1.1'), 'IPv4 rejects 256');
+  eq(as('a/b', 'gi', 'js'), '/a\\/b/gi'); eq(as('a\\/b', '', 'js'), '/a\\/b/'); eq(as('\\d+', 'i', 'py'), "re.compile(r'\\d+', re.IGNORECASE)");
+  eq(as('\\d+', 'im', 'go'), 'regexp.MustCompile(`(?im)\\d+`)'); inc(as('(?<=x)y', '', 'go'), 'no lookaround'); eq(as('a"b', 'i', 'java'), 'Pattern.compile("a\\"b", Pattern.CASE_INSENSITIVE)');
+  eq(as("it's/x", 'iu', 'php'), "'/it\\'s\\/x/iu'"); inc(as('\\p{L}', 'u', 'py'), 'regex module');
+});
+t('git branch names: ticket from links, filler words, length and git rules', () => {
+  const B = o => W().branchName(o);
+  eq(B({ ticket: 'https://acme.atlassian.net/browse/PAY-2041', title: "Add SAML login for the admins" }), 'feature/pay-2041-add-saml-login-admins');
+  eq(B({ type: 'fix', ticket: 'https://github.com/o/r/issues/42', title: 'Crash on émoji names!' }), 'fix/42-crash-emoji-names');
+  eq(B({ type: '', ticket: '', title: 'Hello World', lower: false, sep: '_' }), 'Hello_World');
+  eq(B({ type: 'chore', title: 'one two three four five six seven', max: 20 }), 'chore/one-two-three');
+  eq(B({ type: 'docs', ticket: 'ab-7', title: 'x', slashType: false }), 'docs-ab-7-x');
+  eq(W().branchProblems('feature/ok-1').length, 0); assert(W().branchProblems('a..b').length, '..'); assert(W().branchProblems('bad name').length, 'space'); assert(W().branchProblems('x.lock').length, '.lock'); assert(W().branchProblems('-x').length, 'leading -');
+});
+t('week numbers: ISO edge years, US weeks and week starts', () => {
+  const I = (y, m, d) => { const r = W().isoWeek(new (W().Date)(y, m - 1, d)); return `${r.year}-W${r.week}`; };
+  eq(I(2026, 12, 3), '2026-W49'); eq(I(2021, 1, 3), '2020-W53'); eq(I(2024, 12, 30), '2025-W1'); eq(I(2015, 12, 31), '2015-W53'); eq(I(2023, 1, 1), '2022-W52');
+  eq(W().eval('isoWeeksIn')(2020), 53); eq(W().eval('isoWeeksIn')(2026), 53); eq(W().eval('isoWeeksIn')(2025), 52);
+  const s = W().isoWeekStart(2026, 1); eq(`${s.getFullYear()}-${s.getMonth() + 1}-${s.getDate()}`, '2025-12-29');
+  eq(W().usWeek(new (W().Date)(2026, 0, 3)), 1); eq(W().usWeek(new (W().Date)(2026, 0, 4)), 2); eq(W().eval('dayOfYear')(new (W().Date)(2024, 11, 31)), 366);
+});
+t('relative time both ways', () => {
+  eq(W().eval('relTime')(-3 * 864e5, 'en'), '3 days ago'); eq(W().eval('relTime')(864e5, 'en'), 'tomorrow'); eq(W().eval('relTime')(14 * 864e5, 'en'), 'in 2 weeks'); eq(W().eval('relTime')(-2 * 36e5, 'en'), '2 hours ago');
+  eq(W().eval('relTime')(-400 * 864e5, 'en', { numeric: 'always' }), '1 year ago'); eq(W().eval('relTime')(-864e5, 'de'), 'gestern');
+  const base = new (W().Date)(2026, 11, 3, 12, 0, 0), P = s => { const d = W().parseRelative(s, base); return d && `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  eq(P('in 3 days'), '12/6 12:00'); eq(P('2 hours ago'), '12/3 10:00'); eq(P('a couple of weeks ago'), '11/19 12:00'); eq(P('in 90 minutes'), '12/3 13:30');
+  eq(P('next friday'), '12/4 12:00'); eq(P('last thursday'), '11/26 12:00'); eq(P('next month'), '1/3 12:00'); eq(P('yesterday'), '12/2 12:00'); eq(P('3 days'), null); eq(P('banana'), null);
+});
+t('time calculator: ranges, overnight, durations, subtraction', () => {
+  const S = l => W().timeLineSec(l);
+  eq(S('Mon 9:00-12:30, 13:15-17:45'), 8 * 3600); eq(S('8:45am to 5:10pm'), 8 * 3600 + 25 * 60); eq(S('22:00-02:30 # night'), 4.5 * 3600);
+  eq(S('7h 30m'), 7.5 * 3600); eq(S('- 45 min'), -2700); eq(S('1:02:03'), 3723); eq(S('1.5 hours'), 5400); eq(S('12pm-1pm'), 3600); eq(S('lunch'), null); eq(S('2026-12-03'), null);
+  eq(W().eval('hms')(27 * 3600 + 40 * 60, false), '27:40'); eq(W().eval('hms')(-61), '−0:01:01');
+});
+t('teams are fair and complete; amounts in words; rule of three', () => {
+  const names = Array.from({ length: 11 }, (_, i) => 'p' + i), T = W().makeTeams(names, { teams: 3 });
+  eq(T.length, 3); eq(T.map(t => t.length).sort().join(), '3,4,4'); eq(T.flat().sort().join(), names.slice().sort().join());
+  eq(W().makeTeams(names, { size: 4 }).length, 3); eq(W().shuffleSecure([1, 2, 3]).sort().join(), '1,2,3');
+  const A = (n, o) => W().amountWords(n, o);
+  eq(A(1234.5), 'One thousand two hundred thirty-four dollars and fifty cents'); eq(A(1234.5, { style: 'cheque' }), 'One thousand two hundred thirty-four dollars and 50/100');
+  eq(A(1, { cur: 'GBP' }), 'One pound'); eq(A(2.01, { cur: 'GBP' }), 'Two pounds and one penny');
+  eq(A(12345678, { cur: 'INR', indian: true, only: true }), 'One crore twenty-three lakh forty-five thousand six hundred seventy-eight rupees only');
+  eq(A(1005, { cur: 'NONE', and: true }), 'One thousand and five'); eq(A(101, { cur: 'NONE', and: true }), 'One hundred and one'); eq(A(5000, { cur: 'JPY', caseStyle: 'upper' }), 'FIVE THOUSAND YEN');
+  eq(A(21.5, { caseStyle: 'title' }), 'Twenty-One Dollars and Fifty Cents'); eq(W().intWords(1e21), null);
+  eq(JSON.stringify(W().simplifyRatio(1.5, 2.25)), '[2,3]'); eq(JSON.stringify(W().simplifyRatio(4, 300)), '[1,75]');
+});
+t('curl converter also writes axios, HTTPie and Go', async () => {
+  await go('curl'); set('#cu-in', `curl -u bob:pw -k -F 'a=1' -F 'f=@x.txt' https://x.test/u`); await wait(30);
+  inc($('#cu-hp').value, "http --form --verify=no -a 'bob:pw' POST 'https://x.test/u' 'a=1' 'f@x.txt'");
+  inc($('#cu-ax').value, 'auth: { username: "bob", password: "pw" }'); inc($('#cu-ax').value, 'rejectUnauthorized: false');
+  const g = $('#cu-go').value; inc(g, 'mime/multipart'); inc(g, 'req.SetBasicAuth(`bob`, `pw`)'); inc(g, 'InsecureSkipVerify: true'); assert(!/Authorization/.test(g), 'basic auth not duplicated as a header');
+  set('#cu-in', `curl https://x.test -d 'a=1&b=two+words'`); await wait(30); inc($('#cu-hp').value, "--form POST 'https://x.test' 'a=1' 'b=two words'");
+});
+t('utility tools render in the UI', async () => {
+  await go('regexlib'); await wait(60); assert($$('#rxl-list .rxlrow').length > 40, 'library listed'); set('#rxl-t', '192.168.0.1'); await wait(30);
+  assert($('#rxl-list .rxlrow.ok b').textContent.length > 0, 'a pattern matches'); $('#rxl-only').click(); await wait(30); inc(txt('#rxl-list'), 'IPv4'); assert(!/UK postcode/.test(txt('#rxl-list')), 'only matches');
+  await go('kbtest'); await wait(30); const D0 = D(); eq(D0.querySelectorAll('#kbt-kb .k').length, W().eval('KB_CODES.length'));
+  D0.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA', key: 'a', bubbles: true })); D0.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyS', key: 's', bubbles: true }));
+  assert($('#kbt-kb [data-code="KeyA"]').classList.contains('down'), 'A down'); eq(txt('#kbt-max'), '2 keys');
+  D0.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyA', key: 'a', bubbles: true })); D0.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyS', key: 's', bubbles: true }));
+  assert($('#kbt-kb [data-code="KeyA"]').classList.contains('done'), 'A done'); inc(txt('#kbt-info'), '2 of');
+  await go('weeknum'); set('#wkn-w', '2026-W10'); await wait(30); eq($('#wkn-d').value, '2026-03-02'); inc(txt('#wkn-iso'), '2026-W10-1'); eq($$('#wkn-all button').length, 53);
+  await go('timecalc'); await wait(30); eq(txt('#tcl-tot'), '27:40'); eq(txt('#tcl-r'), '17:05');
+  await go('teams'); await wait(30); eq($$('#tms-out .tm').length, 3);
+  await go('amountwords'); await wait(30); inc(txt('#amw-f'), '$1,234.50');
+});
+const ENC_FX = {"rc4-40": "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EW8LN9wizlGLCtIZPWaiOTg/pGgOCmVuZHN0cmVhbQplbmRvYmoKNiAwIG9iago8PAovUHJvZHVjZXIgPDQ5YzRiYjFjN2VkYmZhNGM+Ci9DcmVhdGlvbkRhdGUgPDdkOTFmZTQ5M2U5OWE0MDc1ZjY1YTU4NjIxYzQzMGI4YWM1ZDBjYTNjOGU4MjI+Ci9UaXRsZSA8NmFjZWFmMGI2OWRiYjU0MTA2MjJmOGRhMzVkNGVhYTg+Cj4+CmVuZG9iago3IDAgb2JqCjw8Ci9WIDEKL1IgMgovTGVuZ3RoIDQwCi9QIDUxNgovRmlsdGVyIC9TdGFuZGFyZAovTyA8OTRlODA5NDQxOTY2MmE3NzQ0NDJmYjA3MmUzZDlmMTllOWQxMzBlYzA5YTRkMDA2MWU3OGZlOTIwZjdhYjYyZj4KL1UgPGQ0NjQyMDFlNGZhNzAyMmI2NDNmMjI1NzkzM2E0MzhmYjRiZGMzNmVhOTQxMzQ4ZjBjMDA3MWVjMmM3OGZjNGQ+Cj4+CmVuZG9iagp4cmVmCjAgOAowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA2NCAwMDAwMCBuIAowMDAwMDAwMTIzIDAwMDAwIG4gCjAwMDAwMDAyNTcgMDAwMDAgbiAKMDAwMDAwMDM1NCAwMDAwMCBuIAowMDAwMDAyNzM5IDAwMDAwIG4gCjAwMDAwMDI4OTQgMDAwMDAgbiAKdHJhaWxlcgo8PAovU2l6ZSA4Ci9Sb290IDEgMCBSCi9JbmZvIDYgMCBSCi9JRCBbIDw4NDVjZjc4YTRmOGIwYzE0MDAyNTJkOWM5MjcwNTA2OD4gPGQ1MmEzM2MxNTMyZjU0Mzk1MWJjYTIzMWZiYjA1NGZiPiBdCi9FbmNyeXB0IDcgMCBSCj4+CnN0YXJ0eHJlZgozMTAxCiUlRU9GCg==", "rc4-128": "JVBERi0xLjMKJeLjz9MKMSAwIG9iago8PAovVHlwZSAvQ2F0YWxvZwovUGFnZXMgMiAwIFIKPj4KZW5kb2JqCjIgMCBvYmoKPDwKL1R5cGUgL1BhZ2VzCi9LaWRzIFsgMyAwIFIgXQovQ291bnQgMQo+PgplbmRvYmoKMyAwIG9iago8PAovVHlwZSAvUGFnZQovUGFyZW50IDIgMCBSCi9NZWRpYUJveCBbIDAgMCA1OTUuMjggODQxLjg5IF0KL1Jlc291cmNlcyA8PAovRm9udCA8PAovRjEgNCAwIFIKPj4KPj4KL0NvbnRlbnRzIDUgMCBSCj4+CmVuZG9iago0IDAgb2JqCjw8Ci9UeXBlIC9Gb250Ci9TdWJ0eXBlIC9UeXBlMQovQmFzZUZvbnQgL0hlbHZldGljYQovRW5jb2RpbmcgL1dpbkFuc2lFbmNvZGluZwo+PgplbmRvYmoKNSAwIG9iago8PAovTGVuZ3RoIDIzMzMKPj4Kc3RyZWFtCtUAn0iiEtHUy08TUmGmHSoD9n5Netsp8Rs9VI55XvoYsCNrFWnmKq3d4BieKJg5dFlfbdj3C0ynXqfExEoRdKUQSlwbzRonJhwqKiGnWnKYAQ5T4i6xnU7PZ7vgO53BamaKVlaoqxEoE3R+a3m0dD/c3sFsnPnj/ik+Ex5ZxpnNsMU5Tvvegw73TiG1S93rDpD4NUqdtWVfCDn9qfxqbfXjT0MEfxG9qo+yogc4OywFEzwMy3BV2DlPyOVId014VWxKeteB1PU7PLFBKO+aJxfMyUONjFwxQJ/29gTaoBC2rrs6i6sEMz+6cX27/954tWIwh6FaIPA33d0Ik9kvtLYhyTaEnia9ug6NSG6E635pKQHvE0UaVn2OlDv3kAfI8/EHhZJb7bUzsHuQNXy15Yodbn5XgaOFSxn2WHBFiNkAKKYWDdzq1ZmizmEpdWIvADx4IQo0DetRTcVnagQTY0/bxOn+8P5FT+emP5DYYmTGfUWxlpRZd4airl+jLPFkNkCLEpaTBJjFsD4DuHY+wJvfDM8hrzMiv7SUQFxuxXBSMAc9Vd4Bxyl5N2P8tRj8WcLEkp6lu6An52iKTOKQbcitJWXKw8smCkjxWu4EgaY5AzlGL+F96CWkNWlF1CK/RK5Qm+ITWR55iyfkqmHwd4rSB/lL8MocXXMCqKe2J7WfFOkkCsilhlK0ySgc11GjQjwU5k3F38yT/kBRpXUetW2hM9pEPrjnDcntuWj0NrhjyeCKFo0TAMNsHvuGNFA2EDvUJRBs8eIIPX0jAiuCGmE/0J9VDCVnZktgLCd4qhHdFZ+r01QyC4Dpll3xQDPumdVxhNOBo0C+HcK7W/oTVVC19/S5mTp/EdwXrN7Le3Ko3aI7GPHgW//vK1XiLq0qRcpp92geEx2NU0pCNNylr4/+8szQL5GaHWbKtb8HGfKifWM5+22qL2COy40vRUeV+in9tkmmWHJbE5KL1SRJsIyg7xr2znCRnP5HUwmYOyCQMElVTqBzT1nXZaj9RuM2KPMZ0UjpnBIu/eaXnIcZVcOnz0SBDdVGhZ5+Cun/ITU+qW2qvSGyLk6bLGZCh/7ByaUImtUPRW/T/t3qMJLm7zojgIy8gtt1pzFC+OdFM6wfihlxjYbES+SPf9Dd57Rpm4gi2K22PmjV+8/ggy2NkGB1fO0OHlNFf/I7Q7p0n1Ka70pxI6mT92de3VgWjtzoRYqLeVL3b/6THqgTozS6/Ai8NkMowEAbu2VBEWhTwX795Wvwv7RB0xtBfDNGn3v198nqhZ6tN3o5NXORnJojbHX2dgs4E7XYRLn656dp7eVuHzgEPDN7qdZePQw57PF9I30sVVbZANTIreSlLLOAbMIqeJQLuI/0ijorTfIbF3xBFGf/vx15e43YaLsPjaUvLGEisy57YninRhytwUK6nW26/sjIXrTPg0Q/p6DH5ObzeAXLyc2eSEVlZdsH/TV/7sFXFlTPs9hWV4G+g5bzHCwQN/iFdUCvlySUnbd/YYkoJtabeTeYt52BzIlntlGHZy1BxgP32pvwiJvFyo3uLzYCreWyaYxzfGYChKH3Y0n7hEwmblqqFVVf3G3vPr0C2qHMSouXbjb9GEVofD7HZ4O/YEV+bc9hCY4cMQEHHI/IrkRqNq5UmVcE4Zb50Uh4Fo2N0cKyA+26OBRqkvGiqmo4fTlzT+ibSwQfrW83J48PBPLw0xfAY0cd4eHSgGFXVCHDjK1bfOT6zpt706oPGpJFyiWdIMFOZqJjUIXm4Pm4lCcUtuAHEJp32yVZN0EEmS+aaKzmugfJ9SFJFe+u7/74t3PP7FkDU03580Uk0dYMCESinPImFkcuH7PyjY8CN26zk6d7jzVwVwn06XKRo3V8AJn0sQfjft6LenE39HCm+h03R33w0Bs8ru5yQ3ZidRBaE5TqG+kZXcM9lZ84xECFdNLU+blhOzJQKlqliPYEuBYedK9+J3JzhXglPVgQ+aZiv2LqgocOINNa0kV5TM4h0u945fC+FC5tFmSkUn2Hkw0xRuATcORgnjV0sQqD7gMx8uY2PxHw4sCerD6pylYMdTD7ItizGn9a5jPodSgjJ2cCDYrhjF/xMy7RT5N1RdDjO8TgF2gnuapk9JP5dugC1u9g4ReVYgGbNgxOYJm3L5/1lbVd7yqIdV+SA4e5UUnvjdiunTxi62DZk8Q2zVJpZ34e+c+bWR5z8KCqZq4Wwp9SAjcnL9wf9B3tSS8EzNfunEl66pmWEEaijf7w1AAffV8JMt4Wk4K9oebl8ia+dfWF7M74nGXMwjPs4c9T8SABEkfzX+x/PhjfYkKEDqmU/OFGNPj8ZfHSCvQJmv0M810d22ZXQstC4i/PGruIskfH1D8mgOB1M08/gigXFEyrUE0gXZFHBNgYlNIEPy4trTBN1Q7eg93we6CGIYIOM9BChr6hYP9jTEPDuIfu5ELr3zNcsL+EagD/1v+XSpKCAuOS2isagDvH8Lswd4FZSvTQFD2EYyWri07vcTDCfSp6JX0toTlX1c0jkEw/ODQAyppjGq9zjLDfRlpg5FR2iWQk2JnlLdish9xRR6DRfqbMcyHFv6vCNegWE7hHPIpUdwO0l7F79g4bkW4YfQCKSFynn0aNgXI75OuFdoA7GFZXcnt33RGjOnU4VGtFxUu6wqHAKwlaET/UvGqp5/BF/zGxW6isa0C3l3GYTEls5Arp0ee5aBpZCzcuwSGGb8vp13uOL56U55APLPG4FGgUnjabNsKXSywLaw3tKuTSJOkc2Vwj8lRky1LTtpZKoj8QyHxjJN+NpVQsnEwYPBTFjun1h++ssXXUVm3IgIoK+V7D58BoLvIPjfUA7hnZwV6rOOVeotxJ+017GCaepDc1GyISzdm/e95YJMJ2ZhhaaeleVMm8IXef2s3zDQ7ragCkaUUBA2vMPMuv/VTkme6kOFZlg34PIiruIp18wvTKi2YTaUE/V6e1k+WlHb7mzTdyx9wuEx5qOvHZ1U5BAzR2kWx0qA0+fxYJzlQoNGQNOjE2mBHeGL29WtzKvzcp74Q5gqbrhbOjlzcxVWBV4V7rAPjGIx9AWdKLcGcZBQ0kNX5gT51aw+qVZvq6bHtvCmVuZHN0cmVhbQplbmRvYmoKNiAwIG9iago8PAovUHJvZHVjZXIgPGIwZWFjZjU2MmUxYmQ5Mzk+Ci9DcmVhdGlvbkRhdGUgPDg0YmY4YTAzNmU1OTg3NzJkNWIwZTFmNDBmZjgyOWUyZjU1OTkzMmUwZmIyMTk+Ci9UaXRsZSA8OTNlMGRiNDEzOTFiOTYzNDhjZjdiY2E4MWJlOGYzZjI+Cj4+CmVuZG9iago3IDAgb2JqCjw8Ci9WIDIKL1IgMwovTGVuZ3RoIDEyOAovUCA1MTYKL0ZpbHRlciAvU3RhbmRhcmQKL08gPDBiYTM4MzVmODhmOTAzODhlNzRlNTQ1ODQxMjVjZTE0MmJlMGRlMjRjNmIwZDM3NzQ2ZTA3NWI4OTE3NTY2NzE+Ci9VIDw2NGUzY2Q5NDQzN2VkYjMxNmY3MDZjYzI2Y2FiNTU1ZDI4YmY0ZTVlNGU3NThhNDE2NDAwNGU1NmZmZmEwMTA4Pgo+PgplbmRvYmoKeHJlZgowIDgKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDE1IDAwMDAwIG4gCjAwMDAwMDAwNjQgMDAwMDAgbiAKMDAwMDAwMDEyMyAwMDAwMCBuIAowMDAwMDAwMjU3IDAwMDAwIG4gCjAwMDAwMDAzNTQgMDAwMDAgbiAKMDAwMDAwMjczOSAwMDAwMCBuIAowMDAwMDAyODk0IDAwMDAwIG4gCnRyYWlsZXIKPDwKL1NpemUgOAovUm9vdCAxIDAgUgovSW5mbyA2IDAgUgovSUQgWyA8ODQ1Y2Y3OGE0ZjhiMGMxNDAwMjUyZDljOTI3MDUwNjg+IDw2MzhjZDI2YmRmNGVhZWYwYzE1M2RlZDg3NmUwMThiZD4gXQovRW5jcnlwdCA3IDAgUgo+PgpzdGFydHhyZWYKMzEwMgolJUVPRgo=", "aes-128": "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XqwLd3qfTd8907zQtudwrIbtAw/ucIP3II1LQgO5ip2uVQ638XNEawplbmRzdHJlYW0KZW5kb2JqCjYgMCBvYmoKPDwKL1Byb2R1Y2VyIDw4ZTc0ZDA3NGU5ZTFhNDdmZmQ4Y2QxMzEzMDMzNThiOTRjYWFiZjhmNjY3MDE2YjRiZGIyYTQ1YjFhOWFmNGE0PgovQ3JlYXRpb25EYXRlIDxhOTg5MmJiMTEyYjE2Njg2YmM4YThhNGZmMGZiYWMzMGQ2YjFhODZkMjcyZmViMDQxNjc1NjQ0OGRiZjhmYmZjYjEwNWI2NjZiZGRmYWI4ZDExZGZjYmVkOWM2OWE0NmQ+Ci9UaXRsZSA8ZDU1YjUwNjZmOWQ3YzkzMDhlN2E5MTQwMGJmN2I2ZDg5YjI5YzNkMjlkYzM5NjhlYmExNGY3NWJlNjNkMWJhNjFjNTBiMDI1MjM2MTgxYjM3OGY2MGQyNTZjNzY4N2E1Pgo+PgplbmRvYmoKNyAwIG9iago8PAovViA0Ci9SIDQKL0xlbmd0aCAxMjgKL1AgNTE2Ci9GaWx0ZXIgL1N0YW5kYXJkCi9PIDwwYmEzODM1Zjg4ZjkwMzg4ZTc0ZTU0NTg0MTI1Y2UxNDJiZTBkZTI0YzZiMGQzNzc0NmUwNzViODkxNzU2NjcxPgovVSA8NjRlM2NkOTQ0MzdlZGIzMTZmNzA2Y2MyNmNhYjU1NWQyOGJmNGU1ZTRlNzU4YTQxNjQwMDRlNTZmZmZhMDEwOD4KL0NGIDw8Ci9TdGRDRiA8PAovQXV0aEV2ZW50IC9Eb2NPcGVuCi9DRk0gL0FFU1YyCi9MZW5ndGggMTYKPj4KPj4KL1N0bUYgL1N0ZENGCi9TdHJGIC9TdGRDRgo+PgplbmRvYmoKeHJlZgowIDgKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDE1IDAwMDAwIG4gCjAwMDAwMDAwNjQgMDAwMDAgbiAKMDAwMDAwMDEyMyAwMDAwMCBuIAowMDAwMDAwMjU3IDAwMDAwIG4gCjAwMDAwMDAzNTQgMDAwMDAgbiAKMDAwMDAwMjc1OCAwMDAwMCBuIAowMDAwMDAzMDc1IDAwMDAwIG4gCnRyYWlsZXIKPDwKL1NpemUgOAovUm9vdCAxIDAgUgovSW5mbyA2IDAgUgovSUQgWyA8ODQ1Y2Y3OGE0ZjhiMGMxNDAwMjUyZDljOTI3MDUwNjg+IDxmNDliYTRkNGRjZjQyMGYyYTJhNjllMmE0Zjg2NTIxZj4gXQovRW5jcnlwdCA3IDAgUgo+PgpzdGFydHhyZWYKMzM3NQolJUVPRgo=", "aes-256": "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/tmh+vFNWlbw/V/McFSa/O0EQNGBjzi6NtR9X4KqiGo6rOoBJZneCQplbmRzdHJlYW0KZW5kb2JqCjYgMCBvYmoKPDwKL1Byb2R1Y2VyIDxiMWUwY2EwNGQ5NTZjNWQ0N2M5MmY1NGM3MDBkN2VjYTE2OTk1MGMxNmU2ZDk0MzE1ZDE2NDkzMmU0YTk0OGM1PgovQ3JlYXRpb25EYXRlIDxlZGI1OTg3OTY2YmQxOGExNjcyMzZkYTBiMzAwYWFlZWY2ZGQwODA4M2ViNTgxMGUzNjkzZWU1ZDdhZWNiOGRlM2JiM2Q1NDM1ZjcxMmIzOWY0OTNjZTA4MDZiZGQ4ZTM+Ci9UaXRsZSA8YmI1YTQ5MWYzZTIyMTg0YmI5MTgzMDM2ZGE4NzA4N2VmNTYzYTM0ZjQ2ZmMxNjcyZmYzZGUxMmI3MmU4NWYyODVmNDgxYjZmZjFmNWQ5ODcyY2I3ODQxNzU0MDBlOGVlPgo+PgplbmRvYmoKNyAwIG9iago8PAovViA1Ci9SIDYKL0xlbmd0aCAyNTYKL1AgNTE2Ci9GaWx0ZXIgL1N0YW5kYXJkCi9PIDw0MzRiMDRkMTVlZjExZDBmODMxN2FjMjFkMjc0MGE5MGQ2YWZjNGUyMDQwYTkzYzdiM2FlMmZhODk1ZDVkMTJlY2RmMTllMTQ5MGM2NjAwNGM3Njg2OGJiOTViOGY2MjA+Ci9VIDwxZDliMWI5ZjdiZGMyZTU2MDk5ODM2ZWYzZWFjN2FhNWMyNzc2YzA3MTg1NjEwNjhjY2IzNGI2NmM4ZDFiODQxNTUxMzFmMDA3YzkxZmNlZmRiOWQyNGQ3M2E1Mzg1OTQ+Ci9DRiA8PAovU3RkQ0YgPDwKL0F1dGhFdmVudCAvRG9jT3BlbgovQ0ZNIC9BRVNWMwovTGVuZ3RoIDMyCj4+Cj4+Ci9TdG1GIC9TdGRDRgovU3RyRiAvU3RkQ0YKL09FIDxkNzJmZDBhOGYwYzI3OWRhNWRmYWNlMDc4MjdkZDVjNDc2M2NlOTE5MGY0YThhZDg3N2UwMTEwZmMxYzFlMTk2PgovVUUgPGVmZTVlMjU0YzIyNDUwNTY1YjdmMWM4NDA5YWQ1NWYyYjAxYjUyNThhNGM2MTU3NzM3YjFlZTdlODRkODM1OTI+Ci9QZXJtcyA8NzI3ZDg1N2EyNTU4MGU5YWM5ZGFjYjRiZjExZjAyZjI+Cj4+CmVuZG9iagp4cmVmCjAgOAowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA2NCAwMDAwMCBuIAowMDAwMDAwMTIzIDAwMDAwIG4gCjAwMDAwMDAyNTcgMDAwMDAgbiAKMDAwMDAwMDM1NCAwMDAwMCBuIAowMDAwMDAyNzU4IDAwMDAwIG4gCjAwMDAwMDMwNzUgMDAwMDAgbiAKdHJhaWxlcgo8PAovU2l6ZSA4Ci9Sb290IDEgMCBSCi9JbmZvIDYgMCBSCi9JRCBbIDw4NDVjZjc4YTRmOGIwYzE0MDAyNTJkOWM5MjcwNTA2OD4gPDdhMThjNjlmZGM2MjE0YWQyYWNhNDllNzY1NTlkMWQ5PiBdCi9FbmNyeXB0IDcgMCBSCj4+CnN0YXJ0eHJlZgozNjIzCiUlRU9GCg==", "aes-256-r5": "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eiBpAGqEjCgzl3y3KCb/lMe8EzZWo0YAPiJyBnuWCXS0Cujk7QkwuAplbmRzdHJlYW0KZW5kb2JqCjYgMCBvYmoKPDwKL1Byb2R1Y2VyIDw4YTIwZmE0NjE4NThiZmNhM2E0MWYxMzdlNTkyMTdiZmJkMzE2NzExNDU5MWQzZmI4ODgzOTYwY2U3N2YzMDdlPgovQ3JlYXRpb25EYXRlIDxlZGQzYjVlZjk3M2M5MjlkNDliNDZlZTdiYzZjYTgxYTE0ZDA2ZTcwODQ4ZmJkMDA2NTdiMDBmYTI3NDYyNTc5YjkzNzIxODllYzM0YjczOTNlNzdkMGZmNWE3NjJmYjQ+Ci9UaXRsZSA8ZjQ5Yzk0NzA2MWRmMGNjM2NlODBjMmU2NTNlOTQxOGQ5MzRmZmFjZGFjNTViY2FhZWFiNzQ1NDMzNzI4OWFmYTY2MzM1ZTZhZTRlMmEwOWM3YmZjOTI3ZDlhNTA3YzY0Pgo+PgplbmRvYmoKNyAwIG9iago8PAovViA1Ci9SIDUKL0xlbmd0aCAyNTYKL1AgNTE2Ci9GaWx0ZXIgL1N0YW5kYXJkCi9PIDw2N2E5YjBjNGYyZGRjMWM3NzdiMWNjOGIxZGMxYjEzOGE0ZTUwMDA4YzdjNzlmOGRmYTkyNTFmYmVhMjZiNTU5NTYxZTI2ZmUwNzRlNTBlZGE2OWJlZjVjMDJkOGFjNGE+Ci9VIDw2MDk0ZDBkMjJkMzgyOGUxYjIzMTlkMDYzZGE0NzQwOWFkN2Y3MzhkNDM0NDVlYmFiNzY4NTgyMTAyY2ZlM2E5MzA4Mjc4Y2UzNDNiOTJiYWE0ZjU4NWVmZTlkNzZmYjY+Ci9DRiA8PAovU3RkQ0YgPDwKL0F1dGhFdmVudCAvRG9jT3BlbgovQ0ZNIC9BRVNWMwovTGVuZ3RoIDMyCj4+Cj4+Ci9TdG1GIC9TdGRDRgovU3RyRiAvU3RkQ0YKL09FIDxhYjQ1ZDljYTYxNzNlOGM1MGVjMzcyY2E1YTkwMzRiMTI1NGVmNmM3OTgyMjdjMTFiY2FiY2RmMjdlNDUxYmNlPgovVUUgPDhhOGVhNjY2YWJjMjE4ODM0MGE2MDIwNGMzNmU0NGY1Y2YzZGUxMTJhNjA0YjljMzA1NDE4NDI1MmQyYWQ3YWY+Ci9QZXJtcyA8ZmQ5OTM2OWFiOTE5OTQzMmFkY2RkZDJjNmVjOTM3YzM+Cj4+CmVuZG9iagp4cmVmCjAgOAowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA2NCAwMDAwMCBuIAowMDAwMDAwMTIzIDAwMDAwIG4gCjAwMDAwMDAyNTcgMDAwMDAgbiAKMDAwMDAwMDM1NCAwMDAwMCBuIAowMDAwMDAyNzU4IDAwMDAwIG4gCjAwMDAwMDMwNzUgMDAwMDAgbiAKdHJhaWxlcgo8PAovU2l6ZSA4Ci9Sb290IDEgMCBSCi9JbmZvIDYgMCBSCi9JRCBbIDw4NDVjZjc4YTRmOGIwYzE0MDAyNTJkOWM5MjcwNTA2OD4gPDgxNTYzMjBiMmVkMWUwZjljMzI3MGJhYmQxMzc5NTRhPiBdCi9FbmNyeXB0IDcgMCBSCj4+CnN0YXJ0eHJlZgozNjIzCiUlRU9GCg==", "perm-only": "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2BayOaiuXeHMA3EhGZmixQsfI9m9Hw3uA8AWFXQuIjwXpa8FqG2OJAplbmRzdHJlYW0KZW5kb2JqCjYgMCBvYmoKPDwKL1Byb2R1Y2VyIDw5M2Q1MDM4YzA0ZmQzNTNjYzg5M2E3MzZhM2Q1N2JkZGE0MmU0MWNmZGVkZDNkNGUzYzQ5ZWMwNDRlMWQzYTU4PgovQ3JlYXRpb25EYXRlIDxjMTIzYmVhYjZjYTcwY2NhY2ZiZWVkZGFiYzlmYTJkYWY1OWUzYjZlNGJhZDU4ZjdkNmM4MWQ5NGVlZDAyNWRhNzYwNjU5NGI0NWM2MGNiZDRiZDdkYzU2MjAzODY1OGE+Ci9UaXRsZSA8OWQzZjk2MTRlMTYzODM1MTRjMTg0ZGFiODg3ZWFiYTU1YjI1ZTllZmFhOTdjNWM2Y2ZiZjZlNzQ5ZmMyYTk3YWVjZDg0ODI3ZDE5M2NkNGE4MTlkYjdiYjBkMGZkZmY0Pgo+PgplbmRvYmoKNyAwIG9iago8PAovViA0Ci9SIDQKL0xlbmd0aCAxMjgKL1AgNTE2Ci9GaWx0ZXIgL1N0YW5kYXJkCi9PIDw1NjZmYTg3M2VlMzNjNzk3Y2QzYjkwNGZkYWRmODE0YWZhMzRkZjlhMzhmNmVkNDFiOTg0ZTJjNmRhMmFhNmY1PgovVSA8NGU0MDdhYjM5ODE1M2I0NTliNjUyN2EyMmMyNzFjNzAyOGJmNGU1ZTRlNzU4YTQxNjQwMDRlNTZmZmZhMDEwOD4KL0NGIDw8Ci9TdGRDRiA8PAovQXV0aEV2ZW50IC9Eb2NPcGVuCi9DRk0gL0FFU1YyCi9MZW5ndGggMTYKPj4KPj4KL1N0bUYgL1N0ZENGCi9TdHJGIC9TdGRDRgo+PgplbmRvYmoKeHJlZgowIDgKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDE1IDAwMDAwIG4gCjAwMDAwMDAwNjQgMDAwMDAgbiAKMDAwMDAwMDEyMyAwMDAwMCBuIAowMDAwMDAwMjU3IDAwMDAwIG4gCjAwMDAwMDAzNTQgMDAwMDAgbiAKMDAwMDAwMjc1OCAwMDAwMCBuIAowMDAwMDAzMDc1IDAwMDAwIG4gCnRyYWlsZXIKPDwKL1NpemUgOAovUm9vdCAxIDAgUgovSW5mbyA2IDAgUgovSUQgWyA8ODQ1Y2Y3OGE0ZjhiMGMxNDAwMjUyZDljOTI3MDUwNjg+IDwzNDllMTU3MmJiMDkyNTg1NzNiZDMyODc4ODg4ZGE1Zj4gXQovRW5jcnlwdCA3IDAgUgo+PgpzdGFydHhyZWYKMzM3NQolJUVPRgo="};
+const ANNOT_PDF = "JVBERi0xLjcKJeLjz9MKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgL0Fjcm9Gb3JtIDw8IC9GaWVsZHMgWzUgMCBSIDcgMCBSXSAvRFIgPDwgL0ZvbnQgPDwgL0hlbHYgMjAgMCBSID4+ID4+ID4+ID4+CmVuZG9iagoyIDAgb2JqCjw8IC9UeXBlIC9QYWdlcyAvS2lkcyBbMyAwIFJdIC9Db3VudCAxID4+CmVuZG9iagozIDAgb2JqCjw8IC9UeXBlIC9QYWdlIC9QYXJlbnQgMiAwIFIgL01lZGlhQm94IFswIDAgNDAwIDQwMF0gL1JvdGF0ZSA5MCAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSAyMCAwIFIgPj4gPj4gL0NvbnRlbnRzIDQgMCBSIC9Bbm5vdHMgWzEwIDAgUiA1IDAgUiA3IDAgUiAxMiAwIFIgMTMgMCBSIDE0IDAgUiAxNSAwIFJdID4+CmVuZG9iago0IDAgb2JqCjw8ICAvTGVuZ3RoIDQ1ID4+CnN0cmVhbQpCVCAvRjEgMTggVGYgMzAgMzUwIFRkIChCYXNlIHBhZ2UgdGV4dCkgVGogRVQKZW5kc3RyZWFtCmVuZG9iago1IDAgb2JqCjw8IC9UeXBlIC9Bbm5vdCAvU3VidHlwZSAvV2lkZ2V0IC9GVCAvVHggL1QgKG5hbWUpIC9WIChBZGEgTG92ZWxhY2UpIC9SZWN0IFs0MCAxODAgMjQwIDIwNF0gL0FQIDw8IC9OIDYgMCBSID4+IC9EQSAoL0hlbHYgMTIgVGYgMCBnKSA+PgplbmRvYmoKNiAwIG9iago8PCAvVHlwZSAvWE9iamVjdCAvU3VidHlwZSAvRm9ybSAvQkJveCBbMCAwIDIwMCAyNF0gL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvSGVsdiAyMCAwIFIgPj4gPj4gL0xlbmd0aCA2NSA+PgpzdHJlYW0KL1R4IEJNQyBCVCAvSGVsdiAxNCBUZiAwIDAuNSAwIHJnIDIgNiBUZCAoQWRhIExvdmVsYWNlKSBUaiBFVCBFTUMKZW5kc3RyZWFtCmVuZG9iago3IDAgb2JqCjw8IC9UeXBlIC9Bbm5vdCAvU3VidHlwZSAvV2lkZ2V0IC9GVCAvQnRuIC9UIChvaykgL1YgL1llcyAvQVMgL1llcyAvUmVjdCBbNDAgMTMwIDYwIDE1MF0gL0FQIDw8IC9OIDw8IC9ZZXMgOCAwIFIgL09mZiA5IDAgUiA+PiA+PiA+PgplbmRvYmoKOCAwIG9iago8PCAvVHlwZSAvWE9iamVjdCAvU3VidHlwZSAvRm9ybSAvQkJveCBbMCAwIDIwIDIwXSAvTGVuZ3RoIDE4ID4+CnN0cmVhbQowIGcgMiAyIDE2IDE2IHJlIGYKZW5kc3RyZWFtCmVuZG9iago5IDAgb2JqCjw8IC9UeXBlIC9YT2JqZWN0IC9TdWJ0eXBlIC9Gb3JtIC9CQm94IFswIDAgMjAgMjBdIC9MZW5ndGggMTggPj4Kc3RyZWFtCjAgZyAyIDIgMTYgMTYgcmUgUwplbmRzdHJlYW0KZW5kb2JqCjEwIDAgb2JqCjw8IC9UeXBlIC9Bbm5vdCAvU3VidHlwZSAvU3F1YXJlIC9SZWN0IFs0MCAyNTAgMTYwIDMxMF0gL0FQIDw8IC9OIDExIDAgUiA+PiAvQyBbMSAwIDBdID4+CmVuZG9iagoxMSAwIG9iago8PCAvVHlwZSAvWE9iamVjdCAvU3VidHlwZSAvRm9ybSAvQkJveCBbMTAgMTAgMTMwIDcwXSAvTGVuZ3RoIDU2ID4+CnN0cmVhbQoxIDAgMCBSRyA0IHcgMTIgMTIgMTE2IDU2IHJlIFMgMCAwIDEgcmcgMzAgMzAgMjAgMjAgcmUgZgplbmRzdHJlYW0KZW5kb2JqCjEyIDAgb2JqCjw8IC9UeXBlIC9Bbm5vdCAvU3VidHlwZSAvU3RhbXAgL1JlY3QgWzI1MCAxMDAgMzAwIDI1MF0gL0FQIDw8IC9OIDE2IDAgUiA+PiA+PgplbmRvYmoKMTMgMCBvYmoKPDwgL1R5cGUgL0Fubm90IC9TdWJ0eXBlIC9MaW5rIC9SZWN0IFszMCAzNDAgMjAwIDM3MF0gL0JvcmRlciBbMCAwIDBdIC9BIDw8IC9TIC9VUkkgL1VSSSAoaHR0cHM6Ly9leGFtcGxlLmNvbSkgPj4gPj4KZW5kb2JqCjE0IDAgb2JqCjw8IC9UeXBlIC9Bbm5vdCAvU3VidHlwZSAvUG9wdXAgL1JlY3QgWzMwMCAzMDAgMzkwIDM5MF0gPj4KZW5kb2JqCjE1IDAgb2JqCjw8IC9UeXBlIC9Bbm5vdCAvU3VidHlwZSAvU3F1YXJlIC9GIDIgL1JlY3QgWzMwMCAzMCAzOTAgOTBdIC9BUCA8PCAvTiAxMSAwIFIgPj4gPj4KZW5kb2JqCjE2IDAgb2JqCjw8IC9UeXBlIC9YT2JqZWN0IC9TdWJ0eXBlIC9Gb3JtIC9CQm94IFswIDAgMTUwIDUwXSAvTWF0cml4IFswIDEgLTEgMCAwIDBdIC9MZW5ndGggNDcgPj4Kc3RyZWFtCjAgMC42IDAgcmcgMCAwIDE1MCA1MCByZSBmIDEgZyAxMCAxMCAzMCAzMCByZSBmCmVuZHN0cmVhbQplbmRvYmoKMjAgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhIC9FbmNvZGluZyAvV2luQW5zaUVuY29kaW5nID4+CmVuZG9iagp4cmVmCjAgMjEKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDE1IDAwMDAwIG4gCjAwMDAwMDAxMzcgMDAwMDAgbiAKMDAwMDAwMDE5NCAwMDAwMCBuIAowMDAwMDAwMzg5IDAwMDAwIG4gCjAwMDAwMDA0ODUgMDAwMDAgbiAKMDAwMDAwMDYzNiAwMDAwMCBuIAowMDAwMDAwODQyIDAwMDAwIG4gCjAwMDAwMDA5OTAgMDAwMDAgbiAKMDAwMDAwMTEwNiAwMDAwMCBuIAowMDAwMDAxMjIyIDAwMDAwIG4gCjAwMDAwMDEzMjggMDAwMDAgbiAKMDAwMDAwMTQ4NiAwMDAwMCBuIAowMDAwMDAxNTgxIDAwMDAwIG4gCjAwMDAwMDE3MTQgMDAwMDAgbiAKMDAwMDAwMTc4OSAwMDAwMCBuIAowMDAwMDAxODg4IDAwMDAwIG4gCjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDIwNTggMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSAyMSAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKMjE1NgolJUVPRgo=";
+const pdfPageBoxRot = d => W().pdfPageBox(d, d.pages[0]).rot;
+/* ---------- PDF batch 3a: passwords, compress, flatten ---------- */
+t('PDF decryption opens RC4-40/128, AES-128 and AES-256 (R5, R6) files made by pypdf', async () => {
+  for (const k of ['rc4-40', 'rc4-128', 'aes-128', 'aes-256', 'aes-256-r5']){
+    const B = b64u8(ENC_FX[k]);
+    for (const [pw, owner] of [['user', false], ['owner', true]]){ const d = await W().pdfLoad(B, { password: pw }); eq(d.security.owner, owner, k + ' ' + pw); eq((await W().pdfExtractText(d))[0].slice(0, 8), 'Line one'); eq(W().pdfText(d.get(d.get(d.trailer.Info).get('Title'))), 'Secret title (é)'); }
+    let code = ''; try { await W().pdfLoad(B, { password: 'nope' }); } catch (e){ code = e.code; } eq(code, 'PDF_PASSWORD', k + ' rejects a wrong password');
+  }
+  const d = await W().pdfLoad(b64u8(ENC_FX['perm-only'])); eq(d.security.owner, false); eq(d.security.label, 'AES-128'); assert(d.security.perms.print && !d.security.perms.modify, 'permissions read');
+  inc((await W().pdfLoad(b64u8(ENC_FX['aes-256']), { password: 'user' })).security.label, 'revision 6');
+});
+t('PDF encryption: AES-256 R6 round trip, permissions, unlock', async () => {
+  const src = await W().pdfLoad(W().textToPdf('Top secret\nsecond line', { title: 'Plans' }));
+  const enc = await W().pdfEncrypt(src, { user: 'pässwörd', owner: 'boss', perms: { print: true, copy: false, fill: true } });
+  assert(!/Top secret/.test(new TextDecoder('latin1').decode(enc)), 'content is not readable in the file');
+  let code = ''; try { await W().pdfLoad(enc); } catch (e){ code = e.code; } eq(code, 'PDF_PASSWORD');
+  const u = await W().pdfLoad(enc, { password: 'pässwörd' }); eq(u.security.owner, false); inc((await W().pdfExtractText(u))[0], 'Top secret'); eq(JSON.stringify(u.security.perms), '{"print":true,"modify":false,"copy":false,"annotate":false,"fill":true,"extract":false,"assemble":false,"printHigh":false}');
+  const o = await W().pdfLoad(enc, { password: 'boss' }); eq(o.security.owner, true); eq(W().pdfText(o.get(o.get(o.trailer.Info).get('Title'))), 'Plans');
+  const plain = await W().pdfLoad(W().eval('pdfUnprotected')(u)); eq(plain.security, null); inc((await W().pdfExtractText(plain))[0], 'second line');
+  const po = await W().pdfLoad(await W().pdfEncrypt(src, { owner: 'x', perms: { print: true } })); eq(po.security.owner, false);
+  eq([...W().rc4(new TextEncoder().encode('Key'), new TextEncoder().encode('Plaintext'))].map(x => x.toString(16).padStart(2, '0')).join(''), 'bbf316e8d940af0ad3');
+  const k = W().eval('rndBytes')(16), iv = W().eval('rndBytes')(16), data = W().eval('rndBytes')(48), c = await W().aesCbc(k, iv, data, true, false); eq(c.length, 48); eq((await W().aesCbc(k, iv, c, false, false)).join(), data.join());
+});
+t('PDF flatten burns appearances into the page and keeps links', async () => {
+  const r = await W().pdfFlatten(await W().pdfLoad(b64u8(ANNOT_PDF)), { keepLinks: true });
+  eq(r.flattened, 4); eq(r.removed, 2); eq(r.kept, 1); assert(r.form, 'form removed');
+  const d = await W().pdfLoad(r.bytes), pg = d.pages[0], an = d.get(pg.dict.get('Annots'));
+  eq(an.length, 1); eq(d.get(an[0]).get('Subtype').n, 'Link'); assert(!d.get(d.trailer.Root).has('AcroForm'), 'no AcroForm');
+  inc((await W().pdfExtractText(d))[0], 'Ada Lovelace'); eq(pdfPageBoxRot(d), 90);
+  const r2 = await W().pdfFlatten(await W().pdfLoad(b64u8(ANNOT_PDF)), { keepLinks: false }); eq(r2.kept, 0);
+});
+t('PDF compress: deflates, merges duplicates, re-encodes big images', async () => {
+  const [PW, Dct, St, pN, lat] = W().eval('[PdfWriter, PdfDict, PdfStream, pN, latin1Bytes]');
+  const w = new PW(), pages = w.alloc(), body = Array.from({ length: 400 }, (_, i) => `BT /F1 9 Tf 20 ${(i * 37) % 700} Td (${(i * 7919 % 10007).toString(36)} row ${i}) Tj ET`).join('\n');
+  const font = w.add(new Dct({ Type: pN('Font'), Subtype: pN('Type1'), BaseFont: pN('Helvetica') }));
+  const kids = [0, 1].map(() => w.add(new Dct({ Type: pN('Page'), Parent: pages, MediaBox: [0, 0, 400, 800], Resources: new Dct({ Font: new Dct({ F1: font }) }), Contents: w.add(new St(new Dct(), lat(body))) })));
+  w.set(pages, new Dct({ Type: pN('Pages'), Kids: kids, Count: 2 })); w.add(new St(new Dct(), lat('orphan '.repeat(500))));
+  const src = w.bytes(w.add(new Dct({ Type: pN('Catalog'), Pages: pages })), null), doc = await W().pdfLoad(src);
+  const r = await W().pdfCompress(doc, { level: 'lossless' }); eq(r.streams, 2); eq(r.dups, 1); assert(r.bytes.length < src.length / 2, `smaller: ${src.length} → ${r.bytes.length}`);
+  const back = await W().pdfLoad(r.bytes); eq(back.pages.length, 2); eq(back.objs.size, 6); eq((await W().pdfExtractText(back))[1], (await W().pdfExtractText(doc))[1]);
+  const img = await W().pdfLoad(await W().pdfSampleWithImages()), ri = await W().pdfCompress(img, { level: 'strong' }); eq((await W().pdfLoad(ri.bytes)).pages.length, img.pages.length);
+});
+t('Unlock and protect tools in the UI', async () => {
+  await go('pdfunlock'); const dt = new DataTransfer(); dt.items.add(new File([b64u8(ENC_FX['perm-only'])], 'locked.pdf', { type: 'application/pdf' }));
+  const f = $('#pul-file'); Object.defineProperty(f, 'files', { value: dt.files, configurable: true }); f.dispatchEvent(new Event('change'));
+  for (let i = 0; i < 60 && !/AES/.test(txt('#pul-m')); i++) await wait(50); eq(txt('#pul-m'), 'AES-128'); eq(txt('#pul-w'), 'no password needed'); assert(!$('#pul-go').disabled, 'can download');
+  inc(txt('#pul-r'), 'edit the content');
+  await go('pdfprotect'); assert($$('.pprperm input').length === 8, 'eight permissions');
+});
+t('Myers diff and PDF text compare', async () => {
+  const ds = W().diffSeq; eq(ds([...'kitten'], [...'sitting']).map(o => o[0]).join(''), '-+===-+=+');
+  eq(ds([], [1, 2]).map(o => o[0]).join(''), '++'); eq(ds([1, 2, 3], [1, 2, 3]).length, 3);
+  const r = W().pdfTextDiff(['a\nb\nc\nd', 'e'], ['a\nB\nc\nx\nd', 'e']); eq([r.add, r.del, r.same].join(), '2,1,4');
+  eq(W().pdfTextDiff(['Hello  world'], ['hello world'], { ignoreCase: true }).add, 0);
+  eq(W().pdfTextDiff(['Hello  world'], ['Hello world'], { ignoreSpace: false }).add, 1);
+  eq(W().eval('wordDiffHtml')('pay 100 units', 'pay 120 units')[1], 'pay <ins>120</ins> units');
+  await go('pdfcompare'); for (let i = 0; i < 60 && !$('#pcp-out .pcl'); i++) await wait(50);
+  inc(txt('#pcp-sum'), '+3 added'); inc(txt('#pcp-sum'), '−2 removed'); eq($$('#pcp-out ins').length, 2);
+});
+t('Sign PDF stamps a transparent image and caption on the chosen pages', async () => {
+  const c = D().createElement('canvas'); c.width = 60; c.height = 20; const g = c.getContext('2d'); g.fillStyle = '#123456'; g.fillRect(5, 5, 50, 10);
+  const tc = W().trimCanvas(c, 2); eq(tc.width + 'x' + tc.height, '54x14'); eq(W().trimCanvas(D().createElement('canvas')), null);
+  const src = await W().pdfLoad(W().textToPdf('One\fTwo\fThree'));
+  const out = await W().pdfLoad(await W().pdfStampImage(src, { pages: [0, 2], canvas: c, place: { x: 50, y: 60, w: 120, h: 40 }, caption: 'Signed 2026-12-03' }));
+  const txts = await W().pdfExtractText(out); eq(out.pages.length, 3); inc(txts[0], 'Signed 2026-12-03'); assert(!/Signed/.test(txts[1]), 'page 2 untouched'); inc(txts[2], 'Three');
+  const sc = await W().pdfPageScan(out, out.pages[2]); eq(sc.images.length, 1); const m = sc.images[0].ctm; eq([m[0], m[3], m[4], m[5]].map(Math.round).join(), '120,40,50,60');
+  const im = sc.images[0].st; eq(im.dict.get('Width'), 60); assert(out.get(im.dict.get('SMask')), 'has a soft mask');
+  await go('pdfsign'); for (let i = 0; i < 60 && !/of/.test(txt('#psg-pg')); i++) await wait(50); inc(txt('#psg-pg'), '1 of 1');
+});
+t('Markdown → PDF: blocks, inline styles, links, bookmarks, pages', async () => {
+  const inl = W().mdInline('a **b _c_** `d` [e](https://x.io) ~~f~~ \\*g');
+  eq(inl.map(r => r.text).join(''), 'a b c d e f *g'); eq(inl.length, 12); assert(inl[2].b && inl[2].i, 'bold italic'); eq(inl[4].code, true); eq(inl[6].href, 'https://x.io'); eq(inl[8].del, true);
+  const bl = W().mdBlocks('# T\n\npara\nline\n\n- a\n  - b\n- c\n\n> q\n\n```\nx\n```\n\n| h | i |\n|--|--:|\n| 1 | 2 |\n\n---');
+  eq(bl.map(b => b.t).join(), 'h,p,list,quote,code,table,hr'); eq(bl[1].inl[0].text, 'para line'); eq(bl[2].items.map(x => x.depth).join(), '0,1,0'); eq(bl[5].align.join(), 'left,right');
+  const r = W().mdToPdf('# Title\n\n## Part\n\nSee [docs](https://example.com).\n\n' + '- line\n'.repeat(120) + '\nCafé €5 → 你');
+  assert(r.pages >= 2, 'flows onto more pages'); eq(r.headings, 2); eq(r.missing.join(''), '→你');
+  const d = await W().pdfLoad(r.bytes), cat = d.get(d.trailer.Root), ol = d.get(cat.get('Outlines')), first = d.get(ol.get('First'));
+  eq(W().pdfText(first.get('Title')), 'Title'); eq(W().pdfText(d.get(first.get('First')).get('Title')), 'Part'); eq(ol.get('Count'), 2);
+  const an = d.get(d.pages[0].dict.get('Annots')); eq(an.length, 1); eq(W().pdfText(d.get(an[0]).get('A').get('URI')), 'https://example.com');
+  const t0 = (await W().pdfExtractText(d)); inc(t0[0], 'Title'); inc(t0[t0.length - 1], 'Café'); eq(W().pdfText(d.get(d.trailer.Info).get('Title')), 'Title');
+  await go('md2pdf'); inc(txt('#mdp-info'), '1 page'); inc(txt('#mdp-info'), '4 bookmarks');
+});
+t('Review fixes: signature ink keeps transparency', () => {
+  const si = W().signatureInk, px = a => new Uint8ClampedArray(a.flat()), ink = [17, 17, 17];
+  const tr = si(px([[0, 0, 0, 0], [0, 0, 0, 255], [0, 0, 0, 0], [0, 0, 0, 128]]), ink); eq([tr[3], tr[7], tr[11], tr[15]].join(), '0,255,0,128');
+  const wh = si(px([[0, 0, 0, 0], [255, 255, 255, 255]]), ink); eq([wh[3], wh[7]].join(), '0,255');
+  const ph = si(px([[250, 250, 250, 255], [20, 20, 20, 255], [245, 245, 245, 255]]), ink); eq([ph[3], ph[7], ph[11]].join(), '0,255,0'); eq(ph[4], 17);
+});
+async function imgPdf(extra){
+  const [PW, Dct, St, pN, lat, sb] = W().eval('[PdfWriter, PdfDict, PdfStream, pN, latin1Bytes, streamBytes]'), z = u => sb(u, new (W().CompressionStream)('deflate'));
+  const n = 200, rgb = new Uint8Array(n * n * 3); let s = 7; for (let i = 0; i < rgb.length; i++){ s = (s * 1103515245 + 12345) >>> 0; rgb[i] = 90 + (i % 600) / 10 + (s >>> 27); }
+  const w = new PW(), pages = w.alloc(), base = { Type: pN('XObject'), Subtype: pN('Image'), Width: n, Height: n, BitsPerComponent: 8, Filter: pN('FlateDecode') };
+  const ex = await extra(w, base, z, n), img = w.add(new St(new Dct({ ...base, ColorSpace: pN('DeviceRGB'), ...ex }), await z(rgb)));
+  const pg = w.add(new Dct({ Type: pN('Page'), Parent: pages, MediaBox: [0, 0, 300, 300], Resources: new Dct({ XObject: new Dct({ I: img }) }), Contents: w.add(new St(new Dct(), lat('q 300 0 0 300 0 0 cm /I Do Q'))) }));
+  w.set(pages, new Dct({ Type: pN('Pages'), Kids: [pg], Count: 1 }));
+  return { bytes: w.bytes(w.add(new Dct({ Type: pN('Catalog'), Pages: pages })), null), mean: rgb.reduce((a, b) => a + b, 0) / rgb.length };
+}
+const meanOf = c => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let t = 0; for (let i = 0; i < d.length; i += 4) t += d[i] + d[i + 1] + d[i + 2]; return t / (d.length / 4 * 3); };
+t('Review fixes: compress keeps soft-masked colours and colour-key masks', async () => {
+  const [pN, St, Dct] = W().eval('[pN, PdfStream, PdfDict]');
+  const sm = await imgPdf(async (w, base, z, n) => ({ SMask: w.add(new St(new Dct({ ...base, ColorSpace: pN('DeviceGray') }), await z(new Uint8Array(n * n).fill(128)))) }));
+  const r = await W().pdfCompress(await W().pdfLoad(sm.bytes), { level: 'balanced' }); eq(r.images, 1);
+  const out = await W().pdfLoad(r.bytes), im = W().pdfAllImages(out)[0].st; eq(W().eval('filtersOf')(im).join(), 'DCTDecode'); assert(out.get(im.dict.get('SMask')), 'soft mask kept');
+  const m = meanOf(await W().pdfImageCanvas(out, im, { smask: false })); assert(Math.abs(m - sm.mean) < 6, `colours not darkened: ${m.toFixed(1)} vs ${sm.mean.toFixed(1)}`);
+  const ck = await imgPdf(async () => ({ Mask: [0, 10, 0, 10, 0, 10] })), r2 = await W().pdfCompress(await W().pdfLoad(ck.bytes), { level: 'balanced' }); eq(r2.images, 0);
+  const o2 = await W().pdfLoad(r2.bytes), im2 = W().pdfAllImages(o2)[0].st; eq(o2.get(im2.dict.get('Mask')).length, 6);
+});
+t('Review fixes: flatten counts annotations with a broken Rect', async () => {
+  const [PW, Dct, St, pN, lat] = W().eval('[PdfWriter, PdfDict, PdfStream, pN, latin1Bytes]'), w = new PW(), pages = w.alloc();
+  const ap = w.add(new St(new Dct({ Type: pN('XObject'), Subtype: pN('Form'), BBox: [0, 0, 10, 10] }), lat('0 0 10 10 re f')));
+  const an = [[0, 0, 10], [10, 10, 40, 40]].map(R => w.add(new Dct({ Type: pN('Annot'), Subtype: pN('Square'), Rect: R, AP: new Dct({ N: ap }) })));
+  const pg = w.add(new Dct({ Type: pN('Page'), Parent: pages, MediaBox: [0, 0, 100, 100], Annots: an, Contents: w.add(new St(new Dct(), lat(''))) }));
+  w.set(pages, new Dct({ Type: pN('Pages'), Kids: [pg], Count: 1 }));
+  const r = await W().pdfFlatten(await W().pdfLoad(w.bytes(w.add(new Dct({ Type: pN('Catalog'), Pages: pages })), null)));
+  eq(r.flattened, 1); eq(r.removed, 1);
+});
+t('Review fixes: Markdown → PDF tables, # headings, lists from 0', async () => {
+  const cols = 14, md = `| ${Array.from({ length: cols }, (_, i) => 'c' + i).join(' | ')} |\n|${'--|'.repeat(cols)}\n| ${Array.from({ length: cols }, (_, i) => i * 1111).join(' | ')} |\n`;
+  for (const m of [md, md.replace(/c(\d+)/g, 'col$1x')]){ const r = W().mdToPdf(m); assert(!/NaN|Infinity/.test(new TextDecoder('latin1').decode(r.bytes)), 'no NaN in content'); inc((await W().pdfExtractText(await W().pdfLoad(r.bytes)))[0], '14443'); }
+  eq(W().mdBlocks('## Learning C#')[0].plain, 'Learning C#'); eq(W().mdBlocks('# F#')[0].plain, 'F#'); eq(W().mdBlocks('## Title ##')[0].plain, 'Title');
+  const t0 = (await W().pdfExtractText(await W().pdfLoad(W().mdToPdf('0. Setup\n1. Build').bytes)))[0]; inc(t0, '0.'); inc(t0, '1.'); assert(!/2\./.test(t0), 'no 2.');
+  inc((await W().pdfExtractText(await W().pdfLoad(W().mdToPdf('3. c\n4. d').bytes)))[0], '4.');
+});
+t('Review fixes: signature placement per page size', async () => {
+  const c = D().createElement('canvas'); c.width = 30; c.height = 10; c.getContext('2d').fillRect(0, 0, 30, 10);
+  const seen = [], place = ([pw, ph], i) => { seen.push([Math.round(pw), Math.round(ph), i].join('x')); return { x: pw - 160, y: 40, w: 150, h: 50 }; };
+  const d = await W().pdfLoad(W().textToPdf('a', { size: 'A4', land: true })), out = await W().pdfLoad(await W().pdfStampImage(d, { pages: [0], canvas: c, place }));
+  eq(seen.join(), '842x595x0'); const m = (await W().pdfPageScan(out, out.pages[0])).images[0].ctm; eq(Math.round(m[4]), 682);
+});
+t('Review fixes: relative days follow the calendar across clock changes', () => {
+  const pr = W().parseRelative; let bad = '';
+  for (let k = 0; k < 366 && !bad; k++){ const b = new Date(2026, 0, 1 + k, 9, 30); for (const [p, dd] of [['tomorrow', 1], ['in 1 week', 7], ['2 days ago', -2]]){ const r = pr(p, b); if (r.getHours() !== 9 || r.getMinutes() !== 30 || r.getDate() !== new Date(2026, 0, 1 + k + dd).getDate()) bad = `${p} from ${b.toDateString()} → ${r}`; } }
+  eq(bad, '');
+});
+t('Review fixes: newest PDF drop wins in Compare', async () => {
+  await go('pdfcompare'); for (let i = 0; i < 60 && !$('#pcp-out .pcl'); i++) await wait(50);
+  const big = W().textToPdf(Array.from({ length: 150 }, (_, i) => 'Long page ' + i).join('\f')), small = W().textToPdf('Tiny one');
+  const drop = (bytes, name) => { const dt = new DataTransfer(); dt.items.add(new File([bytes], name, { type: 'application/pdf' })); const f = $('#pcA-file'); Object.defineProperty(f, 'files', { value: dt.files, configurable: true }); f.dispatchEvent(new Event('change')); };
+  drop(big, 'big.pdf'); await wait(0); drop(small, 'small.pdf');
+  for (let i = 0; i < 120 && !/small/.test(txt('#pcp-sum')); i++) await wait(50); await wait(600);
+  inc(txt('#pcp-sum'), 'small: 1 page'); assert(!/big/.test(txt('#pcp-sum')), 'older drop ignored'); eq(txt('#pcA-drop'), 'small.pdf');
+});
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */
@@ -838,7 +1946,8 @@ t('tool blurbs are HTML-escaped', async () => {
 });
 t('no duplicate element ids across all hydrated tools', async () => {
   const ids = W().eval('TOOLS.map(t=>t.id)');
-  for (const id of ids){ W().location.hash = '#' + id; }
+  /* Setting the hash in a loop fires one hashchange, not one per tool — hydrate directly. */
+  W().eval('TOOLS.forEach(t => hydrate(t.id))');
   await wait(60);
   const hydrated = $$('.tool:not([data-lazy])').length;
   assert(hydrated >= ids.length, `only ${hydrated}/${ids.length} tools hydrated`);

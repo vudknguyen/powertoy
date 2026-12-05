@@ -1,6 +1,6 @@
 # powertoy — developer utilities
 
-A single-file webapp with 130 everyday utilities for developers and power users.
+A single-file webapp with 313 everyday utilities for developers and power users.
 Works offline from a plain `file://` open — no build, no install, no server.
 
 ## Run it
@@ -17,142 +17,325 @@ app release and shows the current version. See [PACKAGING.md](PACKAGING.md).
 ## Quality
 
 - **`tests.html`** — integration suite: drives every tool in a live iframe with
-  known-answer vectors (242 assertions across all 130 tools). Open it to see a pass/fail report.
+  known-answer vectors (394 tests across all 313 tools). Open it to see a pass/fail report.
 
 ## Tools
 
-| Group   | Tool              | Anchor    |
-|---------|-------------------|-----------|
-| Encode  | Base64            | `#base64` |
-| Encode  | URL encode        | `#url`    |
-| Encode  | HTML entities     | `#entity` |
-| Encode  | JWT decode        | `#jwt`    |
-| Encode  | Hex encode        | `#hex`    |
-| Encode  | Base32            | `#b32`    |
-| Encode  | Unicode escape    | `#uni`    |
-| Encode  | ROT13 / Caesar    | `#rot`    |
-| Encode  | URL parser        | `#urlparse` |
-| Encode  | Gzip / Deflate    | `#gz`     |
-| Encode  | Data URI          | `#duri`   |
-| Encode  | Base58            | `#b58`    |
-| Encode  | Binary text       | `#bin`    |
-| Encode  | JSON escape       | `#jstr`   |
-| Encode  | Punycode / IDN    | `#puny`   |
-| Encode  | Morse code        | `#morse`  |
-| Encode  | Shell quote       | `#shquote` |
-| Encode  | QR code           | `#qr`     |
-| Encode  | Base85            | `#b85`    |
-| Encode  | Base62            | `#b62`    |
-| Convert | Color convert     | `#color`  |
-| Convert | Color fade        | `#fade`   |
-| Convert | Number base       | `#radix`  |
-| Convert | Contrast check    | `#contrast` |
-| Convert | Palette maker     | `#palette` |
-| Convert | Image palette     | `#imgpal` |
-| Convert | Bitwise calc      | `#bitw`   |
-| Convert | Image resize      | `#img`    |
-| Convert | Image sharpen     | `#sharpen` |
-| Convert | Extract subject   | `#cutout` |
-| Convert | Scribble colorize | `#colorize` |
-| Convert | IEEE 754 float    | `#ieee`   |
-| Convert | Easing curve      | `#bezier` |
-| Convert | CSS gradient      | `#gradient` |
-| Convert | Box shadow        | `#shadow` |
-| Convert | Aspect ratio      | `#aspect` |
-| Convert | Favicon generator | `#favicon` |
-| Convert | Calculator        | `#calc`   |
-| Convert | Number toolkit    | `#numtool` |
-| Time    | Epoch time        | `#time`   |
-| Time    | Timezone convert  | `#tz`     |
-| Time    | Cron expression   | `#cron`   |
-| Time    | Date math         | `#dmath`  |
-| Time    | Duration convert  | `#dur`    |
-| Units   | Convert (type it) | `#convert` |
-| Units   | Weight convert    | `#wt`     |
-| Units   | Length convert    | `#len`    |
-| Units   | Volume convert    | `#vol`    |
-| Units   | Area convert      | `#area`   |
-| Units   | Speed convert     | `#spd`    |
-| Units   | Fuel economy      | `#fuel`   |
-| Units   | Temperature       | `#temp`   |
-| Units   | Data size         | `#data`   |
-| Units   | Angle convert     | `#angle`  |
-| Crypto  | Hash digest       | `#hash`   |
-| Crypto  | Encrypt / decrypt | `#aes`    |
-| Crypto  | Password gen      | `#pw`     |
-| Crypto  | Random string     | `#random` |
-| Crypto  | UUID & ID gen     | `#uuid`   |
-| Crypto  | TOTP code         | `#totp`   |
-| Ops     | CIDR subnet       | `#cidr`   |
-| Ops     | Chmod calculator  | `#chmod`  |
-| Ops     | curl convert      | `#curl`   |
-| Ops     | Connection / WiFi | `#wifi`   |
-| Ops     | Device info       | `#device` |
-| Ops     | User-Agent parser | `#ua`     |
-| Crypto  | XOR cipher        | `#xor`    |
-| Crypto  | HMAC              | `#hmac`   |
-| Crypto  | JWT signer        | `#jwtsign` |
-| Crypto  | ID decoder        | `#iddecode` |
-| Crypto  | Certificate decoder | `#x509` |
-| Crypto  | File checksum     | `#filehash` |
-| Crypto  | Key pair generator | `#keygen` |
-| Crypto  | CRC32 / Adler32   | `#crc`    |
-| Text    | JSON format       | `#json`   |
-| Text    | Regex tester      | `#rgx`    |
-| Text    | Case convert      | `#case`   |
-| Text    | Text stats        | `#stats`  |
-| Text    | Text diff         | `#diff`   |
-| Text    | CSV ↔ JSON        | `#csv`    |
-| Text    | Query ↔ JSON      | `#qs`     |
-| Text    | XML ↔ JSON        | `#xmljson` |
-| Text    | YAML ↔ JSON       | `#yaml`   |
-| Text    | TOML ↔ JSON       | `#toml`   |
-| Text    | PHP serialize ↔ JSON | `#phpser` |
-| Text    | INI ↔ JSON        | `#ini`    |
-| Text    | .env / .properties ↔ JSON | `#envprop` |
-| Text    | NDJSON ↔ JSON     | `#ndjson` |
-| Text    | JSON5 / JSONC → JSON | `#json5` |
-| Text    | Apple plist ↔ JSON | `#plist`  |
-| Encode  | MessagePack / CBOR | `#msgpack` |
-| Encode  | Protobuf decode   | `#protobuf` |
-| Encode  | BSON ↔ JSON       | `#bson`   |
-| Encode  | Hexdump           | `#hexdump` |
-| Crypto  | ASN.1 / DER decoder | `#asn1` |
-| Crypto  | PEM ↔ DER         | `#pemder` |
-| Text    | Line tools        | `#lines`  |
-| Text    | Regex replace     | `#rrep`   |
-| Text    | Lorem ipsum       | `#lorem`  |
-| Text    | JSON → types      | `#j2t`    |
-| Text    | JSON query        | `#jsonquery` |
-| Text    | Markdown preview  | `#md`     |
-| Text    | Mock data         | `#mock`   |
-| Text    | Whitespace inspect| `#ws`     |
-| Text    | Slugify           | `#slug`   |
-| Text    | ASCII art         | `#asciiart` |
-| Text    | SQL toolkit       | `#sqlfmt` |
-| Reference | HTTP status     | `#http`   |
-| Reference | ASCII table     | `#ascii`  |
-| Reference | Common ports    | `#ports`  |
-| Reference | Keycode finder  | `#keycode` |
-| Reference | Emoji search    | `#emoji`  |
-| Reference | MIME types      | `#mime`   |
-| Toys    | Snake             | `#snake`  |
-| Toys    | 2048              | `#g2048`  |
-| Toys    | Minesweeper       | `#mines`  |
-| Toys    | Sudoku            | `#sudoku` |
-| Toys    | Dice & pick       | `#roll`   |
-| Toys    | Metronome         | `#metro`  |
-| Toys    | Tetris            | `#tetris` |
-| Toys    | Breakout          | `#breakout` |
-| Toys    | Simon             | `#simon`  |
-| Toys    | Typing test       | `#typing` |
-| Toys    | Word guess        | `#wordguess` |
-| Toys    | Mastermind        | `#mastermind` |
-| Toys    | Tic-tac-toe       | `#ttt`    |
-| Toys    | Connect Four      | `#connect4` |
-| Toys    | Solitaire         | `#solitaire` |
-| Toys    | Blackjack         | `#blackjack` |
-| Toys    | Chess             | `#chess`  |
+| Group     | Tool                                | Anchor           |
+|-----------|-------------------------------------|------------------|
+| Encode    | Base64                              | `#base64`        |
+| Encode    | URL encode                          | `#url`           |
+| Encode    | HTML entities                       | `#entity`        |
+| Encode    | JWT decode                          | `#jwt`           |
+| Encode    | Hex encode                          | `#hex`           |
+| Encode    | Base32                              | `#b32`           |
+| Encode    | Unicode escape                      | `#uni`           |
+| Encode    | ROT13 / Caesar                      | `#rot`           |
+| Encode    | URL parser                          | `#urlparse`      |
+| Encode    | Gzip / Deflate                      | `#gz`            |
+| Encode    | Data URI                            | `#duri`          |
+| Encode    | Base58                              | `#b58`           |
+| Encode    | Binary text                         | `#bin`           |
+| Encode    | JSON escape                         | `#jstr`          |
+| Encode    | Punycode / IDN                      | `#puny`          |
+| Encode    | Morse code                          | `#morse`         |
+| Encode    | Shell quote                         | `#shquote`       |
+| Encode    | Base85                              | `#b85`           |
+| Encode    | Base62                              | `#b62`           |
+| Encode    | MessagePack / CBOR                  | `#msgpack`       |
+| Encode    | Protobuf decode                     | `#protobuf`      |
+| Encode    | BSON ↔ JSON                         | `#bson`          |
+| Encode    | Hexdump                             | `#hexdump`       |
+| Encode    | QR code                             | `#qr`            |
+| Encode    | URL cleaner                         | `#urlclean`      |
+| Encode    | Barcode generator                   | `#barcode`       |
+| Encode    | QR & barcode scanner                | `#scan`          |
+| Code      | HTML format                         | `#htmlfmt`       |
+| Code      | CSS format                          | `#cssfmt`        |
+| Code      | XML format                          | `#xmlfmt`        |
+| Code      | JSON diff                           | `#jsondiff`      |
+| Code      | JSON flatten                        | `#jsonflat`      |
+| Code      | JSON Schema                         | `#jschema`       |
+| Code      | Data → SQL                          | `#sqlgen`        |
+| Code      | Semver                              | `#semver`        |
+| Code      | .gitignore generator                | `#gitignore`     |
+| Code      | Commit message                      | `#commit`        |
+| Code      | GitHub URL parser                   | `#ghurl`         |
+| Code      | Regex escape                        | `#rxesc`         |
+| Code      | Web playground                      | `#playground`    |
+| Code      | Code to image                       | `#codeimg`       |
+| Code      | HTML → Markdown                     | `#htmlmd`        |
+| Code      | List → SQL IN, array or quoted list | `#listfmt`       |
+| Code      | Regex library                       | `#regexlib`      |
+| Code      | Git branch name                     | `#gitbranch`     |
+| Convert   | Color convert                       | `#color`         |
+| Convert   | Color fade                          | `#fade`          |
+| Convert   | Number base                         | `#radix`         |
+| Convert   | Calculator                          | `#calc`          |
+| Convert   | Number toolkit                      | `#numtool`       |
+| Convert   | Bitwise calc                        | `#bitw`          |
+| Convert   | Image resize                        | `#img`           |
+| Convert   | IEEE 754 float                      | `#ieee`          |
+| Convert   | Easing curve                        | `#bezier`        |
+| Convert   | CSS gradient                        | `#gradient`      |
+| Convert   | Box shadow                          | `#shadow`        |
+| Convert   | Aspect ratio                        | `#aspect`        |
+| Convert   | Favicon generator                   | `#favicon`       |
+| Convert   | Contrast check                      | `#contrast`      |
+| Convert   | Palette maker                       | `#palette`       |
+| Convert   | Image palette                       | `#imgpal`        |
+| Convert   | Image sharpen                       | `#sharpen`       |
+| Convert   | Extract subject                     | `#cutout`        |
+| Convert   | Scribble colorize                   | `#colorize`      |
+| Data      | CSV cleaner & editor                | `#csvstudio`     |
+| Data      | CSV validator, profile & chart      | `#csvprofile`    |
+| Data      | Merge & join CSV files              | `#csvjoin`       |
+| Data      | Split a CSV file                    | `#csvsplit`      |
+| Data      | JSON tree viewer                    | `#jsontree`      |
+| Data      | Table formatter                     | `#tablefmt`      |
+| Design    | Border radius                       | `#radius`        |
+| Design    | Text shadow                         | `#textshadow`    |
+| Design    | Glassmorphism                       | `#glass`         |
+| Design    | Neumorphism                         | `#neumorph`      |
+| Design    | Neo-brutalism                       | `#brutal`        |
+| Design    | CSS button                          | `#cssbtn`        |
+| Design    | Blob shapes                         | `#blob`          |
+| Design    | Fluid clamp()                       | `#clamp`         |
+| Design    | px ↔ rem                            | `#pxrem`         |
+| Design    | Type scale                          | `#typescale`     |
+| Design    | Spacing scale                       | `#spacing`       |
+| Design    | CSS grid                            | `#cssgrid`       |
+| Design    | SVG optimizer                       | `#svgopt`        |
+| Design    | SVG → PNG                           | `#svg2png`       |
+| Design    | Colour-blindness check              | `#cblind`        |
+| Design    | CSS patterns                        | `#pattern`       |
+| Design    | Noise texture                       | `#noise`         |
+| Design    | Mesh gradient                       | `#mesh`          |
+| Design    | Font inspector                      | `#fontinfo`      |
+| Design    | Font stacks                         | `#fontstack`     |
+| Design    | Random colours                      | `#randcolor`     |
+| Image     | EXIF viewer & remover               | `#exif`          |
+| Image     | Image filters & adjust              | `#imgfilter`     |
+| Image     | Crop, rotate & flip                 | `#imgcrop`       |
+| Image     | Screenshot beautifier               | `#mockup`        |
+| Image     | Watermark                           | `#watermark`     |
+| Image     | Meme maker                          | `#meme`          |
+| Image     | Image compare                       | `#imgcompare`    |
+| Image     | Combine & sprite sheet              | `#combine`       |
+| Image     | Split image into tiles              | `#imgsplit`      |
+| Image     | Placeholder image                   | `#placeholder`   |
+| Image     | Blur & pixelate regions             | `#imgredact`     |
+| Image     | Pixel art                           | `#pixelart`      |
+| Image     | GIF maker                           | `#gifmaker`      |
+| Image     | App icon generator                  | `#appicons`      |
+| Image     | Image effects                       | `#imgfx`         |
+| Image     | Remove background colour            | `#bgremove`      |
+| Image     | Border, corners & circle crop       | `#imgframe`      |
+| Image     | Add text to image                   | `#textimg`       |
+| Image     | GIF frames, speed & reverse         | `#gifframes`     |
+| Time      | Epoch time                          | `#time`          |
+| Time      | Timezone convert                    | `#tz`            |
+| Time      | Cron expression                     | `#cron`          |
+| Time      | Date math                           | `#dmath`         |
+| Time      | Duration convert                    | `#dur`           |
+| Time      | World clock                         | `#worldclock`    |
+| Time      | Stopwatch                           | `#stopwatch`     |
+| Time      | Countdown timer                     | `#timer`         |
+| Time      | Pomodoro                            | `#pomodoro`      |
+| Time      | Countdown to date                   | `#countdown`     |
+| Time      | Working days                        | `#workdays`      |
+| Time      | Age calculator                      | `#age`           |
+| Time      | Week number                         | `#weeknum`       |
+| Time      | Relative time                       | `#reltime`       |
+| Time      | Time calculator & timesheet         | `#timecalc`      |
+| Units     | Convert (type it)                   | `#convert`       |
+| Units     | Weight convert                      | `#wt`            |
+| Units     | Length convert                      | `#len`           |
+| Units     | Volume convert                      | `#vol`           |
+| Units     | Area convert                        | `#area`          |
+| Units     | Speed convert                       | `#spd`           |
+| Units     | Fuel economy                        | `#fuel`          |
+| Units     | Temperature                         | `#temp`          |
+| Units     | Data size                           | `#data`          |
+| Units     | Angle convert                       | `#angle`         |
+| Units     | BMI                                 | `#bmi`           |
+| Units     | Calorie needs (BMR/TDEE)            | `#calories`      |
+| Units     | Pace calculator                     | `#pace`          |
+| Units     | Electricity cost                    | `#power`         |
+| Units     | Data size & transfer time           | `#bytes`         |
+| Units     | PPI & print size                    | `#ppi`           |
+| Math      | Percentage                          | `#percent`       |
+| Math      | Fraction calculator                 | `#fraction`      |
+| Math      | Quadratic equation                  | `#quadratic`     |
+| Math      | Statistics                          | `#statistics`    |
+| Math      | Average & weighted average          | `#average`       |
+| Math      | GCD & LCM                           | `#gcdlcm`        |
+| Math      | Prime numbers                       | `#primes`        |
+| Math      | Factorial, nPr & nCr                | `#combin`        |
+| Math      | Logarithm                           | `#logcalc`       |
+| Math      | Golden ratio                        | `#golden`        |
+| Math      | Random numbers                      | `#randnum`       |
+| Math      | Rule of three & ratios              | `#proportion`    |
+| Money     | Loan / EMI                          | `#loan`          |
+| Money     | Mortgage                            | `#mortgage`      |
+| Money     | Compound interest                   | `#compound`      |
+| Money     | CAGR                                | `#cagr`          |
+| Money     | SIP / monthly investing             | `#sip`           |
+| Money     | Inflation                           | `#inflation`     |
+| Money     | Savings goal                        | `#savegoal`      |
+| Money     | Rule of 72                          | `#rule72`        |
+| Money     | Discount                            | `#discount`      |
+| Money     | Tip & split bill                    | `#tip`           |
+| Money     | Unit price compare                  | `#unitprice`     |
+| Money     | VAT / sales tax                     | `#vat`           |
+| Money     | Margin & markup                     | `#margin`        |
+| Money     | Break-even                          | `#breakeven`     |
+| Money     | Ad metrics (CTR, CPC, ROAS)         | `#admetrics`     |
+| Money     | ROI                                 | `#roi`           |
+| Money     | Commission                          | `#commission`    |
+| Money     | Salary converter                    | `#salary`        |
+| Money     | Freelance rate                      | `#freelance`     |
+| Money     | Invoice & business documents        | `#invoice`       |
+| Money     | Simple interest                     | `#simpleint`     |
+| Money     | Amount in words (cheques)           | `#amountwords`   |
+| Ops       | User-Agent parser                   | `#ua`            |
+| Ops       | CIDR subnet                         | `#cidr`          |
+| Ops       | Chmod calculator                    | `#chmod`         |
+| Ops       | curl convert                        | `#curl`          |
+| Ops       | Connection                          | `#wifi`          |
+| Ops       | Device info                         | `#device`        |
+| Ops       | IPv6 calculator                     | `#ipv6`          |
+| Ops       | IP converter                        | `#ipconv`        |
+| Ops       | IP range → CIDR                     | `#iprange`       |
+| Crypto    | Hash digest                         | `#hash`          |
+| Crypto    | Encrypt / decrypt                   | `#aes`           |
+| Crypto    | Password gen                        | `#pw`            |
+| Crypto    | Random string                       | `#random`        |
+| Crypto    | UUID & ID gen                       | `#uuid`          |
+| Crypto    | TOTP code                           | `#totp`          |
+| Crypto    | XOR cipher                          | `#xor`           |
+| Crypto    | ASN.1 / DER decoder                 | `#asn1`          |
+| Crypto    | PEM ↔ DER                           | `#pemder`        |
+| Crypto    | Key pair generator                  | `#keygen`        |
+| Crypto    | CRC32 / Adler32                     | `#crc`           |
+| Crypto    | HMAC                                | `#hmac`          |
+| Crypto    | JWT signer                          | `#jwtsign`       |
+| Crypto    | ID decoder                          | `#iddecode`      |
+| Crypto    | Certificate decoder                 | `#x509`          |
+| Crypto    | File checksum                       | `#filehash`      |
+| Crypto    | Encrypt a file                      | `#filecrypt`     |
+| Crypto    | SSH key generator                   | `#sshkey`        |
+| Files     | ZIP create & extract                | `#zip`           |
+| Files     | File inspector                      | `#fileinfo`      |
+| Files     | File compare                        | `#filecmp`       |
+| Files     | Duplicate finder                    | `#dupes`         |
+| Files     | Batch rename                        | `#rename`        |
+| Files     | Folder analyzer                     | `#folder`        |
+| PDF       | Merge PDFs                          | `#pdfmerge`      |
+| PDF       | Organize PDF pages                  | `#pdforganize`   |
+| PDF       | Split & extract PDF                 | `#pdfsplit`      |
+| PDF       | Add page numbers to PDF             | `#pdfnumbers`    |
+| PDF       | Watermark PDF                       | `#pdfwatermark`  |
+| PDF       | PDF info & metadata                 | `#pdfmeta`       |
+| PDF       | Images to PDF                       | `#img2pdf`       |
+| PDF       | Text to PDF                         | `#txt2pdf`       |
+| PDF       | N-up, booklet & page size           | `#pdflayout`     |
+| PDF       | Interleave scanned fronts & backs   | `#pdfinterleave` |
+| PDF       | PDF header, footer & Bates numbers  | `#pdfstamp`      |
+| PDF       | PDF inspector                       | `#pdfinspect`    |
+| PDF       | Extract images from PDF             | `#pdfimages`     |
+| PDF       | PDF to text                         | `#pdftext`       |
+| PDF       | Remove blank pages from PDF         | `#pdfblank`      |
+| PDF       | Password-protect PDF                | `#pdfprotect`    |
+| PDF       | Unlock PDF                          | `#pdfunlock`     |
+| PDF       | Compress PDF                        | `#pdfcompress`   |
+| PDF       | Flatten PDF forms & annotations     | `#pdfflatten`    |
+| PDF       | Compare PDFs (text)                 | `#pdfcompare`    |
+| PDF       | Sign PDF                            | `#pdfsign`       |
+| PDF       | Markdown to PDF                     | `#md2pdf`        |
+| Media     | Audio trim & convert                | `#audioedit`     |
+| Media     | Voice recorder                      | `#recorder`      |
+| Media     | Tone & noise generator              | `#tonegen`       |
+| Media     | Tuner & pitch detector              | `#tuner`         |
+| Media     | Tap tempo (BPM)                     | `#tapbpm`        |
+| Media     | Screen recorder                     | `#screenrec`     |
+| Media     | Webcam photo & video                | `#webcam`        |
+| Media     | Video to GIF                        | `#video2gif`     |
+| Media     | Video frame grabber                 | `#vframes`       |
+| Media     | Text to speech                      | `#tts`           |
+| Media     | Audio speed, pitch & silence        | `#audiofx`       |
+| Media     | Join audio files                    | `#audiojoin`     |
+| Media     | Spectrogram & frequency view        | `#spectrogram`   |
+| Media     | DTMF tones (phone keypad)           | `#dtmf`          |
+| Media     | Binaural beats                      | `#binaural`      |
+| Media     | Trim, crop & resize video           | `#videoedit`     |
+| Media     | Media file inspector                | `#mediainfo`     |
+| Social    | Social post length checker          | `#postcheck`     |
+| Social    | Thread splitter                     | `#thread`        |
+| Social    | Hashtag & caption formatter         | `#hashtags`      |
+| Social    | Social image maker                  | `#socialimg`     |
+| Social    | Resize for social media             | `#socialsizes`   |
+| Social    | Meta & Open Graph tags              | `#ogmeta`        |
+| Text      | JSON format                         | `#json`          |
+| Text      | Regex tester                        | `#rgx`           |
+| Text      | Case convert                        | `#case`          |
+| Text      | Text stats                          | `#stats`         |
+| Text      | Text diff                           | `#diff`          |
+| Text      | CSV ↔ JSON                          | `#csv`           |
+| Text      | Query ↔ JSON                        | `#qs`            |
+| Text      | XML ↔ JSON                          | `#xmljson`       |
+| Text      | YAML ↔ JSON                         | `#yaml`          |
+| Text      | TOML ↔ JSON                         | `#toml`          |
+| Text      | PHP serialize ↔ JSON                | `#phpser`        |
+| Text      | INI ↔ JSON                          | `#ini`           |
+| Text      | .env / .properties ↔ JSON           | `#envprop`       |
+| Text      | NDJSON ↔ JSON                       | `#ndjson`        |
+| Text      | JSON5 / JSONC → JSON                | `#json5`         |
+| Text      | Apple plist ↔ JSON                  | `#plist`         |
+| Text      | SQL toolkit                         | `#sqlfmt`        |
+| Text      | Line tools                          | `#lines`         |
+| Text      | Regex replace                       | `#rrep`          |
+| Text      | Lorem ipsum                         | `#lorem`         |
+| Text      | JSON → types                        | `#j2t`           |
+| Text      | JSON query                          | `#jsonquery`     |
+| Text      | Markdown preview                    | `#md`            |
+| Text      | Mock data                           | `#mock`          |
+| Text      | Whitespace inspector                | `#ws`            |
+| Text      | Slugify                             | `#slug`          |
+| Text      | ASCII art                           | `#asciiart`      |
+| Text      | Markdown TOC                        | `#mdtoc`         |
+| Text      | Extract from text                   | `#extract`       |
+| Text      | Text redactor                       | `#redact`        |
+| Text      | Fancy text                          | `#fancy`         |
+| Text      | Smart punctuation                   | `#smartq`        |
+| Text      | Repetition finder                   | `#repeats`       |
+| Reference | Keycode finder                      | `#keycode`       |
+| Reference | HTTP status                         | `#http`          |
+| Reference | ASCII table                         | `#ascii`         |
+| Reference | Common ports                        | `#ports`         |
+| Reference | Emoji search                        | `#emoji`         |
+| Reference | MIME types                          | `#mime`          |
+| Reference | HTTP headers                        | `#httpheaders`   |
+| Reference | Git cheat sheet                     | `#gitref`        |
+| Reference | Keyboard tester                     | `#kbtest`        |
+| Toys      | Snake                               | `#snake`         |
+| Toys      | 2048                                | `#g2048`         |
+| Toys      | Minesweeper                         | `#mines`         |
+| Toys      | Sudoku                              | `#sudoku`        |
+| Toys      | Dice & pick                         | `#roll`          |
+| Toys      | Metronome                           | `#metro`         |
+| Toys      | Tetris                              | `#tetris`        |
+| Toys      | Breakout                            | `#breakout`      |
+| Toys      | Simon                               | `#simon`         |
+| Toys      | Typing test                         | `#typing`        |
+| Toys      | Word guess                          | `#wordguess`     |
+| Toys      | Mastermind                          | `#mastermind`    |
+| Toys      | Tic-tac-toe                         | `#ttt`           |
+| Toys      | Connect Four                        | `#connect4`      |
+| Toys      | Solitaire                           | `#solitaire`     |
+| Toys      | Blackjack                           | `#blackjack`     |
+| Toys      | Chess                               | `#chess`         |
+| Toys      | Random team generator               | `#teams`         |
 
 ## Notes
 
@@ -161,6 +344,11 @@ app release and shows the current version. See [PACKAGING.md](PACKAGING.md).
   `base64(salt[16] ∥ iv[12] ∥ ciphertext+tag)` — decrypt with the same tool.
 - Cron supports 5-field expressions plus `@daily`-style aliases, with next-run preview.
 - Timezone list comes from the browser's own IANA database (`Intl.supportedValuesOf`).
+- The PDF tools run on a built-in PDF reader/writer — no PDF.js, nothing uploaded. **Protect PDF**
+  writes AES-256 (revision 6) encryption; **Unlock PDF** opens RC4-40/128, AES-128 and AES-256
+  files with the user or owner password. **Sign PDF** places a picture of your signature (drawn,
+  typed or photographed) — it is not a certificate-based digital signature. **Markdown to PDF**
+  uses the 14 standard PDF fonts, so characters outside Windows-1252 show as “?” (the tool warns).
 - The image tools are classical DSP, not models — nothing is downloaded and nothing is uploaded.
   **Image sharpen** does unsharp masking and CLAHE on the BT.601 luma channel and Richardson–Lucy
   deconvolution (Gaussian or linear-motion PSF) on linear-light luminance, so sharpening never
