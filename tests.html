@@ -1826,6 +1826,79 @@ t('Review fixes: newest PDF drop wins in Compare', async () => {
   for (let i = 0; i < 120 && !/small/.test(txt('#pcp-sum')); i++) await wait(50); await wait(600);
   inc(txt('#pcp-sum'), 'small: 1 page'); assert(!/big/.test(txt('#pcp-sum')), 'older drop ignored'); eq(txt('#pcA-drop'), 'small.pdf');
 });
+const P = () => W().eval('PREFS'), resetPrefs = () => { for (const [k, v] of Object.entries(W().eval('PREF_DEFAULTS'))) W().setPref(k, v); };
+t('Shell: preferences are validated and applied to the page', async () => {
+  const cp = W().cleanPrefs; const c = cp({ theme: 'neon', accent: 'teal', tabs: 'yes', hidden: ['PDF', 'Nope'], currency: 'EUR', paper: 'B9', extra: 1 });
+  eq(c.theme, 'system'); eq(c.accent, 'teal'); eq(c.tabs, true); eq(c.hidden.join(), 'PDF'); eq(c.currency, 'EUR'); eq(c.paper, 'A4'); assert(!('extra' in c), 'unknown key dropped');
+  const r = D().documentElement;
+  W().setPref('theme', 'dark'); eq(r.dataset.theme, 'dark'); W().setPref('theme', 'light'); eq(r.dataset.theme, 'light');
+  W().setPref('accent', 'orange'); eq(r.dataset.accent, 'orange'); eq(W().getComputedStyle(r).getPropertyValue('--accent').trim(), '#c2410c');
+  W().setPref('accent', 'indigo'); assert(!r.dataset.accent, 'indigo clears the override');
+  W().setPref('text', 'l'); eq(W().getComputedStyle(r).fontSize, '17.5px'); W().setPref('density', 'compact'); eq(r.dataset.density, 'compact');
+  await go('base64'); W().setPref('blurbs', false); eq(W().getComputedStyle($('#tool-base64 .blurb')).display, 'none');
+  eq(JSON.parse(W().localStorage.getItem('pt-prefs')).density, 'compact');
+  resetPrefs(); eq(r.dataset.text, undefined); eq(W().getComputedStyle($('#tool-base64 .blurb')).display, 'block');
+});
+t('Shell: tools open as tabs; close, switch with Alt+number, and turn off', async () => {
+  resetPrefs(); W().eval('saved').tabs.length = 0; W().renderTabs();
+  for (const id of ['base64', 'json', 'url']) W().activate(id, true);
+  eq(W().eval('saved').tabs.join(), 'base64,json,url'); eq($$('#ttabs .ttab').length, 3); eq(txt('#ttabs .ttab.on .tn'), 'URL encode');
+  W().activate('settings', true); eq(W().eval('saved').tabs.length, 3, 'pages are not tabs'); assert(!$('#ttabs .ttab.on'), 'no tab is active on Settings');
+  D().dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit2', key: '™', altKey: true, bubbles: true })); eq(W().eval('currentTool'), 'json');
+  $('#ttabs [data-close="json"]').click(); eq(W().eval('currentTool'), 'url'); eq(W().eval('saved').tabs.join(), 'base64,url');
+  D().dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: '∑', altKey: true, bubbles: true })); eq(W().eval('currentTool'), 'base64');
+  W().setPref('tabs', false); assert($('#ttabs').hidden, 'tab strip hidden'); W().activate('hex', true); assert(!W().eval('saved').tabs.includes('hex'), 'no new tab while off');
+  resetPrefs(); assert(!$('#ttabs').hidden, 'back on');
+});
+t('Shell: rail switches the sidebar between library, favorites and recent', async () => {
+  resetPrefs(); await go('json');
+  $('#rail [data-rail="favorites"]').click(); inc(txt('#nav .navmode-h'), 'Favorites'); assert($('#rail [data-rail="favorites"]').classList.contains('on'), 'rail shows mode');
+  $('#rail [data-rail="recent"]').click(); inc(txt('#nav'), 'JSON format'); assert($('#nav [data-clear-recent]'), 'clear button');
+  $('#rail [data-rail="library"]').click(); assert($('#nav #navrecent'), 'library has the recent group'); assert($('#nav .navhome'), 'all tools link');
+  $('#rail [data-rail="settings"]').click(); eq(W().eval('currentTool'), 'settings'); assert($('#rail [data-rail="settings"]').classList.contains('on'), 'settings lit');
+  $('#rail [data-rail="home"]').click(); eq(W().eval('currentTool'), 'home');
+  eq(W().startScreen(), 'home', 'hash wins'); 
+});
+t('Settings page: controls reflect and change preferences; search filters', async () => {
+  resetPrefs(); await go('settings'); await wait(20);
+  assert($('#tool-settings [data-pref="tabs"]').checked, 'tabs switch on');
+  $('#tool-settings button[data-pref="theme"][data-v="dark"]').click(); eq(P().theme, 'dark'); eq($('#tool-settings button[data-pref="theme"][data-v="dark"]').getAttribute('aria-checked'), 'true');
+  $('#tool-settings button[data-pref="accent"][data-v="teal"]').click(); eq(D().documentElement.dataset.accent, 'teal');
+  const s = $('#tool-settings select[data-pref="paper"]'); s.value = 'Letter'; s.dispatchEvent(new Event('change', { bubbles: true })); eq(P().paper, 'Letter');
+  const rem = $('#tool-settings [data-pref="remember"]'); rem.click(); eq(P().remember, false); inc(txt('#st-save'), 'not saved');
+  $('#tool-settings [data-hide-group="Toys"]').click(); eq(P().hidden.join(), 'Toys'); assert(!$('#nav .navgroup[data-group="Toys"]'), 'Toys hidden in sidebar');
+  await go('home'); assert(!$('#tool-home .home-card[data-group="Toys"]'), 'Toys hidden on home'); await go('settings');
+  const q = $('#set-q'); q.value = 'currency'; q.dispatchEvent(new Event('input')); const vis = $$('#tool-settings .setrow').filter(r => !r.hidden && !r.closest('[hidden]'));
+  eq(vis.length, 1); inc(vis[0].textContent, 'Currency'); q.value = ''; q.dispatchEvent(new Event('input'));
+  resetPrefs(); assert($('#nav .navgroup[data-group="Toys"]'), 'Toys back');
+});
+t('Settings: format defaults pick the tool’s own option; reset forgets a tool’s inputs', async () => {
+  resetPrefs(); W().setPref('indent', '4'); W().setPref('paper', 'Letter'); W().setPref('currency', 'EUR');
+  const sec = D().createElement('section');
+  sec.innerHTML = '<select id="a"><option value="  ">2 spaces</option><option value="    ">4 spaces</option><option value="\t">tab</option></select><select id="b"><option>A4</option><option>Letter</option></select><select id="c" aria-label="Currency"><option value="USD">USD</option><option value="EUR">EUR</option></select><select id="d"><option>x</option><option>y</option></select>';
+  W().applyFormatPrefs(sec); eq(sec.querySelector('#a').value, '    '); eq(sec.querySelector('#b').value, 'Letter'); eq(sec.querySelector('#c').value, 'EUR'); eq(sec.querySelector('#d').value, 'x');
+  W().setPref('indent', 'tab'); W().applyFormatPrefs(sec); eq(sec.querySelector('#a').value, '\t');
+  resetPrefs(); await go('base64'); const i = $('#b64-in'); i.value = 'remember me'; i.dispatchEvent(new Event('input', { bubbles: true }));
+  eq(W().eval('saved').fields['b64-in'], 'remember me'); inc(W().resetToolInputs('base64').join(), 'b64-in'); assert(!('b64-in' in W().eval('saved').fields), 'forgotten');
+  eq(JSON.parse(W().localStorage.getItem('pt-state')).fields['b64-in'], undefined);
+  eq(W().toolLink('json').split('#')[1], 'json');
+});
+t('Settings: export leaves out saved inputs unless asked; import checks the file', async () => {
+  resetPrefs(); await go('base64'); const i = $('#b64-in'); i.value = 'secret token'; i.dispatchEvent(new Event('input', { bubbles: true })); await wait(350);
+  const e1 = W().exportSettings(false), e2 = W().exportSettings(true);
+  eq(e1.app, 'powertoy'); assert(e1.data['pt-prefs'], 'prefs exported'); assert(!/secret token/.test(JSON.stringify(e1)), 'no inputs by default'); inc(JSON.stringify(e2), 'secret token');
+  let err = ''; try { W().importSettings({ app: 'other', data: {} }); } catch (x){ err = x.message; } inc(err, 'isn’t a powertoy settings file');
+  err = ''; try { W().importSettings({ app: 'powertoy', data: { evil: 'x', 'pt-ok': 5 } }); } catch (x){ err = x.message; } inc(err, 'no settings');
+  eq(W().importSettings({ app: 'powertoy', data: { 'pt-test-key': 'v', 'not-ours': 'x' } }), 1); eq(W().localStorage.getItem('pt-test-key'), 'v'); eq(W().localStorage.getItem('not-ours'), null);
+  W().localStorage.removeItem('pt-test-key'); W().resetToolInputs('base64');
+});
+t('Settings: inputs are not saved while "remember" is off; smart paste can be turned off', async () => {
+  resetPrefs(); W().setPref('remember', false); await go('base64'); const i = $('#b64-in'); i.value = 'not kept'; i.dispatchEvent(new Event('input', { bubbles: true }));
+  assert(!('b64-in' in W().eval('saved').fields), 'not saved'); W().setPref('remember', true);
+  W().setPref('smartPaste', false); D().body.focus(); const dt = new DataTransfer(); dt.setData('text/plain', 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc');
+  D().dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true })); assert(!$('#toast').classList.contains('show'), 'no smart-paste offer');
+  resetPrefs();
+});
 /* ---------- catalogue ---------- */
 /* The catalogue used to reprint the sidebar. It now leads with recents (and
    the input you left in them), then tasks, then folded group cards. */
