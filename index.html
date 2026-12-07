@@ -282,6 +282,14 @@ header.top{
   @page{margin:0}
 }
 .drop.slim{padding:1rem;margin-bottom:.5rem}
+.pnt-bar{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.4rem 0}
+.pnt-pal{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center}
+.pnt-pal button{width:1.55rem;height:1.55rem;min-height:0;border-radius:6px;border:1px solid var(--border);padding:0;cursor:pointer}
+.pnt-pal button.on{outline:2px solid var(--accent);outline-offset:1px}
+.pnt-pal input[type=color]{width:2.2rem;height:1.9rem;padding:0;border-radius:6px}
+.pnt-bar .rng{flex:0 1 16rem;min-width:13rem;grid-template-columns:auto minmax(0,1fr) 3rem}
+.pnt-stage{min-height:320px}
+.pnt-stage canvas{box-shadow:0 1px 3px rgba(0,0,0,.18);touch-action:none;cursor:crosshair}
 .imgpv{display:flex;justify-content:center;align-items:center;min-height:200px;padding:.6rem;overflow:auto}
 .imgpv canvas{max-width:100%;height:auto;display:block}
 .cropbox{position:relative;display:inline-block;max-width:100%;touch-action:none;user-select:none;margin:.4rem 0;line-height:0}
@@ -1165,7 +1173,7 @@ details.rules li{margin:.15rem 0}
   <button id="navBtn" class="navtoggle" aria-label="Browse tools" aria-expanded="false">☰</button>
   <div class="brand" id="brandHome" role="button" tabindex="0" title="All tools">powertoy<i>.</i></div>
   <div class="cmdwrap">
-    <input id="q" type="text" readonly placeholder="Search 313 tools, or run a command"
+    <input id="q" type="text" readonly placeholder="Search 314 tools, or run a command"
            autocomplete="off" spellcheck="false" aria-label="Search tools and commands">
     <kbd>⌘K</kbd>
   </div>
@@ -16043,6 +16051,117 @@ tool({
     wireImgIn('rdc', 'imgredact', ({ img, name: n }) => { src = img; name = n; boxes = []; render(); });
     $('#rdc-save').addEventListener('click', () => saveCanvas(cv, $('#rdc-fmt').value, name + '-redacted'));
     render();
+  }
+});
+
+/* ── Paint ─────────────────────────────────────────────────── */
+const PAINT_TOOLS = [['brush','✎ Brush','B'],['eraser','⌫ Eraser','E'],['line','╱ Line','L'],['rect','▭ Rectangle','R'],['ellipse','◯ Ellipse','O'],['fill','◍ Fill','F'],['picker','⊙ Pick colour','I'],['text','T Text','T']];
+const PAINT_COLOURS = ['#000000','#5c6270','#b4b9c4','#ffffff','#e5484d','#f76b15','#ffc53d','#bdee63','#30a46c','#12a594','#7ce2fe','#0090ff','#5a5fd4','#8e4ec6','#e93d82','#a0703c'];
+const PAINT_SIZES = [['800x500','800 × 500'],['1024x768','1024 × 768'],['1280x720','1280 × 720'],['1080x1080','1080 × 1080'],['1920x1080','1920 × 1080'],['600x800','600 × 800']];
+/* Scanline-free 4-way flood fill from (sx, sy) with a colour tolerance, so
+   anti-aliased edges fill cleanly. Works on a canvas context in place. */
+function floodFill(ctx, sx, sy, hex, tol = 40){
+  const w = ctx.canvas.width, h = ctx.canvas.height; sx |= 0; sy |= 0; if (sx < 0 || sy < 0 || sx >= w || sy >= h) return 0;
+  const id = ctx.getImageData(0, 0, w, h), d = id.data, i0 = (sy * w + sx) * 4, t = [d[i0], d[i0 + 1], d[i0 + 2], d[i0 + 3]], [r, g, b] = hexRgb(hex);
+  if (t[0] === r && t[1] === g && t[2] === b && t[3] === 255) return 0;
+  const near = i => Math.abs(d[i] - t[0]) <= tol && Math.abs(d[i + 1] - t[1]) <= tol && Math.abs(d[i + 2] - t[2]) <= tol && Math.abs(d[i + 3] - t[3]) <= tol;
+  const seen = new Uint8Array(w * h), st = [sy * w + sx]; seen[st[0]] = 1; let n = 0;
+  while (st.length){
+    const p = st.pop(), i = p * 4; d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255; n++;
+    const x = p % w;
+    for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) if (q >= 0 && q < w * h && !seen[q]){ seen[q] = 1; if (near(q * 4)) st.push(q); }
+  }
+  ctx.putImageData(id, 0, 0); return n;
+}
+tool({
+  id:'paint', name:'Paint', group:'Image',
+  blurb:'A simple paint program: brush, eraser, lines, rectangles, ellipses, fill bucket, colour picker and text, with undo and redo. Start on a blank canvas or open a picture to draw on, then download it as PNG, JPEG or WebP.',
+  html: `
+    ${imgDrop('pnt', 'Drop, paste or click to open a picture to draw on')}
+    <div class="pnt-bar"><div class="seg" id="pnt-t">${PAINT_TOOLS.map(([v, l, k], i) => `<button data-t="${v}"${i ? '' : ' class="on"'} title="${l.replace(/^\S+ /, '')} (${k})">${l}</button>`).join('')}</div></div>
+    <div class="pnt-bar">
+      <div class="pnt-pal" id="pnt-pal" role="group" aria-label="Colours">${PAINT_COLOURS.map((c, i) => `<button data-c="${c}" style="background:${c}" title="${c}" aria-label="Colour ${c}"${i ? '' : ' class="on"'}></button>`).join('')}<input type="color" id="pnt-c" value="#000000" data-nosave aria-label="Custom colour" title="Custom colour"></div>
+      ${rng('pnt-s','Size',1,80,6,1,'px')}
+      <label class="check"><input type="checkbox" id="pnt-fill"> filled shapes</label>
+      <label class="check" id="pnt-txtw" style="display:none">text <input id="pnt-txt" value="Hello!" style="width:9rem" data-nosave></label>
+    </div>
+    <div class="pnt-bar"><button class="ghost" id="pnt-undo" title="Undo (⌘Z)">↶ Undo</button><button class="ghost" id="pnt-redo" title="Redo (⇧⌘Z)">↷ Redo</button>
+      <select id="pnt-size" style="width:auto" aria-label="Canvas size">${PAINT_SIZES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select><button class="ghost" id="pnt-new">New canvas</button>
+      <span class="hint" id="pnt-pos"></span></div>
+    <div class="pv checker imgpv pt-stage"><canvas id="pnt-cv" aria-label="Drawing canvas"></canvas></div>
+    <div class="row">${fmtSel('pnt')}<button class="act" id="pnt-save">Download</button><button class="ghost" id="pnt-copy">Copy image</button></div>
+    <p class="hint">Shift draws straight lines, squares and circles. Keys: ${PAINT_TOOLS.map(([, l, k]) => k).join(' ')} for the tools, [ and ] for size, ⌘Z / ⇧⌘Z to undo and redo.</p>`,
+  wire(){
+    const cv = $('#pnt-cv'), x = cv.getContext('2d', { willReadFrequently:true }); pvFit(cv);
+    let tool = 'brush', colour = '#000000', name = 'painting', undo = [], redo = [], drag = null, snap = null, last = null;
+    const snapshot = () => ({ w: cv.width, h: cv.height, d: x.getImageData(0, 0, cv.width, cv.height) });
+    const restore = s => { if (cv.width !== s.w || cv.height !== s.h){ cv.width = s.w; cv.height = s.h; } x.putImageData(s.d, 0, 0); };
+    const syncBtns = () => { $('#pnt-undo').disabled = !undo.length; $('#pnt-redo').disabled = !redo.length; };
+    const commit = () => { undo.push(snapshot()); if (undo.length > 40) undo.shift(); redo = []; syncBtns(); };
+    const blank = (w, h) => { cv.width = w; cv.height = h; x.fillStyle = '#ffffff'; x.fillRect(0, 0, w, h); };
+    const setColour = c => { colour = c; $('#pnt-c').value = c; $$('#pnt-pal button').forEach(b => b.classList.toggle('on', b.dataset.c === c)); };
+    const setTool = t => { tool = t; $$('#pnt-t button').forEach(b => b.classList.toggle('on', b.dataset.t === t)); $('#pnt-txtw').style.display = t === 'text' ? '' : 'none'; };
+    const pt = e => { const r = cv.getBoundingClientRect(), k = cv.width / r.width; return [(e.clientX - r.left) * k, (e.clientY - r.top) * k]; };
+    const pen = () => { x.lineCap = x.lineJoin = 'round'; x.lineWidth = rv('pnt-s'); x.strokeStyle = x.fillStyle = tool === 'eraser' ? '#ffffff' : colour; };
+    /* Shift: lines snap to 45°, boxes and ellipses become squares and circles. */
+    const shape = (a, b, shift) => {
+      let [x0, y0] = a, [x1, y1] = b;
+      if (shift && tool === 'line'){ const dx = x1 - x0, dy = y1 - y0, ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4, len = Math.hypot(dx, dy); x1 = x0 + Math.cos(ang) * len; y1 = y0 + Math.sin(ang) * len; }
+      else if (shift){ const m = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)); x1 = x0 + Math.sign(x1 - x0 || 1) * m; y1 = y0 + Math.sign(y1 - y0 || 1) * m; }
+      restore(snap); pen(); x.beginPath();
+      if (tool === 'line'){ x.moveTo(x0, y0); x.lineTo(x1, y1); x.stroke(); return; }
+      if (tool === 'rect') x.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+      else x.ellipse((x0 + x1) / 2, (y0 + y1) / 2, Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, 0, 0, Math.PI * 2);
+      if ($('#pnt-fill').checked) x.fill(); x.stroke();
+    };
+    cv.addEventListener('pointerdown', e => {
+      if (e.button > 0) return; const p = pt(e);
+      if (tool === 'picker'){ const d = x.getImageData(p[0] | 0, p[1] | 0, 1, 1).data; setColour('#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join('')); setTool('brush'); return; }
+      commit();
+      if (tool === 'fill'){ if (!floodFill(x, p[0], p[1], colour)) { undo.pop(); syncBtns(); } return; }
+      if (tool === 'text'){ const t = $('#pnt-txt').value; if (!t){ undo.pop(); syncBtns(); return; } x.fillStyle = colour; x.textBaseline = 'top'; x.font = `600 ${Math.max(10, rv('pnt-s') * 4)}px system-ui, sans-serif`; x.fillText(t, p[0], p[1]); return; }
+      drag = p; last = p; snap = snapshot(); cv.setPointerCapture(e.pointerId);
+      if (tool === 'brush' || tool === 'eraser'){ pen(); x.beginPath(); x.arc(p[0], p[1], rv('pnt-s') / 2, 0, Math.PI * 2); x.fill(); }
+    });
+    cv.addEventListener('pointermove', e => {
+      const p = pt(e); $('#pnt-pos').textContent = `${cv.width} × ${cv.height} · ${Math.max(0, p[0] | 0)}, ${Math.max(0, p[1] | 0)}`;
+      if (!drag) return;
+      if (tool === 'brush' || tool === 'eraser'){
+        pen(); const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+        x.beginPath(); x.moveTo(last[0], last[1]); for (const ev of evs.length ? evs : [e]){ last = pt(ev); x.lineTo(last[0], last[1]); } x.stroke();
+      } else shape(drag, p, e.shiftKey);
+    });
+    const end = e => { if (!drag) return; if (tool !== 'brush' && tool !== 'eraser') shape(drag, pt(e), e.shiftKey); drag = snap = null; };
+    cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+    cv.addEventListener('pointerleave', () => { if (!drag) $('#pnt-pos').textContent = `${cv.width} × ${cv.height}`; });
+    const doUndo = () => { if (!undo.length) return; redo.push(snapshot()); restore(undo.pop()); syncBtns(); };
+    const doRedo = () => { if (!redo.length) return; undo.push(snapshot()); restore(redo.pop()); syncBtns(); };
+    $('#pnt-undo').addEventListener('click', doUndo); $('#pnt-redo').addEventListener('click', doRedo);
+    $$('#pnt-t button').forEach(b => b.addEventListener('click', () => setTool(b.dataset.t)));
+    $$('#pnt-pal button').forEach(b => b.addEventListener('click', () => setColour(b.dataset.c)));
+    $('#pnt-c').addEventListener('input', () => setColour($('#pnt-c').value));
+    $('#pnt-new').addEventListener('click', () => { commit(); const [w, h] = $('#pnt-size').value.split('x').map(Number); blank(w, h); name = 'painting'; $('#pnt-pos').textContent = `${w} × ${h}`; });
+    wireImgIn('pnt', 'paint', ({ img, name: n }) => {
+      commit(); const sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height, k = Math.min(1, 2400 / Math.max(sw, sh));
+      blank(Math.round(sw * k), Math.round(sh * k)); x.drawImage(img, 0, 0, cv.width, cv.height); name = n + '-painted'; $('#pnt-pos').textContent = `${cv.width} × ${cv.height}`;
+    });
+    $('#pnt-save').addEventListener('click', () => saveCanvas(cv, $('#pnt-fmt').value, name));
+    $('#pnt-copy').addEventListener('click', () => cv.toBlob(async b => {
+      try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]); $('#pnt-copy').textContent = 'Copied ✓'; }
+      catch { $('#pnt-copy').textContent = 'Copy not allowed here'; }
+      setTimeout(() => { $('#pnt-copy').textContent = 'Copy image'; }, 1500);
+    }, 'image/png'));
+    document.addEventListener('keydown', e => {
+      if (currentTool !== 'paint' || e.altKey || e.target.closest?.('input:not([type=range]):not([type=checkbox]):not([type=color]),textarea,select,[contenteditable]')) return;
+      const k = e.key.toLowerCase();
+      if ((e.metaKey || e.ctrlKey) && k === 'z'){ e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); return; }
+      if ((e.metaKey || e.ctrlKey) && k === 'y'){ e.preventDefault(); doRedo(); return; }
+      if (e.metaKey || e.ctrlKey) return;
+      const hit = PAINT_TOOLS.find(([, , key]) => key.toLowerCase() === k); if (hit){ e.preventDefault(); setTool(hit[0]); }
+      else if (k === '[' || k === ']'){ const s = $('#pnt-s'); s.value = Math.max(1, Math.min(80, +s.value + (k === ']' ? 2 : -2))); s.dispatchEvent(new Event('input')); }
+    });
+    wireRng(['pnt-s'], () => {});
+    blank(800, 500); $('#pnt-pos').textContent = '800 × 500'; syncBtns();
   }
 });
 
