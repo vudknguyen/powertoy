@@ -13036,6 +13036,48 @@ function gpsDecimal(g){
   const d = a => a[0] + a[1] / 60 + (a[2] || 0) / 3600;
   return [d(g.GPSLatitude) * (g.GPSLatitudeRef === 'S' ? -1 : 1), d(g.GPSLongitude) * (g.GPSLongitudeRef === 'W' ? -1 : 1)];
 }
+/* Little-endian TIFF IFD. entries: [tag, type, value] with type 1 BYTE, 2 ASCII,
+   3 SHORT, 4 LONG, 5 RATIONAL ([[num, den], …]) or 7 UNDEFINED (string);
+   off is where the IFD will sit, so values over 4 bytes can point past it. */
+function tiffIfd(entries, off){
+  const enc = [...entries].sort((a, b) => a[0] - b[0]).map(([tag, type, v]) => {
+    let b, cnt;
+    if (type === 2 || type === 7){ b = te.encode(type === 2 ? v + '\0' : v); cnt = b.length; }
+    else if (type === 1){ b = Uint8Array.from(v); cnt = b.length; }
+    else {
+      const a = type === 5 ? v.flat() : [].concat(v), sz = type === 3 ? 2 : 4; cnt = type === 5 ? v.length : a.length;
+      b = new Uint8Array(a.length * sz); const d = new DataView(b.buffer);
+      a.forEach((x, i) => sz === 2 ? d.setUint16(i * 2, x, true) : d.setUint32(i * 4, x, true));
+    }
+    return { tag, type, b, cnt };
+  });
+  const head = 2 + enc.length * 12 + 4, data = enc.reduce((n, e) => n + (e.b.length > 4 ? e.b.length + (e.b.length & 1) : 0), 0);
+  const out = new Uint8Array(head + data), dv = new DataView(out.buffer); let dp = head;
+  dv.setUint16(0, enc.length, true);
+  enc.forEach((e, i) => {
+    const q = 2 + i * 12; dv.setUint16(q, e.tag, true); dv.setUint16(q + 2, e.type, true); dv.setUint32(q + 4, e.cnt, true);
+    if (e.b.length <= 4) out.set(e.b, q + 8); else { dv.setUint32(q + 8, off + dp, true); out.set(e.b, dp); dp += e.b.length + (e.b.length & 1); }
+  });
+  return out;
+}
+/* A sample JPEG carrying the kind of EXIF a phone writes: a made-up camera
+   and lens, timestamps, a serial number and a GPS fix (the Golden Gate
+   Bridge viewpoint), so the viewer has something to show before you drop. */
+async function sampleExifJpeg(){
+  const jpg = new Uint8Array(await (await new Promise(r => sampleImage(640, 420, 1).toBlob(r, 'image/jpeg', .9))).arrayBuffer());
+  const when = '2026:06:14 18:42:07';
+  const ifd0 = [[0x010F, 2, 'Example Optics'], [0x0110, 2, 'Sample Cam 1'], [0x0112, 3, 1], [0x011A, 5, [[72, 1]]], [0x011B, 5, [[72, 1]]], [0x0128, 3, 2],
+    [0x0131, 2, 'powertoy sample'], [0x0132, 2, when], [0x013B, 2, 'A. Photographer'], [0x8298, 2, '© 2026 A. Photographer']];
+  const exif = [[0x829A, 5, [[1, 500]]], [0x829D, 5, [[28, 10]]], [0x8827, 3, 100], [0x9000, 7, '0232'], [0x9003, 2, when], [0x9004, 2, when], [0x9011, 2, '-07:00'],
+    [0x9209, 3, 16], [0x920A, 5, [[230, 10]]], [0xA002, 4, 640], [0xA003, 4, 420], [0xA405, 3, 35], [0xA431, 2, 'SC1-0012345'], [0xA434, 2, 'Sample 23mm f/2.8']];
+  const gps = [[0, 1, [2, 3, 0, 0]], [1, 2, 'N'], [2, 5, [[37, 1], [49, 1], [1160, 100]]], [3, 2, 'W'], [4, 5, [[122, 1], [28, 1], [4200, 100]]], [5, 1, [0]], [6, 5, [[67, 1]]]];
+  const ptrs = (e, x) => [...ifd0, [0x8769, 4, e], [0x8825, 4, x]];
+  const exifOff = 8 + tiffIfd(ptrs(0, 0), 0).length, gpsOff = exifOff + tiffIfd(exif, 0).length;
+  const tiff = cat(new Uint8Array([0x49, 0x49, 0x2a, 0, 8, 0, 0, 0]), tiffIfd(ptrs(exifOff, gpsOff), 8), tiffIfd(exif, exifOff), tiffIfd(gps, gpsOff));
+  const len = 2 + 6 + tiff.length, app1 = cat(new Uint8Array([0xff, 0xe1, len >> 8, len & 255, 0x45, 0x78, 0x69, 0x66, 0, 0]), tiff);
+  const at = jpg[2] === 0xff && jpg[3] === 0xe0 ? 4 + (jpg[4] << 8 | jpg[5]) : 2;   // after the JFIF APP0, if there is one
+  return new File([cat(jpg.subarray(0, at), app1, jpg.subarray(at))], 'sample-photo.jpg', { type:'image/jpeg' });
+}
 tool({
   id:'exif', name:'EXIF viewer & remover', group:'Image',
   blurb:'See what a photo gives away — camera, lens, timestamps, serial numbers and GPS location — then strip EXIF, XMP, IPTC and comments without re-encoding a single pixel. JPEG, PNG and WebP.',
@@ -13045,14 +13087,16 @@ tool({
     <div class="err" id="ex2-err"></div>
     <div id="ex2-res" style="display:none">
       <p class="hint" id="ex2-sum"></p>
+      <div class="pv checker imgpv"><img id="ex2-img" alt="The photo being inspected" style="max-width:100%;max-height:260px;display:block;margin:auto"></div>
       <div id="ex2-gps"></div>
       <div class="reftable"><table><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody id="ex2-body"></tbody></table></div>
       <div class="row"><label class="check"><input type="checkbox" id="ex2-ori" checked> keep orientation</label><button class="act" id="ex2-strip">Remove metadata &amp; download</button></div>
     </div>`,
   wire(){
-    let file = null, bytes = null;
-    wireDrop('#ex2-drop', '#ex2-file', async ([f]) => {
+    let file = null, bytes = null, url = '';
+    const load = async (f, sample = false) => {
       $('#ex2-err').textContent = ''; $('#ex2-res').style.display = 'none'; file = f; bytes = await readBytes(f);
+      if (url) URL.revokeObjectURL(url); $('#ex2-img').src = url = URL.createObjectURL(f);
       const r = metaScan(bytes);
       if (r.kind === 'unknown'){ $('#ex2-err').textContent = 'Only JPEG, PNG and WebP are supported'; return; }
       $('#ex2-res').style.display = '';
@@ -13062,8 +13106,11 @@ tool({
       const g = gpsDecimal((r.exif || {}).gps);
       $('#ex2-gps').innerHTML = g ? `<p class="warnbox">📍 This photo contains a location: <b>${g[0].toFixed(6)}, ${g[1].toFixed(6)}</b> — <a href="https://www.openstreetmap.org/?mlat=${g[0]}&mlon=${g[1]}#map=16/${g[0]}/${g[1]}" target="_blank" rel="noopener noreferrer">open map</a></p>` : '';
       $('#ex2-sum').textContent = `${f.name} · ${r.kind} · ${humanBytes(f.size)} · ` + (r.blocks.length ? `metadata blocks: ${r.blocks.map(b => b.what).join(', ')} (${humanBytes(r.blocks.reduce((a, b) => a + b.end - b.start, 0))})` : 'no metadata found');
+      if (sample) $('#ex2-sum').textContent = 'Generated sample with made-up camera details. Drop your own photo to check it. · ' + $('#ex2-sum').textContent;
       $('#ex2-strip').disabled = !r.blocks.length;
-    });
+    };
+    wireDrop('#ex2-drop', '#ex2-file', ([f]) => load(f));
+    sampleExifJpeg().then(f => { if (!file) load(f, true); });
     $('#ex2-strip').addEventListener('click', () => {
       const out = metaStrip(bytes, $('#ex2-ori').checked); if (!out) return;
       saveBlob(new Blob([out], { type:file.type }), baseName(file) + '-clean.' + file.name.split('.').pop());

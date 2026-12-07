@@ -935,6 +935,12 @@ t('exif: parse GPS + camera, strip keeps only orientation', async () => {
   eq(JSON.stringify(r), JSON.stringify(['Cam', 6, 10, 1, 6, 'Orientation']));
 });
 
+t('exif: opens on a generated sample with camera, lens and GPS', async () => {
+  await go('exif'); await wait(400);
+  const r = await W().eval(`(async () => { const s = metaScan(await readBytes(await sampleExifJpeg())); return [s.exif.Make, s.exif.LensModel, s.exif.ISO, s.exif.ExposureTime, s.exif.gps.GPSLatitudeRef, gpsDecimal(s.exif.gps).map(x => +x.toFixed(4)), s.blocks.length, metaScan(metaStrip(await readBytes(await sampleExifJpeg()), false)).blocks.length]; })()`);
+  eq(JSON.stringify(r), JSON.stringify(['Example Optics', 'Sample 23mm f/2.8', 100, 0.002, 'N', [37.8199, -122.4783], 1, 0]));
+  eq($('#ex2-res').style.display, ''); inc(txt('#ex2-sum'), 'sample-photo.jpg'); inc($('#ex2-body').textContent, 'Sample Cam 1'); inc(txt('#ex2-gps'), '37.819'); eq($('#ex2-img').naturalWidth, 640);
+});
 /* ---------- batch 3: design ---------- */
 t('border radius emits the shortest shorthand', async () => {
   await go('radius'); chk('#br-link', false); chk('#br-ell', false); $('#br-u').value = 'px';
