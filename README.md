@@ -359,9 +359,16 @@ app release and shows the current version. See [PACKAGING.md](PACKAGING.md).
   exactly and only Cb/Cr are filled in.
 - Press `/` to search tools, or `⌘K`/`Ctrl-K` for the command palette; tools are deep-linkable via URL hash (e.g. `index.html#cron`).
 - Smart paste: paste a JWT, epoch, JSON, curl command, CIDR, color, etc. anywhere (outside a field) and the app offers to open the right tool prefilled.
-- Pin tools with the ☆ star — they float to the top of the sidebar.
+- App shell: an icon rail (Home, Library, Favorites, Recent, Settings), tools that open as **tabs**
+  (`⌥1`–`⌥9` / `Alt+1`–`Alt+9` to switch, `⌥W` / `Alt+W` to close), and a status bar. On a phone the
+  rail becomes a bottom bar. Every tool header has ☆ Pin, **Copy link** and **Reset** (forget what you typed).
+- **Settings** (`⌥,` / `Alt+,`, or the rail): start screen, tabs on/off, remember inputs, smart paste,
+  tool descriptions, theme (system/light/dark), accent colour, density, text size, which groups the
+  library shows, and starting JSON indent, PDF paper size and currency. Export/import settings as JSON
+  (saved inputs only if you tick the box), clear recent tools or saved inputs, or reset everything.
+  All stored in `localStorage` (`pt-prefs`), nothing leaves the browser.
 - Tool chaining: every result has a **Send to →** button that pipes its output into another tool's input (e.g. Base64 decode → JSON format → JSON query).
-- Dark mode: toggle in the header (follows your OS preference by default).
+- Dark mode: toggle in the header, or choose System / Light / Dark in Settings (System follows your OS).
 - The last-used tool and your inputs are remembered locally between sessions.
 - Every game has a **⛶ full-screen** toggle in its header; boards and canvases scale up to fill
   the screen (px-based games are zoomed for a bigger centred view).

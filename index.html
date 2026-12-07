@@ -931,6 +931,113 @@ button.ghost:hover:not(:disabled){color:var(--accent-2);border-color:var(--accen
 }
 @media (prefers-reduced-motion:reduce){ aside,.navscrim{transition:none} }
 
+/* ── app shell: icon rail, tool tabs, status bar, phone bottom bar ── */
+.frame{grid-template-columns:64px 232px minmax(0,1fr);max-width:none}
+.rail{display:flex;flex-direction:column;align-items:center;gap:.15rem;padding:.6rem 0;background:var(--surface);border-right:1px solid var(--border)}
+.rail button,.bottombar button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.2rem;background:none;border:0;cursor:pointer;
+  color:var(--muted);font:600 .6rem/1.1 var(--sans);letter-spacing:.01em}
+.rail button{width:54px;padding:.5rem 0 .4rem;border-radius:9px}
+.rail svg,.bottombar svg{width:20px;height:20px}
+.rail button:hover{color:var(--ink);background:var(--hover)}
+.rail button.on,.bottombar button.on{color:var(--accent-2)}
+.rail button.on{background:var(--tint)}
+.rail .rail-end{margin-top:auto}
+.work{display:flex;flex-direction:column;min-width:0;border-left:1px solid var(--border)}
+main{border-left:0}
+.ttabs{display:flex;align-items:flex-end;gap:2px;padding:.45rem .7rem 0;border-bottom:1px solid var(--border);overflow-x:auto;scrollbar-width:none;flex:none}
+.ttabs::-webkit-scrollbar{display:none}
+.ttabs:empty,.ttabs[hidden]{display:none}
+.ttab{display:flex;align-items:center;flex:none;max-width:13rem;border:1px solid transparent;border-bottom:0;border-radius:8px 8px 0 0;margin-bottom:-1px}
+.ttab:hover{background:var(--hover)}
+.ttab.on{background:var(--surface);border-color:var(--border)}
+.ttab .tn{background:none;border:0;cursor:pointer;padding:.42rem .15rem .42rem .75rem;font:500 .79rem var(--sans);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ttab.on .tn{color:var(--ink);font-weight:600}
+.ttab .tx{flex:none;width:1.45rem;height:1.45rem;margin-right:.25rem;border:0;border-radius:5px;background:none;color:var(--muted);cursor:pointer;font-size:.95rem;line-height:1}
+.ttab .tx:hover{background:var(--hover);color:var(--ink)}
+.ttab:not(.on):not(:hover):not(:focus-within) .tx{opacity:0}
+.status{display:flex;align-items:center;gap:1.1rem;padding:.28rem 1rem;border-top:1px solid var(--border);background:var(--surface);font-size:.72rem;color:var(--muted);flex:none}
+.status .st-end{margin-left:auto;display:flex;align-items:center;gap:.9rem}
+.status a,.status button{color:var(--muted);background:none;border:0;font:inherit;cursor:pointer;text-decoration:none}
+.status a:hover,.status button:hover{color:var(--accent-2)}
+.bottombar{display:none}
+@media (min-width:841px){ .work{min-height:0} .work > main{flex:1 1 auto} .rail{overflow-y:auto} }
+.navmode-h{margin:.6rem .55rem .35rem;font-size:.625rem;letter-spacing:.11em;text-transform:uppercase;color:var(--faint);font-weight:600;display:flex;justify-content:space-between;align-items:center}
+.navmode-h button{background:none;border:0;color:var(--muted);font:500 .7rem var(--sans);letter-spacing:0;text-transform:none;cursor:pointer}
+.navmode-h button:hover{color:var(--accent-2)}
+.navempty{margin:.2rem .55rem;color:var(--muted);font-size:.8rem;line-height:1.5}
+.toolacts{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
+.toolacts .tact{height:1.7rem;padding:0 .6rem;border:1px solid var(--border-2);border-radius:6px;background:var(--surface);color:var(--muted);font:500 .72rem var(--sans);cursor:pointer}
+.toolacts .tact:hover{color:var(--ink);border-color:var(--accent)}
+.toolacts .tact.armed{color:var(--bad);border-color:var(--bad)}
+@media (max-width:840px){
+  .rail,.status,.navtoggle{display:none !important}
+  .frame{grid-template-columns:1fr}
+  .work{border-left:0}
+  main{padding-bottom:6rem}
+  .bottombar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));position:fixed;left:0;right:0;bottom:0;z-index:58;
+    background:var(--headbg);backdrop-filter:blur(8px);border-top:1px solid var(--border);padding-bottom:env(safe-area-inset-bottom)}
+  .bottombar button{min-height:56px;font-size:.66rem}
+  body.navopen .bottombar{z-index:65}
+}
+/* accent colours (indigo is the default palette) */
+:root[data-accent=teal]{--accent:#0f766e;--accent-2:#0b5f58;--tint:#e2f3f0}
+:root[data-accent=orange]{--accent:#c2410c;--accent-2:#9a3412;--tint:#fdede4}
+:root[data-accent=pink]{--accent:#be185d;--accent-2:#9d174d;--tint:#fce7f1}
+:root[data-accent=graphite]{--accent:#3f4652;--accent-2:#2a3039;--tint:#eceef2}
+[data-theme=dark][data-accent=teal]{--accent:#2fb3a5;--accent-2:#62d3c6;--tint:#11302c}
+[data-theme=dark][data-accent=orange]{--accent:#f08a4b;--accent-2:#f7aa7b;--tint:#3a2316}
+[data-theme=dark][data-accent=pink]{--accent:#ec6aa5;--accent-2:#f495c2;--tint:#3a1a2a}
+[data-theme=dark][data-accent=graphite]{--accent:#a9b0be;--accent-2:#ccd2dc;--tint:#23262e}
+/* text size and density */
+:root[data-text=s]{font-size:15px} :root[data-text=s] body{font-size:12.75px}
+:root[data-text=l]{font-size:17.5px} :root[data-text=l] body{font-size:15px}
+:root[data-density=compact]{--ctl-h:1.75rem;--ctl-px:.5rem}
+:root[data-density=compact] main{padding-top:.85rem}
+:root[data-density=compact] .blurb{margin-bottom:.6rem}
+:root[data-density=compact] nav button[data-tool]{padding:.15rem .55rem}
+:root.no-blurbs section.tool:not(#tool-home):not(#tool-settings) > .blurb{display:none}
+/* Settings page */
+.set-wrap{display:grid;grid-template-columns:11.5rem minmax(0,1fr);gap:1.8rem;max-width:58rem}
+.set-toc{position:sticky;top:0;align-self:start;display:flex;flex-direction:column;gap:1px}
+.set-toc input{margin-bottom:.6rem;font-family:var(--sans)}
+.set-toc a{padding:.32rem .6rem;border-radius:6px;color:var(--muted);text-decoration:none;font-size:.84rem}
+.set-toc a:hover{background:var(--hover);color:var(--ink)}
+.set-sec{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:.3rem 1.15rem .4rem;margin-bottom:1.1rem;scroll-margin-top:1rem}
+.set-sec h3{font-size:1rem;font-weight:650;margin:.75rem 0 .15rem}
+.set-sec > p{color:var(--muted);font-size:.82rem;margin:.1rem 0 .5rem}
+.setrow{display:flex;justify-content:space-between;align-items:center;gap:1.4rem;padding:.72rem 0;border-bottom:1px solid var(--border)}
+.setrow:last-child{border-bottom:0}
+.setrow .st{min-width:0}
+.setrow .st b{display:block;font-weight:560;font-size:.87rem}
+.setrow .st small{display:block;color:var(--muted);font-size:.77rem;margin-top:.1rem}
+.setrow .ctl{flex:none;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;justify-content:flex-end}
+.setrow.wide{display:block}
+.setrow.wide .ctl{justify-content:flex-start;margin-top:.6rem}
+.sw{position:relative;display:inline-block;width:40px;height:24px;flex:none;cursor:pointer}
+.sw input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+.sw span{position:absolute;inset:0;border-radius:12px;background:var(--border-2);transition:background .15s}
+.sw span::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform .15s}
+.sw input:checked + span{background:var(--accent)}
+.sw input:checked + span::after{transform:translateX(16px)}
+.sw input:focus-visible + span{outline:2px solid var(--accent);outline-offset:2px}
+.swatches{display:flex;gap:.55rem}
+.swatches button{width:26px;height:26px;border-radius:50%;border:0;cursor:pointer;background:var(--sw)}
+.swatches button[aria-checked=true]{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--sw)}
+.grpchips{display:flex;flex-wrap:wrap;gap:.4rem}
+.grpchips button{height:1.85rem;padding:0 .7rem;border-radius:999px;border:1px solid var(--accent);background:var(--tint);color:var(--accent-2);font:500 .76rem var(--sans);cursor:pointer}
+.grpchips button[aria-pressed=false]{border-color:var(--border-2);background:var(--surface);color:var(--muted);text-decoration:line-through}
+.keyrow{display:flex;justify-content:space-between;align-items:center;padding:.5rem 0;border-bottom:1px solid var(--border);font-size:.85rem}
+.keyrow:last-child{border-bottom:0}
+.keyrow kbd{font:500 .74rem var(--sans);border:1px solid var(--border-2);border-bottom-width:2px;border-radius:5px;padding:.1rem .45rem;background:var(--surface)}
+.set-meter{display:flex;align-items:center;gap:.8rem;margin:.4rem 0 .9rem;font-size:.8rem;color:var(--muted)}
+.set-meter div{flex:1;height:7px;border-radius:4px;background:var(--inset);overflow:hidden}
+.set-meter i{display:block;height:100%;background:var(--accent);min-width:2px}
+.set-btns{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;padding-bottom:.8rem}
+.set-btns .danger{color:var(--bad);border-color:var(--bad)}
+.set-btns .ghost.armed{color:#fff;background:var(--bad);border-color:var(--bad)}
+.set-note{font-size:.8rem;color:var(--muted);min-height:1.2em}
+@media (max-width:840px){ .set-wrap{grid-template-columns:1fr} .set-toc{display:none} }
+
 /* ── toys ─────────────────────────────────────────────────── */
 .toybar{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin:.2rem 0 .8rem}
 .score{font-family:var(--mono);color:var(--muted);font-size:.9rem}
@@ -1063,17 +1170,36 @@ details.rules li{margin:.15rem 0}
     <kbd>⌘K</kbd>
   </div>
   <a id="dlBtn" class="hdrlink" target="_blank" rel="noopener" hidden>⤓ macOS app</a>
-  <a id="verBadge" class="hdrlink" target="_blank" rel="noopener">v0.0.0</a>
   <button id="themeBtn" class="ghost" title="Toggle dark mode" style="padding:0 .62rem;font-size:1rem;line-height:1">◐</button>
 </header>
 
 <div class="navscrim" id="navscrim" hidden></div>
 <div class="frame">
+  <nav class="rail" id="rail" aria-label="App">
+    <button data-rail="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/></svg><span>Home</span></button>
+    <button data-rail="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg><span>Library</span></button>
+    <button data-rail="favorites"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3.5 2.6 5.3 5.9.9-4.25 4.1 1 5.8L12 16.9l-5.25 2.7 1-5.8L3.5 9.7l5.9-.9z"/></svg><span>Favorites</span></button>
+    <button data-rail="recent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7.5V12l3 2"/><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4.5H8"/></svg><span>Recent</span></button>
+    <button data-rail="settings" class="rail-end"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></button>
+  </nav>
   <aside>
-    <nav id="nav"></nav>
+    <nav id="nav" aria-label="Tools"></nav>
   </aside>
-  <main id="main"></main>
+  <div class="work">
+    <div class="ttabs" id="ttabs" role="toolbar" aria-label="Open tools"></div>
+    <main id="main"></main>
+  </div>
 </div>
+<footer class="status" id="status">
+  <span id="st-save"></span><span>Works offline</span>
+  <span class="st-end"><a id="verBadge" target="_blank" rel="noopener">v0.0.0</a><button id="st-set" type="button">Settings</button></span>
+</footer>
+<nav class="bottombar" id="bottombar" aria-label="App">
+  <button data-rail="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/></svg><span>Home</span></button>
+  <button data-rail="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg><span>Library</span></button>
+  <button data-rail="recent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7.5V12l3 2"/><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4.5H8"/></svg><span>Recent</span></button>
+  <button data-rail="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></button>
+</nav>
 
 <script>
 "use strict";
@@ -20679,6 +20805,48 @@ tool({
 const GROUPS = ['Encode','Code','Convert','Data','Design','Image','Time','Units','Math','Money','Ops','Crypto','Files','PDF','Media','Social','Text','Reference','Toys'];
 const nav = $('#nav'), main = $('#main');
 
+/* ── preferences (the Settings page) ──────────────────────────
+   One object in localStorage. Everything the app remembers about how you like
+   it lives here; what you typed into tools stays in pt-state. The old theme key
+   is read once so an existing choice carries over. */
+const PREFS_KEY = 'pt-prefs';
+const PREF_DEFAULTS = { theme: 'system', accent: 'indigo', density: 'comfortable', text: 'm', tabs: true, remember: true, smartPaste: true,
+  blurbs: true, start: 'last', hidden: [], indent: '2', paper: 'A4', currency: 'USD' };
+const PREF_CHOICES = { theme: ['system', 'light', 'dark'], accent: ['indigo', 'teal', 'orange', 'pink', 'graphite'], density: ['comfortable', 'compact'],
+  text: ['s', 'm', 'l'], start: ['last', 'home', 'pinned'], indent: ['2', '4', 'tab'], paper: ['A4', 'Letter', 'A5', 'Legal'] };
+/* Keep only known keys with values of the right shape, so an edited or old
+   export can't put the app into a state the Settings page can't show. */
+function cleanPrefs(o){
+  const P = { ...PREF_DEFAULTS, hidden: [] };
+  if (!o || typeof o !== 'object') return P;
+  for (const [k, d] of Object.entries(PREF_DEFAULTS)){
+    const v = o[k];
+    if (typeof d === 'boolean'){ if (typeof v === 'boolean') P[k] = v; }
+    else if (Array.isArray(d)){ if (Array.isArray(v)) P[k] = v.filter(g => GROUPS.includes(g)); }
+    else if (PREF_CHOICES[k]){ if (PREF_CHOICES[k].includes(v)) P[k] = v; }
+    else if (typeof v === 'string' && /^[A-Z]{3}$/.test(v)) P[k] = v;
+  }
+  return P;
+}
+let PREFS = (() => { let o = null; try { o = JSON.parse(localStorage.getItem(PREFS_KEY) || 'null'); } catch {}
+  if (!o){ const t = localStorage.getItem('pt-theme'); o = t === 'dark' || t === 'light' ? { theme: t } : {}; }
+  return cleanPrefs(o); })();
+const savePrefs = () => { try { localStorage.setItem(PREFS_KEY, JSON.stringify(PREFS)); } catch {} };
+const SYS_DARK = matchMedia('(prefers-color-scheme: dark)');
+let theme = 'light';
+function applyPrefs(){
+  const r = document.documentElement;
+  theme = PREFS.theme === 'system' ? (SYS_DARK.matches ? 'dark' : 'light') : PREFS.theme;
+  r.dataset.theme = theme;
+  const tb = document.getElementById('themeBtn'); if (tb){ tb.textContent = theme === 'dark' ? '☀' : '☾'; tb.title = theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'; }
+  if (PREFS.accent === 'indigo') delete r.dataset.accent; else r.dataset.accent = PREFS.accent;
+  if (PREFS.density === 'compact') r.dataset.density = 'compact'; else delete r.dataset.density;
+  if (PREFS.text === 'm') delete r.dataset.text; else r.dataset.text = PREFS.text;
+  r.classList.toggle('no-blurbs', !PREFS.blurbs);
+}
+SYS_DARK.addEventListener?.('change', () => { if (PREFS.theme === 'system') applyPrefs(); });
+applyPrefs();
+
 /* pinned favorites */
 let PINS = [];
 try { PINS = JSON.parse(localStorage.getItem('pt-pins') || '[]'); } catch {}
@@ -20691,7 +20859,18 @@ const navGroup = (name, tools, collapsed) => `
     <button class="navhead" aria-expanded="${!collapsed}">${esc(name)}<span class="navmeta"><span class="navcount">${tools.length}</span><span class="navchev">▾</span></span></button>
     <div class="navitems">${tools.map(navBtn).join('')}</div>
   </div>`;
+/* The rail picks what the sidebar lists: the whole library, your pins, or recent tools. */
+let navMode = 'library';
+const navList = (title, tools, empty, extra = '') => `<div class="navmode-h">${title}${extra}</div>` +
+  (tools.length ? `<div class="navgroup"><div class="navitems">${tools.map(navBtn).join('')}</div></div>` : `<p class="navempty">${empty}</p>`);
 function buildNav(){
+  if (navMode === 'favorites'){
+    nav.innerHTML = navList('Favorites', PINS.map(toolById).filter(Boolean), 'Nothing pinned yet. Open a tool and press ☆ Pin to keep it here.');
+  } else if (navMode === 'recent'){
+    const rec = recentTools(12);
+    nav.innerHTML = navList('Recent', rec, 'Tools you open show up here.', rec.length ? '<button type="button" data-clear-recent>Clear</button>' : '');
+  }
+  if (navMode !== 'library'){ $$('#nav button[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === currentTool)); return; }
   const collapsed = getCollapsed();
   const pinned = PINS.map(id => TOOLS.find(t => t.id === id)).filter(Boolean);
   const recent = recentTools(5);
@@ -20699,7 +20878,7 @@ function buildNav(){
     `<div class="navgroup"><div class="navitems"><button data-tool="home" class="navhome">All tools</button></div></div>` +
     `<div id="navrecent">${recent.length ? navGroup('Recent', recent, collapsed.has('Recent')) : ''}</div>` +
     (pinned.length ? navGroup('★ Pinned', pinned, collapsed.has('★ Pinned')) : '') +
-    GROUPS.map(g => navGroup(g, TOOLS.filter(t => t.group === g), collapsed.has(g))).join('');
+    GROUPS.filter(g => !PREFS.hidden.includes(g)).map(g => navGroup(g, TOOLS.filter(t => t.group === g), collapsed.has(g))).join('');
   $$('#nav button[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === currentTool));
 }
 /* Most-recently-opened first. Written by the activate() wrapper below. */
@@ -20709,6 +20888,7 @@ function recentTools(n){
 /* Redraw just that one group. buildNav() would rebuild all 130 buttons and
    throw away the sidebar's scroll position on every tool switch. */
 function syncRecent(){
+  if (navMode === 'recent'){ buildNav(); return; }
   const host = document.getElementById('navrecent'); if (!host) return;
   const rec = recentTools(5);
   host.innerHTML = rec.length ? navGroup('Recent', rec, getCollapsed().has('Recent')) : '';
@@ -20772,7 +20952,7 @@ const homeHtml = () => `<div id="home-recent">${homeRecentHtml()}</div>
       ts.map(t => `<button data-tool="${t.id}" title="${esc(t.blurb)}">${esc(t.name)}</button>`).join('')}</span></div>` : '';
   }).join('')}</div>
   <h3 class="home-h">Browse by group</h3>
-  <div class="home-cards">${GROUPS.map(g => {
+  <div class="home-cards">${GROUPS.filter(g => !PREFS.hidden.includes(g)).map(g => {
     const ts = TOOLS.filter(t => t.group === g);
     if (!ts.length) return '';
     return `<section class="home-card${ts.length > 6 ? ' fold' : ''}" data-group="${esc(g)}">
@@ -20786,14 +20966,20 @@ main.innerHTML = `
   <section class="tool" id="tool-home" data-lazy="1" aria-label="All tools">
     <div class="tool-head"><h2>All tools</h2><span class="chip">${TOOLS.length}</span></div>
     <p class="blurb">Pick a tool below, or press <kbd>/</kbd> or <kbd>⌘K</kbd> to search by name.</p>
+  </section>
+  <section class="tool" id="tool-settings" data-lazy="1" aria-label="Settings">
+    <div class="tool-head"><h2>Settings</h2></div>
+    <p class="blurb">Changes apply straight away and are saved in this browser only.</p>
   </section>` + TOOLS.map(t => `<section class="tool" id="tool-${t.id}" data-lazy="1" aria-label="${esc(t.name)}"></section>`).join('');
 /* A tool's section stays an empty shell until first opened — with a few
    hundred tools, even the heading and blurb add up to thousands of nodes. */
 const toolHeadHtml = t => `
     <div class="tool-head">
       <h2>${esc(t.name)}</h2>
-      <span style="display:flex;align-items:center;gap:.5rem">
-        <button class="pin" data-pin="${t.id}" title="Pin to top of sidebar">☆</button>
+      <span class="toolacts">
+        <button class="pin" data-pin="${t.id}" title="Pin to Favorites">☆</button>
+        <button class="tact" type="button" data-copylink="${t.id}" title="Copy a link that opens this tool">Copy link</button>
+        <button class="tact" type="button" data-reset="${t.id}" title="Forget what you typed into this tool">Reset</button>
         <span class="chip">${t.group}</span>
       </span>
     </div>
@@ -20849,6 +21035,7 @@ function hydrate(id){
   const sec = document.getElementById('tool-' + id);
   if (!sec || !sec.hasAttribute('data-lazy')) return;
   if (id === 'home'){ sec.removeAttribute('data-lazy'); sec.insertAdjacentHTML('beforeend', homeHtml()); return; }
+  if (id === 'settings'){ sec.removeAttribute('data-lazy'); sec.insertAdjacentHTML('beforeend', settingsHtml()); wireSettings(sec); return; }
   const t = TOOLS.find(x => x.id === id); if (!t) return;
   sec.removeAttribute('data-lazy');
   sec.insertAdjacentHTML('afterbegin', toolHeadHtml(t));
@@ -20873,6 +21060,7 @@ function hydrate(id){
   }
   anchor.insertAdjacentHTML('afterend', t.html);
   try { layoutTool(sec, anchor); } catch (e){ console.error('layout failed:', id, e); }
+  applyFormatPrefs(sec);   // Settings › Tools & formats; a value you saved in the tool still wins (restored below)
   try { t.wire(); } catch (e){ console.error('wire failed:', id, e); }
   addSendToButton(id);   // tool chaining: "Send to →" next to the output (needs the body built)
   restoreFields(sec);    // after wire(), so the tool recomputes from the restored values
@@ -21152,7 +21340,7 @@ function focusPrimary(id){
 }
 let currentTool = 'base64';
 function activate(id, push=true, focus=false){
-  if (id !== 'home' && !TOOLS.some(t => t.id === id)) id = TOOLS[0].id;
+  if (id !== 'home' && id !== 'settings' && !TOOLS.some(t => t.id === id)) id = TOOLS[0].id;
   currentTool = id;
   hydrate(id);   // build + wire this tool's body on first use
   $$('.tool').forEach(s => s.classList.remove('active'));
@@ -21232,20 +21420,8 @@ const GITHUB_REPO = 'vudknguyen/powertoy';   // set explicitly (custom domain ca
   }
 })();
 
-/* theme */
-const TKEY = 'pt-theme';
-const applyTheme = t => {
-  document.documentElement.dataset.theme = t;
-  $('#themeBtn').textContent = t === 'dark' ? '☀' : '☾';
-};
-let theme = localStorage.getItem(TKEY)
-  || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-applyTheme(theme);
-$('#themeBtn').addEventListener('click', () => {
-  theme = theme === 'dark' ? 'light' : 'dark';
-  try { localStorage.setItem(TKEY, theme); } catch {}
-  applyTheme(theme);
-});
+/* theme: the header button picks light or dark outright; "follow the system" is in Settings */
+$('#themeBtn').addEventListener('click', () => setPref('theme', theme === 'dark' ? 'light' : 'dark'));
 
 /* remember last tool + form state */
 const SKEY = 'pt-state';
@@ -21258,6 +21434,7 @@ const persist = () => {
   saveT = setTimeout(() => { try { localStorage.setItem(SKEY, JSON.stringify(saved)); } catch {} }, 300);
 };
 const remember = e => {
+  if (!PREFS.remember) return;
   const el = e.target;
   if (!el.id || el.id === 'q' || el.readOnly || el.type === 'password' || el.type === 'file' || el.dataset.nosave !== undefined) return;
   if (!('value' in el) && el.type !== 'checkbox') return;
@@ -21270,7 +21447,7 @@ const _activate = activate;
 activate = (id, push, focus) => {
   _activate(id, push, focus);
   saved.tool = id;
-  if (id !== 'home'){
+  if (id !== 'home' && id !== 'settings'){
     saved.recent = [id, ...(saved.recent || []).filter(x => x !== id)].slice(0, 6);
     syncRecent();
   } else syncHomeRecent();
@@ -21326,6 +21503,7 @@ const palActions = () => {
     run(){ palClose(); $('#themeBtn').click(); },
   });
   acts.push({ label: `Show all ${TOOLS.length} tools`, hint: '', run(){ palClose(); activate('home', true, true); } });
+  acts.push({ label: 'Open Settings', hint: SHORT.settings, run(){ palClose(); activate('settings', true); } });
   return acts;
 };
 const palBuild = () => {
@@ -21430,6 +21608,7 @@ function sniff(text){
 let toastTimer = null, toastHit = null, toastText = '';
 const toast = $('#toast');
 document.addEventListener('paste', e => {
+  if (!PREFS.smartPaste) return;
   const el = document.activeElement;
   if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
   const text = e.clipboardData?.getData('text') || '';
@@ -21537,8 +21716,249 @@ pipeQ.addEventListener('keydown', e => {
 pipeListEl.addEventListener('click', e => { const it = e.target.closest('.pal-item'); if (it) doPipe(it.dataset.tool); });
 pipeOv.addEventListener('click', e => { if (e.target === pipeOv) pipeClose(); });
 
+/* ═══════════════════════ app shell: rail, tabs, status bar, Settings ═══════════════════════ */
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const ALT = IS_MAC ? '⌥' : 'Alt+';
+const SHORT = { search: IS_MAC ? '⌘K' : 'Ctrl+K', settings: ALT + ',', close: ALT + 'W', jump: `${ALT}1 … ${ALT}9` };
+const PAGES = new Set(['home', 'settings']);
+
+/* ── setPref: change one preference, save it, and update whatever shows it ── */
+function setPref(k, v){
+  if (!(k in PREF_DEFAULTS)) return;
+  PREFS = cleanPrefs({ ...PREFS, [k]: v });
+  savePrefs(); applyPrefs();
+  if (k === 'remember' && !PREFS.remember){ saved.fields = {}; persist(); }
+  if (k === 'tabs') renderTabs();
+  if (k === 'hidden'){ buildNav(); refreshHome(); }
+  syncStatus(); syncSettingsUI();
+}
+/* Rebuild the home screen's lists if it has been drawn already. */
+function refreshHome(){
+  const sec = document.getElementById('tool-home'); if (!sec || sec.hasAttribute('data-lazy')) return;
+  [...sec.children].forEach(n => { if (!n.matches('.tool-head, .blurb')) n.remove(); });
+  sec.insertAdjacentHTML('beforeend', homeHtml());
+}
+/* Where to land when the app opens without a #tool in the address. */
+function startScreen(){
+  const h = location.hash.slice(1); if (h) return h;
+  if (PREFS.start === 'home') return 'home';
+  if (PREFS.start === 'pinned') return PINS.find(id => toolById(id)) || 'home';
+  return saved.tool || 'home';
+}
+
+/* ── open tools as tabs ── */
+const TAB_MAX = 12;
+saved.tabs = (Array.isArray(saved.tabs) ? saved.tabs : []).filter(id => toolById(id));
+const ttabs = $('#ttabs');
+function openTab(id){
+  if (!toolById(id) || saved.tabs.includes(id)) return;
+  const at = saved.tabs.indexOf(lastTab);
+  if (at >= 0) saved.tabs.splice(at + 1, 0, id); else saved.tabs.push(id);
+  while (saved.tabs.length > TAB_MAX){ const k = saved.tabs.findIndex(x => x !== id); saved.tabs.splice(k, 1); }
+  persist();
+}
+function closeTab(id){
+  const i = saved.tabs.indexOf(id); if (i < 0) return;
+  saved.tabs.splice(i, 1); persist();
+  if (id === currentTool) activate(saved.tabs[i] || saved.tabs[i - 1] || 'home', true);
+  else renderTabs();
+}
+let lastTab = null;
+function renderTabs(){
+  ttabs.hidden = !PREFS.tabs;
+  if (!PREFS.tabs){ ttabs.innerHTML = ''; return; }
+  ttabs.innerHTML = saved.tabs.map(id => { const t = toolById(id), on = id === currentTool;
+    return `<div class="ttab${on ? ' on' : ''}"><button class="tn" type="button" data-tab="${id}"${on ? ' aria-current="page"' : ''} title="${esc(t.name)}">${esc(t.name)}</button><button class="tx" type="button" data-close="${id}" aria-label="Close ${esc(t.name)}" title="Close (${SHORT.close})">×</button></div>`; }).join('');
+  const on = ttabs.querySelector('.ttab.on'); if (on) ttabs.scrollLeft = Math.max(0, on.offsetLeft - ttabs.clientWidth / 2 + on.offsetWidth / 2);
+}
+ttabs.addEventListener('click', e => {
+  const x = e.target.closest('[data-close]'); if (x){ closeTab(x.dataset.close); return; }
+  const t = e.target.closest('[data-tab]'); if (t) activate(t.dataset.tab, true, true);
+});
+ttabs.addEventListener('auxclick', e => { const t = e.target.closest('.ttab'); if (e.button === 1 && t){ e.preventDefault(); closeTab(t.querySelector('[data-tab]').dataset.tab); } });
+
+/* ── icon rail (desktop) and bottom bar (phone) ── */
+const isPhone = () => matchMedia('(max-width:840px)').matches;
+function syncRail(){
+  const page = PAGES.has(currentTool) ? currentTool : null;
+  $$('[data-rail]').forEach(b => { const k = b.dataset.rail, on = page ? k === page : k === navMode;
+    b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-rail]'); if (!b) return;
+  const k = b.dataset.rail;
+  if (PAGES.has(k)){ setNav(false); activate(k, true); return; }
+  navMode = k; buildNav(); syncRail();
+  if (isPhone()) setNav(true); else nav.scrollTop = 0;
+});
+nav.addEventListener('click', e => { if (e.target.closest('[data-clear-recent]')){ saved.recent = []; persist(); buildNav(); syncHomeRecent(); } });
+
+/* ── status bar ── */
+function syncStatus(){ $('#st-save').textContent = PREFS.remember ? '✓ Inputs saved on this device' : 'Inputs are not saved'; }
+$('#st-set').addEventListener('click', () => activate('settings', true));
+
+/* every activation keeps the tabs, rail and sidebar in step */
+const _activateShell = activate;
+activate = (id, push, focus) => {
+  _activateShell(id, push, focus);
+  if (!PAGES.has(currentTool)){ if (PREFS.tabs) openTab(currentTool); lastTab = currentTool; }
+  renderTabs(); syncRail();
+};
+
+/* ── keyboard: tabs and Settings. Option/Alt, because the browser keeps ⌘1–9 and ⌘W for its own tabs. ── */
+document.addEventListener('keydown', e => {
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const m = /^Digit([1-9])$/.exec(e.code);
+  if (m && PREFS.tabs){ const id = saved.tabs[+m[1] - 1]; if (id){ e.preventDefault(); activate(id, true, true); } }
+  else if (e.code === 'KeyW' && PREFS.tabs && saved.tabs.includes(currentTool)){ e.preventDefault(); closeTab(currentTool); }
+  else if (e.code === 'Comma'){ e.preventDefault(); activate('settings', true); }
+});
+
+/* ── tool header actions: Copy link, Reset ── */
+function toolLink(id){ return location.href.split('#')[0] + '#' + id; }
+/* Forget the saved values of every field in a tool. Returns the ids it cleared. */
+function resetToolInputs(id){
+  const sec = document.getElementById('tool-' + id); if (!sec) return [];
+  const ids = [...sec.querySelectorAll('[id]')].map(el => el.id).filter(k => k in saved.fields);
+  ids.forEach(k => delete saved.fields[k]);
+  try { localStorage.setItem(SKEY, JSON.stringify(saved)); } catch {}
+  return ids;
+}
+const armOnce = (btn, label, ms = 3500) => {
+  if (btn.classList.contains('armed')) return true;
+  const was = btn.textContent; btn.classList.add('armed'); btn.textContent = label;
+  setTimeout(() => { btn.classList.remove('armed'); btn.textContent = was; }, ms);
+  return false;
+};
+document.addEventListener('click', async e => {
+  const c = e.target.closest('[data-copylink]');
+  if (c){ const was = c.textContent; try { await navigator.clipboard.writeText(toolLink(c.dataset.copylink)); c.textContent = 'Copied ✓'; } catch { c.textContent = 'Copy failed'; } setTimeout(() => c.textContent = was, 1400); return; }
+  const r = e.target.closest('[data-reset]');
+  if (r){ if (!armOnce(r, 'Click again to reset')) return; clearTimeout(saveT); resetToolInputs(r.dataset.reset); location.reload(); }
+});
+
+/* ── Settings › Tools & formats: set a tool's own select to your default
+   before it is wired. Matched by what the select offers, not by id, so new
+   tools with an indent, paper-size or currency picker follow along. ── */
+function applyFormatPrefs(sec){
+  for (const s of sec.querySelectorAll('select')){
+    const opts = [...s.options], has = v => opts.some(o => o.value === v || o.text === v);
+    let pick = null;
+    if (opts.some(o => /^2 spaces$/i.test(o.text)) && opts.some(o => /^4 spaces$/i.test(o.text)))
+      pick = opts.find(o => ({ '2': /^2 spaces$/i, '4': /^4 spaces$/i, tab: /^tabs?$/i })[PREFS.indent].test(o.text));
+    else if (has('A4') && has('Letter')) pick = opts.find(o => o.value === PREFS.paper || o.text === PREFS.paper);
+    else if (/currency/i.test(s.getAttribute('aria-label') || '')) pick = opts.find(o => o.value === PREFS.currency);
+    if (pick) s.value = pick.value;
+  }
+}
+
+/* ── the Settings page ── */
+const ACCENTS = [['indigo', 'Indigo', '#5a5fd4'], ['teal', 'Teal', '#0f766e'], ['orange', 'Orange', '#c2410c'], ['pink', 'Pink', '#be185d'], ['graphite', 'Graphite', '#3f4652']];
+const SET_SECTIONS = [['general', 'General'], ['appearance', 'Appearance'], ['formats', 'Tools & formats'], ['keys', 'Keyboard'], ['data', 'Data & privacy'], ['about', 'About & updates']];
+function settingsHtml(){
+  const row = (label, hint, ctl, cls = '') => `<div class="setrow${cls}"><div class="st"><b>${label}</b>${hint ? `<small>${hint}</small>` : ''}</div><div class="ctl">${ctl}</div></div>`;
+  const sw = (k, label, hint) => row(label, hint, `<label class="sw"><input type="checkbox" data-pref="${k}" data-nosave aria-label="${esc(label)}"><span></span></label>`);
+  const seg = (k, label, hint, opts) => row(label, hint, `<div class="seg" role="radiogroup" aria-label="${esc(label)}">${opts.map(([v, t]) => `<button type="button" role="radio" data-pref="${k}" data-v="${v}">${t}</button>`).join('')}</div>`);
+  const sel = (k, label, hint, opts) => row(label, hint, `<select data-pref="${k}" data-nosave aria-label="${esc(label)}" style="width:auto">${opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('')}</select>`);
+  const sec = (id, title, body, note = '') => `<section class="set-sec" id="set-${id}" data-set-sec><h3>${title}</h3>${note ? `<p>${note}</p>` : ''}${body}</section>`;
+  const repo = GITHUB_REPO, ver = APP_VERSION === 'dev' ? 'development build' : 'v' + APP_VERSION;
+  return `<div class="set-wrap">
+  <nav class="set-toc" aria-label="Settings sections"><input type="text" id="set-q" data-nosave placeholder="Search settings" aria-label="Search settings">${SET_SECTIONS.map(([id, t]) => `<a href="#settings" data-goto="set-${id}">${t}</a>`).join('')}</nav>
+  <div>
+  ${sec('general', 'General',
+    sel('start', 'Start screen', 'What you see when you open powertoy', [['last', 'The tool I had open last'], ['home', 'Home'], ['pinned', 'My first favorite']]) +
+    sw('tabs', 'Open tools in tabs', `Keep several tools open and switch with ${SHORT.jump}`) +
+    sw('remember', 'Remember my inputs', 'Restore what you typed when you come back. Turning this off forgets what is saved.') +
+    sw('smartPaste', 'Smart paste', 'Paste a JWT, timestamp, JSON or curl command outside a field and get offered the right tool') +
+    sw('blurbs', 'Show tool descriptions', 'The short explanation under each tool’s name'))}
+  ${sec('appearance', 'Appearance',
+    seg('theme', 'Theme', 'System follows your computer’s light or dark setting', [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]) +
+    row('Accent colour', 'Buttons, selection and highlights', `<div class="swatches" role="radiogroup" aria-label="Accent colour">${ACCENTS.map(([v, n, c]) => `<button type="button" role="radio" data-pref="accent" data-v="${v}" aria-label="${n}" title="${n}" style="--sw:${c}"></button>`).join('')}</div>`) +
+    seg('density', 'Density', 'Compact fits more on a small screen', [['comfortable', 'Comfortable'], ['compact', 'Compact']]) +
+    seg('text', 'Text size', 'Scales the whole app, inputs and outputs included', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']]))}
+  ${sec('formats', 'Tools &amp; formats',
+    row('Groups in the library', 'Hide groups you never use. Their tools still show up in search.', `<div class="grpchips">${GROUPS.map(g => `<button type="button" data-hide-group="${esc(g)}">${esc(g)}</button>`).join('')}</div>`, ' wide') +
+    sel('indent', 'JSON indent', 'Starting choice in the JSON, CSS and HTML formatters', [['2', '2 spaces'], ['4', '4 spaces'], ['tab', 'Tabs']]) +
+    sel('paper', 'Paper size', 'Starting page size in the PDF tools', PREF_CHOICES.paper.map(v => [v, v])) +
+    sel('currency', 'Currency', 'Starting currency for invoices and documents', CURRENCIES.map(([c, s]) => [c, `${c} ${s.trim()}`])),
+    'These set where a tool starts. A tool remembers what you change inside it.')}
+  ${sec('keys', 'Keyboard', [['Search tools and commands', `${SHORT.search} or /`], ['Open Settings', SHORT.settings], ['Switch to open tool 1–9', SHORT.jump], ['Close the current tool’s tab', SHORT.close], ['In search: send this output to a tool', '⇧ ↵'], ['Close a dialog or the sidebar', 'Esc']]
+    .map(([l, k]) => `<div class="keyrow">${l}<kbd>${esc(k)}</kbd></div>`).join(''))}
+  ${sec('data', 'Data &amp; privacy', `<div class="set-meter"><div><i id="set-used-bar"></i></div><span id="set-used"></span></div>
+    <div class="set-btns"><button type="button" class="ghost" id="set-export">Export settings</button><label class="check"><input type="checkbox" id="set-exp-inputs" data-nosave> include saved inputs</label>
+      <button type="button" class="ghost" id="set-import">Import…</button><input type="file" id="set-import-file" accept="application/json,.json" hidden></div>
+    <div class="set-btns"><button type="button" class="ghost" id="set-clear-recent">Clear recent tools</button><button type="button" class="ghost" id="set-clear-inputs">Clear saved inputs</button><button type="button" class="ghost danger" id="set-reset-all">Reset everything</button></div>
+    <p class="set-note" id="set-note" role="status"></p>`, 'Everything is kept in this browser. Nothing is sent anywhere.')}
+  ${sec('about', 'About &amp; updates', `<div class="setrow"><div class="st"><b>powertoy ${esc(ver)}</b><small>${TOOLS.length} tools in one file · works offline</small></div><div class="ctl">${repo ? `<a class="ghost" style="text-decoration:none" href="https://github.com/${repo}/releases/latest" target="_blank" rel="noopener">See the latest release</a>` : ''}</div></div>`)}
+  </div></div>`;
+}
+/* Make every control show the current value (also after an import or a change elsewhere). */
+function syncSettingsUI(){
+  const sec = document.getElementById('tool-settings'); if (!sec || sec.hasAttribute('data-lazy')) return;
+  sec.querySelectorAll('input[type=checkbox][data-pref]').forEach(i => i.checked = !!PREFS[i.dataset.pref]);
+  sec.querySelectorAll('select[data-pref]').forEach(s => s.value = PREFS[s.dataset.pref]);
+  sec.querySelectorAll('button[data-pref][data-v]').forEach(b => { const on = PREFS[b.dataset.pref] === b.dataset.v; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); });
+  sec.querySelectorAll('[data-hide-group]').forEach(b => b.setAttribute('aria-pressed', String(!PREFS.hidden.includes(b.dataset.hideGroup))));
+  syncDataUsage();
+}
+const ptKeys = () => { const ks = []; for (let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if (k && k.startsWith('pt-')) ks.push(k); } return ks.sort(); };
+function syncDataUsage(){
+  const el = document.getElementById('set-used'); if (!el) return;
+  let n = 0; try { for (const k of ptKeys()) n += (k.length + (localStorage.getItem(k) || '').length) * 2; } catch {}
+  const inputs = Object.keys(saved.fields || {}).length;
+  el.textContent = `${humanBytes(n)} used · ${inputs} saved input${inputs === 1 ? '' : 's'} · ${PINS.length} favorite${PINS.length === 1 ? '' : 's'} · ${saved.tabs.length} open tab${saved.tabs.length === 1 ? '' : 's'}`;
+  $('#set-used-bar').style.width = Math.min(100, n / (5 * 1024 * 1024) * 100) + '%';
+}
+/* An export is { app, exported, data: { "pt-…": "<stored string>" } }. */
+function exportSettings(withInputs){
+  const data = {};
+  for (const k of ptKeys()){ let v = localStorage.getItem(k);
+    if (k === SKEY && !withInputs){ try { const o = JSON.parse(v); delete o.fields; v = JSON.stringify(o); } catch {} }
+    data[k] = v; }
+  return { app: 'powertoy', version: APP_VERSION, exported: new Date().toISOString(), data };
+}
+function importSettings(obj){
+  if (!obj || obj.app !== 'powertoy' || !obj.data || typeof obj.data !== 'object') throw new Error('That isn’t a powertoy settings file.');
+  const entries = Object.entries(obj.data).filter(([k, v]) => /^pt-[\w-]+$/.test(k) && typeof v === 'string');
+  if (!entries.length) throw new Error('The file has no settings in it.');
+  for (const [k, v] of entries) localStorage.setItem(k, v);
+  return entries.length;
+}
+function wireSettings(sec){
+  const note = t => { $('#set-note').textContent = t; };
+  sec.addEventListener('change', e => {
+    const i = e.target.closest('[data-pref]'); if (!i) return;
+    setPref(i.dataset.pref, i.type === 'checkbox' ? i.checked : i.value);
+  });
+  sec.addEventListener('click', e => {
+    const b = e.target.closest('button[data-pref][data-v]'); if (b){ setPref(b.dataset.pref, b.dataset.v); return; }
+    const g = e.target.closest('[data-hide-group]');
+    if (g){ const n = g.dataset.hideGroup, h = PREFS.hidden.includes(n) ? PREFS.hidden.filter(x => x !== n) : [...PREFS.hidden, n]; setPref('hidden', h); return; }
+    const a = e.target.closest('[data-goto]'); if (a){ e.preventDefault(); document.getElementById(a.dataset.goto)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  });
+  $('#set-q').addEventListener('input', () => {
+    const q = $('#set-q').value.trim().toLowerCase();
+    sec.querySelectorAll('[data-set-sec]').forEach(s => { let any = false;
+      s.querySelectorAll('.setrow, .keyrow').forEach(r => { const hit = !q || r.textContent.toLowerCase().includes(q) || s.querySelector('h3').textContent.toLowerCase().includes(q); r.hidden = !hit; any ||= hit; });
+      if (!s.querySelector('.setrow, .keyrow')) any = !q || s.textContent.toLowerCase().includes(q);
+      s.hidden = !any; });
+  });
+  $('#set-export').addEventListener('click', () => { saveBlob(new Blob([JSON.stringify(exportSettings($('#set-exp-inputs').checked), null, 2)], { type: 'application/json' }), 'powertoy-settings.json'); note('Saved powertoy-settings.json.'); });
+  $('#set-import').addEventListener('click', () => $('#set-import-file').click());
+  $('#set-import-file').addEventListener('change', async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    try { const n = importSettings(JSON.parse(await f.text())); note(`Imported ${n} item${n === 1 ? '' : 's'}. Reloading…`); setTimeout(() => location.reload(), 700); }
+    catch (er){ note(er instanceof SyntaxError ? 'That file isn’t valid JSON.' : er.message); }
+  });
+  $('#set-clear-recent').addEventListener('click', () => { saved.recent = []; persist(); syncRecent(); syncHomeRecent(); note('Recent tools cleared.'); });
+  $('#set-clear-inputs').addEventListener('click', e => { if (!armOnce(e.currentTarget, 'Click again to clear')) return; saved.fields = {}; try { localStorage.setItem(SKEY, JSON.stringify(saved)); } catch {} syncDataUsage(); note('Saved inputs cleared. Open tools keep what is on screen until you reload.'); });
+  $('#set-reset-all').addEventListener('click', e => { if (!armOnce(e.currentTarget, 'Click again to reset everything')) return; clearTimeout(saveT); for (const k of ptKeys()) localStorage.removeItem(k); location.replace(location.href.split('#')[0]); });
+  syncSettingsUI();
+}
+syncStatus();
+
 buildNav(); syncPins();
-activate(location.hash.slice(1) || saved.tool || 'home', false);
+activate(startScreen(), false);
 
 /* PWA: register the service worker for offline use when served over http(s).
    Skipped on file:// (service workers don't run there — the single file already
