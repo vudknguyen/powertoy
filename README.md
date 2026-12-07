@@ -1,6 +1,6 @@
 # powertoy — developer utilities
 
-A single-file webapp with 313 everyday utilities for developers and power users.
+A single-file webapp with 314 everyday utilities for developers and power users.
 Works offline from a plain `file://` open — no build, no install, no server.
 
 ## Run it
@@ -17,7 +17,7 @@ app release and shows the current version. See [PACKAGING.md](PACKAGING.md).
 ## Quality
 
 - **`tests.html`** — integration suite: drives every tool in a live iframe with
-  known-answer vectors (394 tests across all 313 tools). Open it to see a pass/fail report.
+  known-answer vectors (410 tests across all 314 tools). Open it to see a pass/fail report.
 
 ## Tools
 
@@ -125,6 +125,7 @@ app release and shows the current version. See [PACKAGING.md](PACKAGING.md).
 | Image     | Split image into tiles              | `#imgsplit`      |
 | Image     | Placeholder image                   | `#placeholder`   |
 | Image     | Blur & pixelate regions             | `#imgredact`     |
+| Image     | Paint                               | `#paint`         |
 | Image     | Pixel art                           | `#pixelart`      |
 | Image     | GIF maker                           | `#gifmaker`      |
 | Image     | App icon generator                  | `#appicons`      |

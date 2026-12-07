@@ -935,6 +935,34 @@ t('exif: parse GPS + camera, strip keeps only orientation', async () => {
   eq(JSON.stringify(r), JSON.stringify(['Cam', 6, 10, 1, 6, 'Orientation']));
 });
 
+t('exif: opens on a generated sample with camera, lens and GPS', async () => {
+  await go('exif'); await wait(400);
+  const r = await W().eval(`(async () => { const s = metaScan(await readBytes(await sampleExifJpeg())); return [s.exif.Make, s.exif.LensModel, s.exif.ISO, s.exif.ExposureTime, s.exif.gps.GPSLatitudeRef, gpsDecimal(s.exif.gps).map(x => +x.toFixed(4)), s.blocks.length, metaScan(metaStrip(await readBytes(await sampleExifJpeg()), false)).blocks.length]; })()`);
+  eq(JSON.stringify(r), JSON.stringify(['Example Optics', 'Sample 23mm f/2.8', 100, 0.002, 'N', [37.8199, -122.4783], 1, 0]));
+  eq($('#ex2-res').style.display, ''); inc(txt('#ex2-sum'), 'sample-photo.jpg'); inc($('#ex2-body').textContent, 'Sample Cam 1'); inc(txt('#ex2-gps'), '37.819'); eq($('#ex2-img').naturalWidth, 640);
+});
+t('paint: shapes, fill, picker, text, undo/redo and new canvas', async () => {
+  await go('paint'); const cv = $('#pnt-cv'), x = cv.getContext('2d');
+  const px = (X, Y) => [...x.getImageData(X, Y, 1, 1).data].slice(0, 3).join(',');
+  const at = (X, Y) => { const r = cv.getBoundingClientRect(), k = r.width / cv.width; return { clientX: r.left + X * k, clientY: r.top + Y * k, button: 0, pointerId: 1, bubbles: true }; };
+  const ev = (type, X, Y, o = {}) => cv.dispatchEvent(new (W().PointerEvent)(type, { ...at(X, Y), ...o }));
+  const pick = t => $(`#pnt-t button[data-t="${t}"]`).click();
+  eq(cv.width, 800); eq(px(10, 10), '255,255,255'); assert($('#pnt-undo').disabled);
+  $('#pnt-pal button[data-c="#e5484d"]').click(); pick('rect'); chk('#pnt-fill', true);
+  ev('pointerdown', 100, 100); ev('pointermove', 200, 160); ev('pointerup', 200, 160);
+  eq(px(150, 130), '229,72,77'); eq(px(300, 300), '255,255,255');
+  $('#pnt-pal button[data-c="#0090ff"]').click(); pick('fill'); ev('pointerdown', 400, 400); ev('pointerup', 400, 400);
+  eq(px(400, 400), '0,144,255'); eq(px(150, 130), '229,72,77');
+  pick('picker'); ev('pointerdown', 150, 130); eq($('#pnt-c').value, '#e5484d'); assert($('#pnt-t button.on').dataset.t === 'brush');
+  ev('pointerdown', 600, 50); ev('pointermove', 700, 50); ev('pointerup', 700, 50); eq(px(650, 50), '229,72,77');
+  $('#pnt-undo').click(); eq(px(650, 50), '0,144,255'); $('#pnt-undo').click(); eq(px(400, 400), '255,255,255');
+  $('#pnt-redo').click(); eq(px(400, 400), '0,144,255');
+  W().document.body.dispatchEvent(new (W().KeyboardEvent)('keydown', { key:'e', bubbles:true })); assert($('#pnt-t button.on').dataset.t === 'eraser');
+  pick('text'); assert($('#pnt-txtw').style.display === ''); set('#pnt-txt', 'Hi'); ev('pointerdown', 20, 300); const d = x.getImageData(20, 300, 60, 40).data; let red = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 2] < 120) red++; assert(red > 20, 'text drawn');
+  W().document.body.dispatchEvent(new (W().KeyboardEvent)('keydown', { key:']', bubbles:true })); eq($('#pnt-s').value, '8'); eq(txt('#pnt-s-o'), '8px');
+  $('#pnt-size').value = '1080x1080'; $('#pnt-new').click(); eq(cv.width, 1080); eq(cv.height, 1080); eq(px(400, 400), '255,255,255');
+  $('#pnt-undo').click(); eq(cv.width, 800);
+});
 /* ---------- batch 3: design ---------- */
 t('border radius emits the shortest shorthand', async () => {
   await go('radius'); chk('#br-link', false); chk('#br-ell', false); $('#br-u').value = 'px';
