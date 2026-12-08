@@ -973,10 +973,6 @@ main{border-left:0}
 .ttab .tx{flex:none;width:1.45rem;height:1.45rem;margin-right:.25rem;border:0;border-radius:5px;background:none;color:var(--muted);cursor:pointer;font-size:.95rem;line-height:1}
 .ttab .tx:hover{background:var(--hover);color:var(--ink)}
 .ttab:not(.on):not(:hover):not(:focus-within) .tx{opacity:0}
-.status{display:flex;align-items:center;gap:1.1rem;padding:.28rem 1rem;border-top:1px solid var(--border);background:var(--surface);font-size:.72rem;color:var(--muted);flex:none}
-.status .st-end{margin-left:auto;display:flex;align-items:center;gap:.9rem}
-.status a,.status button{color:var(--muted);background:none;border:0;font:inherit;cursor:pointer;text-decoration:none}
-.status a:hover,.status button:hover{color:var(--accent-2)}
 .bottombar{display:none}
 @media (min-width:841px){ .work{min-height:0} .work > main{flex:1 1 auto} .rail{overflow-y:auto} }
 .navmode-h{margin:.6rem .55rem .35rem;font-size:.625rem;letter-spacing:.11em;text-transform:uppercase;color:var(--faint);font-weight:600;display:flex;justify-content:space-between;align-items:center}
@@ -988,7 +984,7 @@ main{border-left:0}
 .toolacts .tact:hover{color:var(--ink);border-color:var(--accent)}
 .toolacts .tact.armed{color:var(--bad);border-color:var(--bad)}
 @media (max-width:840px){
-  .rail,.status,.navtoggle{display:none !important}
+  .rail,.navtoggle{display:none !important}
   .frame{grid-template-columns:1fr}
   .work{border-left:0}
   main{padding-bottom:6rem}
@@ -1209,10 +1205,6 @@ details.rules li{margin:.15rem 0}
     <main id="main"></main>
   </div>
 </div>
-<footer class="status" id="status">
-  <span id="st-save"></span><span>Works offline</span>
-  <span class="st-end"><a id="verBadge" target="_blank" rel="noopener">v0.0.0</a><button id="st-set" type="button">Settings</button></span>
-</footer>
 <nav class="bottombar" id="bottombar" aria-label="App">
   <button data-rail="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/></svg><span>Home</span></button>
   <button data-rail="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg><span>Library</span></button>
@@ -22602,7 +22594,6 @@ document.addEventListener('keydown', e => {
 const APP_VERSION = 'dev';
 const GITHUB_REPO = 'vudknguyen/powertoy';   // set explicitly (custom domain can't auto-detect); blank = auto-detect on github.io
 (() => {
-  const dev = APP_VERSION === 'dev';
   const repo = GITHUB_REPO || (() => {
     const h = location.hostname;
     if (h.endsWith('github.io')){ const seg = location.pathname.split('/').filter(Boolean)[0]; if (seg) return h.split('.')[0] + '/' + seg; }
@@ -22610,19 +22601,13 @@ const GITHUB_REPO = 'vudknguyen/powertoy';   // set explicitly (custom domain ca
   })();
   // Running as the native macOS app? Then a "download the macOS app" link is pointless.
   const nativeApp = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.wifi);
-  const vb = $('#verBadge');
-  vb.textContent = dev ? 'dev' : 'v' + APP_VERSION;
   if (repo){
-    vb.href = dev ? `https://github.com/${repo}/releases` : `https://github.com/${repo}/releases/tag/v${APP_VERSION}`;
-    vb.title = 'releases';
     if (!nativeApp){
       const dl = $('#dlBtn');
       dl.href = `https://github.com/${repo}/releases/latest/download/powertoy-macos.zip`;
       dl.title = 'Download the latest macOS app';
       dl.hidden = false;
     }
-  } else {
-    vb.removeAttribute('href'); vb.style.cursor = 'default';
   }
 })();
 
@@ -22936,7 +22921,7 @@ function setPref(k, v){
   if (k === 'remember' && !PREFS.remember){ saved.fields = {}; persist(); }
   if (k === 'tabs') renderTabs();
   if (k === 'hidden'){ buildNav(); refreshHome(); }
-  syncStatus(); syncSettingsUI();
+  syncSettingsUI();
 }
 /* Rebuild the home screen's lists if it has been drawn already. */
 function refreshHome(){
@@ -23007,8 +22992,6 @@ nav.addEventListener('click', e => { if (e.target.closest('[data-clear-recent]')
 $('#railToggle').addEventListener('click', () => setPref('sidebar', !PREFS.sidebar));
 
 /* ── status bar ── */
-function syncStatus(){ $('#st-save').textContent = PREFS.remember ? '✓ Inputs saved on this device' : 'Inputs are not saved'; }
-$('#st-set').addEventListener('click', () => activate('settings', true));
 
 /* every activation keeps the tabs, rail and sidebar in step */
 const _activateShell = activate;
@@ -23170,7 +23153,6 @@ function wireSettings(sec){
   $('#set-reset-all').addEventListener('click', e => { if (!armOnce(e.currentTarget, 'Click again to reset everything')) return; clearTimeout(saveT); for (const k of ptKeys()) localStorage.removeItem(k); location.replace(location.href.split('#')[0]); });
   syncSettingsUI();
 }
-syncStatus();
 
 buildNav(); syncPins();
 activate(startScreen(), false);

@@ -1961,7 +1961,7 @@ t('Settings page: controls reflect and change preferences; search filters', asyn
   $('#tool-settings button[data-pref="theme"][data-v="dark"]').click(); eq(P().theme, 'dark'); eq($('#tool-settings button[data-pref="theme"][data-v="dark"]').getAttribute('aria-checked'), 'true');
   $('#tool-settings button[data-pref="accent"][data-v="teal"]').click(); eq(D().documentElement.dataset.accent, 'teal');
   const s = $('#tool-settings select[data-pref="paper"]'); s.value = 'Letter'; s.dispatchEvent(new Event('change', { bubbles: true })); eq(P().paper, 'Letter');
-  const rem = $('#tool-settings [data-pref="remember"]'); rem.click(); eq(P().remember, false); inc(txt('#st-save'), 'not saved');
+  const rem = $('#tool-settings [data-pref="remember"]'); rem.click(); eq(P().remember, false);
   $('#tool-settings [data-hide-group="Toys"]').click(); eq(P().hidden.join(), 'Toys'); assert(!$('#nav .navgroup[data-group="Toys"]'), 'Toys hidden in sidebar');
   await go('home'); assert(!$('#tool-home .home-card[data-group="Toys"]'), 'Toys hidden on home'); await go('settings');
   const q = $('#set-q'); q.value = 'currency'; q.dispatchEvent(new Event('input')); const vis = $$('#tool-settings .setrow').filter(r => !r.hidden && !r.closest('[hidden]'));
