@@ -282,6 +282,10 @@ header.top{
   @page{margin:0}
 }
 .drop.slim{padding:1rem;margin-bottom:.5rem}
+.dgpv{display:block;overflow:auto;min-height:220px;padding:.6rem;text-align:center;transition:opacity .15s}
+.dgpv svg{display:inline-block;vertical-align:top}
+.dgpv.fit svg{max-width:100%;height:auto}
+.dgpv.stale{opacity:.4}
 .pnt-bar{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.4rem 0}
 .pnt-pal{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center}
 .pnt-pal button{width:1.55rem;height:1.55rem;min-height:0;border-radius:6px;border:1px solid var(--border);padding:0;cursor:pointer}
@@ -1173,7 +1177,7 @@ details.rules li{margin:.15rem 0}
   <button id="navBtn" class="navtoggle" aria-label="Browse tools" aria-expanded="false">☰</button>
   <div class="brand" id="brandHome" role="button" tabindex="0" title="All tools">powertoy<i>.</i></div>
   <div class="cmdwrap">
-    <input id="q" type="text" readonly placeholder="Search 314 tools, or run a command"
+    <input id="q" type="text" readonly placeholder="Search 315 tools, or run a command"
            autocomplete="off" spellcheck="false" aria-label="Search tools and commands">
     <kbd>⌘K</kbd>
   </div>
@@ -11833,6 +11837,1032 @@ price (USD): $4X99 [approx.]</textarea>
     };
     wireSeg('#rx-mode', 'm', m => { mode = m; if (m === 'glob' && $('#rx-in').value.startsWith('price')){ $('#rx-in').value = 'src/**/*.{ts,tsx}'; $('#rx-t').value = 'src/app.ts\nsrc/ui/button/Button.tsx\nsrc/app.js\ntest/app.ts'; } run(); });
     onAny(['rx-in','rx-t'], run);
+  }
+});
+
+/* ═══════════════════════ diagrams (Mermaid syntax) ═══════════════════════
+   A small offline renderer for the parts of Mermaid's text syntax people use
+   most: flowchart, sequence, class, state, ER, Gantt, pie and mind map.
+   Graph-shaped diagrams share one layered layout (break cycles, rank by
+   longest path, order layers by barycentre sweeps, then place each layer
+   with weighted isotonic regression so long edges run straight); the others
+   lay themselves out. Every label is escaped, and style values are checked
+   against a strict pattern, so the SVG can go straight into the page. */
+const DG_FONT = 'system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif';
+const DG_THEMES = {
+  default: { bg:'#ffffff', node:'#eef0ff', stroke:'#5a5fd4', text:'#1b1d24', line:'#4b5060', muted:'#5c6270', note:'#fff6c9', noteStroke:'#d8c25a', group:'#f6f7fb', groupStroke:'#c9ccd8', act:'#e3e5ff',
+    pal:['#5a5fd4','#12a594','#f76b15','#e93d82','#ffc53d','#30a46c','#0090ff','#8e4ec6','#a0703c','#e5484d'] },
+  neutral: { bg:'#ffffff', node:'#f4f4f5', stroke:'#52525b', text:'#18181b', line:'#3f3f46', muted:'#5f5f68', note:'#fafafa', noteStroke:'#a1a1aa', group:'#fafafa', groupStroke:'#d4d4d8', act:'#e4e4e7',
+    pal:['#3f3f46','#71717a','#a1a1aa','#52525b','#27272a','#d4d4d8','#18181b','#e4e4e7'] },
+  forest: { bg:'#ffffff', node:'#e7f5ea', stroke:'#2f7d4e', text:'#132a1c', line:'#2f4d3a', muted:'#4c6656', note:'#fdf6d8', noteStroke:'#c9b458', group:'#f3faf4', groupStroke:'#b5d6bf', act:'#cfead6',
+    pal:['#2f7d4e','#6fae4f','#c9b458','#3c8d93','#8fbf6f','#1f5c3a','#a3c97f','#5e9e7a'] },
+  dark: { bg:'#16181d', node:'#262a36', stroke:'#8d92f0', text:'#e8eaf0', line:'#a9aec0', muted:'#9aa1b4', note:'#3a3422', noteStroke:'#a08b3c', group:'#1d2028', groupStroke:'#3a3f4d', act:'#353a52',
+    pal:['#8d92f0','#3dd6c0','#ff9a5c','#ff6fa8','#ffd36b','#5fd08f','#4fb3ff','#b98cf0','#d19a66','#ff6b6b'] },
+};
+class DgError extends Error { constructor(line, msg){ super(msg); this.line = line; } }
+const dgR = v => Math.round(v * 10) / 10;
+let dgCtx = null;
+function dgW(s, size = 14, weight = 400){ dgCtx = dgCtx || document.createElement('canvas').getContext('2d'); dgCtx.font = `${weight} ${size}px ${DG_FONT}`; return dgCtx.measureText(s).width; }
+/* Mermaid's entity codes (#quot; #9829;) and <br> line breaks. */
+const dgEnt = s => String(s).replace(/#(\w+|\d+);/g, (m, k) => ({ quot:'"', amp:'&', lt:'<', gt:'>', nbsp:'\u00a0', apos:"'", hash:'#' })[k] ?? (/^\d+$/.test(k) ? String.fromCodePoint(+k) : m));
+const dgSplit = s => dgEnt(String(s).replace(/^"(.*)"$/s, '$1').replace(/^`(.*)`$/s, '$1')).split(/<br\s*\/?>|\\n/i);
+function dgBox(s, size = 14, weight = 400){ const ls = dgSplit(s); return { ls, w: Math.max(0, ...ls.map(l => dgW(l, size, weight))), h: ls.length * size * 1.3 }; }
+/* Multi-line text whose block is vertically centred on y. */
+function dgText(x, y, s, fill, o = {}){
+  const size = o.size || 14, ls = Array.isArray(s) ? s : dgSplit(s), lh = size * 1.3, y0 = y - (ls.length - 1) * lh / 2 + size * .35;
+  return `<text x="${dgR(x)}" y="${dgR(y0)}" font-size="${size}" fill="${fill}" text-anchor="${o.anchor || 'middle'}"${o.weight ? ` font-weight="${o.weight}"` : ''}${o.italic ? ' font-style="italic"' : ''}${o.deco ? ` text-decoration="${o.deco}"` : ''}>${ls.map((l, i) => `<tspan x="${dgR(x)}"${i ? ` dy="${dgR(lh)}"` : ''}>${esc(l)}</tspan>`).join('')}</text>`;
+}
+/* Black or white, whichever reads better on a background colour. */
+const dgInk = hex => { const [r, g, b] = hexRgb(hex); return .299 * r + .587 * g + .114 * b > 150 ? '#111111' : '#ffffff'; };
+/* classDef / style values: only plain colour and length tokens get through. */
+const dgStyle = s => { const o = {}; s.split(/,(?![^(]*\))/).forEach(p => { const [k, ...v] = p.split(':'), key = (k || '').trim(), val = v.join(':').trim(); if (/^(fill|stroke|color|stroke-width|stroke-dasharray|font-weight|font-style)$/.test(key) && /^[#\w\s.,%()-]+$/.test(val)) o[key] = val; }); return o; };
+const dgDir = (s, n) => { const d = (s || 'TB').toUpperCase(); if (d === 'TD') return 'TB'; if (!/^(TB|BT|LR|RL)$/.test(d)) throw new DgError(n, `Unknown direction “${s}” — use TB, TD, BT, LR or RL`); return d; };
+
+function dgMarkers(c, bg){
+  const M = (id, w, h, ry, inner) => `<marker id="${id}" viewBox="0 0 ${w} ${h}" refX="${w}" refY="${ry}" markerWidth="${w}" markerHeight="${h}" markerUnits="userSpaceOnUse" orient="auto">${inner}</marker>` +
+    `<marker id="${id}-s" viewBox="0 0 ${w} ${h}" refX="0" refY="${ry}" markerWidth="${w}" markerHeight="${h}" markerUnits="userSpaceOnUse" orient="auto"><g transform="translate(${w},0) scale(-1,1)">${inner}</g></marker>`;
+  const ln = `fill="none" stroke="${c}" stroke-width="1.5"`;
+  return M('dgm-arrow', 11, 10, 5, `<path d="M0 0L11 5L0 10z" fill="${c}"/>`)
+    + M('dgm-open', 11, 12, 6, `<path d="M1 1L10 6L1 11" ${ln}/>`)
+    + M('dgm-circle', 10, 10, 5, `<circle cx="5" cy="5" r="4" fill="${bg}" stroke="${c}" stroke-width="1.5"/>`)
+    + M('dgm-cross', 10, 10, 5, `<path d="M1 1L9 9M9 1L1 9" fill="none" stroke="${c}" stroke-width="1.8"/>`)
+    + M('dgm-tri', 16, 14, 7, `<path d="M1 1L15 7L1 13z" fill="${bg}" stroke="${c}" stroke-width="1.4"/>`)
+    + M('dgm-dia', 18, 10, 5, `<path d="M1 5L9 1L17 5L9 9z" fill="${c}" stroke="${c}" stroke-width="1.2"/>`)
+    + M('dgm-odia', 18, 10, 5, `<path d="M1 5L9 1L17 5L9 9z" fill="${bg}" stroke="${c}" stroke-width="1.4"/>`)
+    + M('dgm-one', 20, 20, 10, `<path d="M0 10H20M9 3V17M14 3V17" ${ln}/>`)
+    + M('dgm-zone', 22, 20, 10, `<path d="M0 10H22M17 3V17" ${ln}/><circle cx="7" cy="10" r="4.5" fill="${bg}" stroke="${c}" stroke-width="1.5"/>`)
+    + M('dgm-many', 22, 20, 10, `<path d="M0 10H22M7 3V17M11 10L22 2M11 10L22 18" ${ln}/>`)
+    + M('dgm-zmany', 24, 20, 10, `<path d="M0 10H24M13 10L24 2M13 10L24 18" ${ln}/><circle cx="6" cy="10" r="4.5" fill="${bg}" stroke="${c}" stroke-width="1.5"/>`);
+}
+
+/* ── layered graph layout ─────────────────────────────────────
+   nodes [{ id, w, h, cl }] (cl keeps a subgraph's members together),
+   edges [{ from, to, minlen, lw, lh }]. Returns centres, a polyline per
+   edge (through the dummy nodes of long edges) and a label point. */
+function dgLayout(nodes, edges, dir = 'TB', o = {}){
+  const horiz = dir === 'LR' || dir === 'RL', gap = o.rankGap ?? (horiz ? 30 : 26), sep = o.nodeSep ?? 36;
+  const V = new Map(), all = [];
+  const add = (id, w, h, dummy, cl) => { const v = { id, w, h, dummy, cl, rank:0, pos:0, x:0, y:0, ins:[], outs:[] }; V.set(id, v); all.push(v); return v; };
+  nodes.forEach(n => add(n.id, horiz ? n.h : n.w, horiz ? n.w : n.h, false, n.cl || null));
+  // Break cycles: edges that point back up a depth-first search get reversed.
+  const adj = new Map(nodes.map(n => [n.id, []])), st = new Map(), back = new Set();
+  edges.forEach((e, i) => { if (e.from !== e.to) adj.get(e.from).push(i); });
+  for (const n of nodes){
+    if (st.has(n.id)) continue; st.set(n.id, 1); const stack = [[n.id, 0]];
+    while (stack.length){
+      const top = stack[stack.length - 1], list = adj.get(top[0]);
+      if (top[1] < list.length){ const i = list[top[1]++], t = edges[i].to; if (st.get(t) === 1) back.add(i); else if (!st.has(t)){ st.set(t, 1); stack.push([t, 0]); } }
+      else { st.set(top[0], 2); stack.pop(); }
+    }
+  }
+  const E = [], byI = new Map();
+  edges.forEach((e, i) => { if (e.from === e.to) return; const r = back.has(i), x = { i, s: r ? e.to : e.from, t: r ? e.from : e.to, rev: r, ml: 2 * Math.max(1, Math.min(6, e.minlen || 1)) }; E.push(x); byI.set(i, x); });
+  // Ranks on a doubled scale, so every edge has a middle rank for its label.
+  const indeg = new Map(nodes.map(n => [n.id, 0])), outE = new Map(nodes.map(n => [n.id, []]));
+  E.forEach(e => { indeg.set(e.t, indeg.get(e.t) + 1); outE.get(e.s).push(e); });
+  const topo = [], q = nodes.map(n => n.id).filter(k => !indeg.get(k));
+  for (let qi = 0; qi < q.length; qi++){
+    const k = q[qi]; topo.push(k);
+    for (const e of outE.get(k)){ const t = V.get(e.t); t.rank = Math.max(t.rank, V.get(k).rank + e.ml); indeg.set(e.t, indeg.get(e.t) - 1); if (!indeg.get(e.t)) q.push(e.t); }
+  }
+  const hasIn = new Set(E.map(e => e.t));
+  for (let k = topo.length - 1; k >= 0; k--){ const v = V.get(topo[k]); if (hasIn.has(v.id) || !outE.get(v.id).length) continue; v.rank = Math.min(...outE.get(v.id).map(e => V.get(e.t).rank - e.ml)); }
+  // Long edges become chains of dummy nodes, one per rank.
+  const chains = new Map(); let dn = 0;
+  for (const e of E){
+    const s = V.get(e.s), t = V.get(e.t), src = edges[e.i], mid = s.rank + Math.floor((t.rank - s.rank) / 2), ids = [e.s]; let prev = s;
+    for (let r = s.rank + 1; r < t.rank; r++){
+      const lab = r === mid && src.lw, d = add('\u2063d' + dn++, lab ? (horiz ? src.lh : src.lw) : 8, lab ? (horiz ? src.lw : src.lh) : 0, true, s.cl && s.cl === t.cl ? s.cl : null);
+      d.rank = r; d.label = !!lab; prev.outs.push(d); d.ins.push(prev); prev = d; ids.push(d.id);
+    }
+    prev.outs.push(t); t.ins.push(prev); ids.push(e.t); chains.set(e.i, ids);
+  }
+  const maxR = Math.max(0, ...all.map(v => v.rank)), layers = Array.from({ length: maxR + 1 }, () => []);
+  // Initial order: depth-first from the roots, in the order things were written.
+  const seen = new Set(); let seq = 0;
+  const visit = v0 => { const stk = [v0]; while (stk.length){ const v = stk.pop(); if (seen.has(v)) continue; seen.add(v); v.seq = seq++; for (let k = v.outs.length - 1; k >= 0; k--) if (!seen.has(v.outs[k])) stk.push(v.outs[k]); } };
+  all.filter(v => !v.ins.length).forEach(visit); all.forEach(visit);
+  [...all].sort((a, b) => a.seq - b.seq).forEach(v => layers[v.rank].push(v));
+  layers.forEach(l => l.forEach((v, i) => v.pos = i));
+  const crossings = () => {
+    let c = 0;
+    for (let r = 0; r < maxR; r++){
+      const es = []; layers[r].forEach(v => v.outs.forEach(w => es.push([v.pos, w.pos])));
+      for (let i = 0; i < es.length; i++) for (let j = i + 1; j < es.length; j++) if ((es[i][0] - es[j][0]) * (es[i][1] - es[j][1]) < 0) c++;
+    }
+    return c;
+  };
+  const sortLayer = (l, key) => {
+    const bc = new Map(l.map(v => { const nb = v[key]; return [v, nb.length ? nb.reduce((a, w) => a + w.pos, 0) / nb.length : v.pos]; }));
+    const cm = new Map(); l.forEach(v => { if (!v.cl) return; const c = cm.get(v.cl) || [0, 0]; c[0] += bc.get(v); c[1]++; cm.set(v.cl, c); });
+    const k = v => v.cl ? cm.get(v.cl)[0] / cm.get(v.cl)[1] + bc.get(v) * 1e-3 : bc.get(v);
+    l.sort((a, b) => k(a) - k(b) || a.pos - b.pos); l.forEach((v, i) => v.pos = i);
+  };
+  let best = crossings(), snap = layers.map(l => [...l]);
+  for (let it = 0; it < 24 && best; it++){
+    if (it % 2 === 0) for (let r = 1; r <= maxR; r++) sortLayer(layers[r], 'ins');
+    else for (let r = maxR - 1; r >= 0; r--) sortLayer(layers[r], 'outs');
+    const c = crossings(); if (c < best){ best = c; snap = layers.map(l => [...l]); }
+  }
+  snap.forEach((l, r) => { layers[r] = l; l.forEach((v, i) => v.pos = i); });
+  // Across the ranks: pull each node towards its neighbours, keeping order and spacing.
+  const sepOf = (a, b) => (a.w + b.w) / 2 + (a.dummy && b.dummy ? 10 : a.dummy || b.dummy ? sep / 2 : sep) + (a.cl !== b.cl ? 18 : 0);
+  layers.forEach(l => { let x = 0; l.forEach((v, i) => { if (i) x += sepOf(l[i - 1], v); v.x = x; }); });
+  const place = (l, want, wts) => {
+    const S = [0]; for (let i = 1; i < l.length; i++) S[i] = S[i - 1] + sepOf(l[i - 1], l[i]);
+    const blocks = [];
+    for (let i = 0; i < l.length; i++){
+      blocks.push({ v: want[i] - S[i], w: wts[i], n: 1 });
+      while (blocks.length > 1 && blocks[blocks.length - 2].v > blocks[blocks.length - 1].v){
+        const b = blocks.pop(), a = blocks[blocks.length - 1]; a.v = (a.v * a.w + b.v * b.w) / (a.w + b.w); a.w += b.w; a.n += b.n;
+      }
+    }
+    let i = 0; for (const b of blocks) for (let k = 0; k < b.n; k++, i++) l[i].x = b.v + S[i];
+  };
+  const pull = (l, keys) => place(l,
+    l.map(v => { let s = 0, c = 0; for (const k of keys) for (const w of v[k]){ const f = v.dummy && w.dummy ? 4 : 1; s += w.x * f; c += f; } return c ? s / c : v.x; }),
+    l.map(v => v.ins.length + v.outs.length ? (v.dummy ? 3 : 1) : .05));
+  for (let it = 0; it < 10; it++){
+    for (let r = 1; r <= maxR; r++) pull(layers[r], ['ins']);
+    for (let r = maxR - 1; r >= 0; r--) pull(layers[r], ['outs']);
+  }
+  for (let it = 0; it < 4; it++) layers.forEach(l => pull(l, ['ins', 'outs']));
+  // Subgraphs span several ranks: push anything that isn't a member out of
+  // each one's box (the box gets its title on the low side).
+  const SEPC = '\u0001', clusters = [...new Set(all.filter(v => v.cl).flatMap(v => v.cl.split(SEPC).map((_, i, a) => a.slice(0, i + 1).join(SEPC))))];
+  const inC = (v, c) => !!v.cl && (v.cl === c || v.cl.startsWith(c + SEPC)), lo = horiz ? 34 : 18, hi = 18;
+  for (let pass = 0; pass < 8; pass++){
+    let moved = false;
+    for (const c of clusters){
+      const mem = all.filter(v => inC(v, c)); if (!mem.length) continue;
+      const L = Math.min(...mem.map(v => v.x - v.w / 2)) - lo, R = Math.max(...mem.map(v => v.x + v.w / 2)) + hi, r0 = Math.min(...mem.map(v => v.rank)), r1 = Math.max(...mem.map(v => v.rank));
+      for (let r = r0; r <= r1; r++){
+        const l = layers[r], idx = l.map((v, i) => inC(v, c) ? i : -1).filter(i => i >= 0), first = idx[0] ?? -1, last = idx[idx.length - 1] ?? -1;
+        for (let i = 0; i < l.length; i++){
+          const v = l[i]; if (inC(v, c) || (first >= 0 && i > first && i < last)) continue;
+          if (v.x + v.w / 2 + 6 <= L || v.x - v.w / 2 - 6 >= R) continue;
+          const left = first < 0 ? v.x < (L + R) / 2 : i < first;
+          if (left){ const d = (L - 6) - (v.x + v.w / 2); for (let k = 0; k <= i; k++) l[k].x += d; }
+          else { const d = (R + 6) - (v.x - v.w / 2); for (let k = i; k < l.length; k++) l[k].x += d; }
+          moved = true;
+        }
+      }
+    }
+    if (!moved) break;
+  }
+  // Along the ranks.
+  let y = 0, first = true;
+  layers.forEach(l => { if (!l.length) return; const h = Math.max(...l.map(v => v.h)); if (!first) y += gap; first = false; l.forEach(v => v.y = y + h / 2); y += h; });
+  const minX = Math.min(...all.map(v => v.x - v.w / 2)), across = Math.max(...all.map(v => v.x + v.w / 2)) - minX, along = y;
+  const T = (x, yy) => { x -= minX; return dir === 'TB' ? [x, yy] : dir === 'BT' ? [x, along - yy] : dir === 'LR' ? [yy, x] : [along - yy, x]; };
+  const pos = new Map(nodes.map(n => { const v = V.get(n.id), [X, Y] = T(v.x, v.y); return [n.id, { x: X, y: Y }]; }));
+  const paths = edges.map((e, i) => {
+    if (e.from === e.to) return { self: true };
+    const ids = chains.get(i), pts = ids.map(id => T(V.get(id).x, V.get(id).y)), lv = ids.map(id => V.get(id)).find(v => v.label);
+    if (byI.get(i).rev) pts.reverse();
+    return { pts, label: lv ? T(lv.x, lv.y) : null };
+  });
+  return { pos, paths, w: horiz ? along : across, h: horiz ? across : along };
+}
+/* Where the segment from a node's centre towards p leaves its outline. */
+function dgClip(c, p, n){
+  const dx = p[0] - c.x, dy = p[1] - c.y; if (!dx && !dy) return [c.x, c.y];
+  let t;
+  if (/^(circle|dcircle|start|end)$/.test(n.shape)) t = (n.w / 2) / Math.hypot(dx, dy);
+  else if (n.shape === 'diamond' || n.shape === 'choice') t = 1 / (Math.abs(dx) / (n.w / 2) + Math.abs(dy) / (n.h / 2));
+  else t = Math.min(dx ? (n.w / 2) / Math.abs(dx) : Infinity, dy ? (n.h / 2) / Math.abs(dy) : Infinity);
+  t = Math.min(t, 1); return [c.x + dx * t, c.y + dy * t];
+}
+/* A uniform B-spline through the polyline (the same curve as d3's curveBasis). */
+function dgCurve(pts){
+  const f = p => `${dgR(p[0])} ${dgR(p[1])}`;
+  if (pts.length < 3) return `M${f(pts[0])}L${f(pts[pts.length - 1])}`;
+  let [x0, y0] = pts[0], [x1, y1] = pts[1], d = `M${f(pts[0])}L${f([(5 * x0 + x1) / 6, (5 * y0 + y1) / 6])}`;
+  const seg = (x, y) => { d += `C${f([(2 * x0 + x1) / 3, (2 * y0 + y1) / 3])} ${f([(x0 + 2 * x1) / 3, (y0 + 2 * y1) / 3])} ${f([(x0 + 4 * x1 + x) / 6, (y0 + 4 * y1 + y) / 6])}`; x0 = x1; y0 = y1; x1 = x; y1 = y; };
+  for (let i = 2; i < pts.length; i++) seg(pts[i][0], pts[i][1]);
+  seg(x1, y1); return d + `L${f([x1, y1])}`;
+}
+function dgShapeSize(shape, tw, th, dir){
+  switch (shape){
+    case 'diamond': return [tw * 1.5 + 40, th * 1.5 + 40];
+    case 'circle': { const d = Math.max(tw, th) + 28; return [d, d]; }
+    case 'dcircle': { const d = Math.max(tw, th) + 38; return [d, d]; }
+    case 'hex': return [tw + th + 34, th + 24];
+    case 'stadium': return [tw + th + 30, th + 22];
+    case 'cyl': return [tw + 30, th + 40];
+    case 'para': case 'paraAlt': case 'trap': case 'trapAlt': return [tw + 50, th + 24];
+    case 'flag': return [tw + 42, th + 24];
+    case 'start': return [16, 16];
+    case 'end': return [22, 22];
+    case 'fork': return dir === 'LR' || dir === 'RL' ? [8, 64] : [64, 8];
+    case 'choice': return [30, 30];
+    case 'note': return [tw + 24, th + 18];
+    default: return [Math.max(tw + 32, 60), th + 24];
+  }
+}
+function dgShape(sh, cx, cy, w, h, a){
+  const x = cx - w / 2, y = cy - h / 2, P = ps => `<polygon points="${ps.map(p => p.map(dgR).join(',')).join(' ')}" ${a}/>`, R = rx => `<rect x="${dgR(x)}" y="${dgR(y)}" width="${dgR(w)}" height="${dgR(h)}" rx="${rx}" ${a}/>`;
+  switch (sh){
+    case 'round': return R(10);
+    case 'stadium': return R(dgR(h / 2));
+    case 'circle': return `<circle cx="${dgR(cx)}" cy="${dgR(cy)}" r="${dgR(w / 2)}" ${a}/>`;
+    case 'dcircle': return `<circle cx="${dgR(cx)}" cy="${dgR(cy)}" r="${dgR(w / 2)}" ${a}/><circle cx="${dgR(cx)}" cy="${dgR(cy)}" r="${dgR(w / 2 - 5)}" ${a}/>`;
+    case 'diamond': return P([[cx, y], [x + w, cy], [cx, y + h], [x, cy]]);
+    case 'hex': { const k = Math.min(h / 2, w / 4); return P([[x + k, y], [x + w - k, y], [x + w, cy], [x + w - k, y + h], [x + k, y + h], [x, cy]]); }
+    case 'para': return P([[x + 15, y], [x + w, y], [x + w - 15, y + h], [x, y + h]]);
+    case 'paraAlt': return P([[x, y], [x + w - 15, y], [x + w, y + h], [x + 15, y + h]]);
+    case 'trap': return P([[x + 15, y], [x + w - 15, y], [x + w, y + h], [x, y + h]]);
+    case 'trapAlt': return P([[x, y], [x + w, y], [x + w - 15, y + h], [x + 15, y + h]]);
+    case 'flag': return P([[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x + 15, cy]]);
+    case 'sub': return R(2) + `<path d="M${dgR(x + 8)} ${dgR(y)}V${dgR(y + h)}M${dgR(x + w - 8)} ${dgR(y)}V${dgR(y + h)}" ${a}/>`;
+    case 'cyl': { const ry = 8; return `<path d="M${dgR(x)} ${dgR(y + ry)}a${dgR(w / 2)} ${ry} 0 0 0 ${dgR(w)} 0a${dgR(w / 2)} ${ry} 0 0 0 ${dgR(-w)} 0V${dgR(y + h - ry)}a${dgR(w / 2)} ${ry} 0 0 0 ${dgR(w)} 0V${dgR(y + ry)}" ${a}/>`; }
+    default: return R(3);
+  }
+}
+function dgNode(v, cx, cy, th, g){
+  const cd = g.classDefs || {}, st = Object.assign({}, cd.default, ...(v.cls || []).map(c => cd[c] || {}), (g.styles || {})[v.id]);
+  const fill = st.fill || th.node, stroke = st.stroke || th.stroke, col = st.color || th.text, x = cx - v.w / 2, y = cy - v.h / 2;
+  const a = `fill="${fill}" stroke="${stroke}" stroke-width="${parseFloat(st['stroke-width']) || 1.4}"${st['stroke-dasharray'] ? ` stroke-dasharray="${st['stroke-dasharray']}"` : ''}`;
+  switch (v.shape){
+    case 'start': return `<circle cx="${dgR(cx)}" cy="${dgR(cy)}" r="8" fill="${th.text}"/>`;
+    case 'end': return `<circle cx="${dgR(cx)}" cy="${dgR(cy)}" r="10" fill="none" stroke="${th.text}" stroke-width="1.6"/><circle cx="${dgR(cx)}" cy="${dgR(cy)}" r="6" fill="${th.text}"/>`;
+    case 'fork': return `<rect x="${dgR(x)}" y="${dgR(y)}" width="${v.w}" height="${v.h}" rx="2" fill="${th.text}"/>`;
+    case 'choice': return dgShape('diamond', cx, cy, v.w, v.h, a);
+    case 'note': return `<path d="M${dgR(x)} ${dgR(y)}H${dgR(x + v.w - 10)}L${dgR(x + v.w)} ${dgR(y + 10)}V${dgR(y + v.h)}H${dgR(x)}Z" fill="${th.note}" stroke="${th.noteStroke}" stroke-width="1.2"/>` + dgText(cx, cy, v.lines, th.text, { size: 13 });
+  }
+  return dgShape(v.shape, cx, cy, v.w, v.h, a) + dgText(cx, cy + (v.shape === 'cyl' ? 4 : 0), v.lines, col, { size: 14, weight: /^(bold|[5-9]00)$/.test(st['font-weight'] || '') ? st['font-weight'] : 0, italic: st['font-style'] === 'italic' });
+}
+/* Lay out and draw any graph-shaped diagram:
+   g = { dir, nodes: Map(id → { id, label, shape, cls, sub, w?, h?, draw? }),
+         edges: [{ from, to, label, line, ms, me, minlen, c1, c2 }], subs, classDefs, styles } */
+function dgGraph(g, th){
+  const nodes = [...g.nodes.values()];
+  if (!nodes.length) throw new DgError(1, 'Nothing to draw yet');
+  nodes.forEach(v => { if (v.draw) return; const b = dgBox(v.label, v.shape === 'note' ? 13 : 14); v.lines = b.ls; [v.w, v.h] = dgShapeSize(v.shape, b.w, b.h, g.dir); });
+  const clOf = v => { const p = []; for (let s = v.sub; s; s = s.parent) p.unshift(s.id); return p.join('\u0001') || null; };
+  const E = g.edges.map(e => { const b = e.label ? dgBox(e.label, 12) : null; return { ...e, lw: b ? b.w + 12 : 0, lh: b ? b.h + 6 : 0, lb: b }; });
+  const L = dgLayout(nodes.map(v => ({ id: v.id, w: v.w, h: v.h, cl: clOf(v) })), E, g.dir, (g.subs || []).length ? { rankGap: 42 } : {});
+  let out = '', minX = 0, minY = 0, maxX = L.w, maxY = L.h;
+  const grow = (x0, y0, x1, y1) => { minX = Math.min(minX, x0); minY = Math.min(minY, y0); maxX = Math.max(maxX, x1); maxY = Math.max(maxY, y1); };
+  const boxes = new Map();
+  const boxOf = sg => {
+    if (boxes.has(sg)) return boxes.get(sg);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    sg.nodes.forEach(id => { const p = L.pos.get(id), v = g.nodes.get(id); if (!p || !v) return; x0 = Math.min(x0, p.x - v.w / 2); y0 = Math.min(y0, p.y - v.h / 2); x1 = Math.max(x1, p.x + v.w / 2); y1 = Math.max(y1, p.y + v.h / 2); });
+    sg.subs.forEach(c => { const b = boxOf(c); if (!b) return; x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1); });
+    if (x0 === Infinity){ boxes.set(sg, null); return null; }
+    const tw = sg.title ? dgW(sg.title, 13, 600) : 0, b = { x0: x0 - 14, y0: y0 - (sg.title ? 30 : 14), x1: x1 + 14, y1: y1 + 12 };
+    if (b.x1 - b.x0 < tw + 24) b.x1 = b.x0 + tw + 24;
+    boxes.set(sg, b); return b;
+  };
+  const depth = sg => { let d = 0; for (let s = sg.parent; s; s = s.parent) d++; return d; };
+  (g.subs || []).slice().sort((a, b) => depth(a) - depth(b)).forEach(sg => {
+    const b = boxOf(sg); if (!b) return; grow(b.x0, b.y0, b.x1, b.y1);
+    out += `<g class="dg-cluster"><rect x="${dgR(b.x0)}" y="${dgR(b.y0)}" width="${dgR(b.x1 - b.x0)}" height="${dgR(b.y1 - b.y0)}" rx="6" fill="${depth(sg) % 2 ? th.bg : th.group}" stroke="${th.groupStroke}"/>${sg.title ? dgText(b.x0 + 10, b.y0 + 15, sg.title, th.muted, { size: 13, weight: 600, anchor: 'start' }) : ''}</g>`;
+  });
+  let labels = '';
+  E.forEach((e, i) => {
+    const p = L.paths[i], A = L.pos.get(e.from), B = L.pos.get(e.to), na = g.nodes.get(e.from), nb = g.nodes.get(e.to);
+    let d, lp, pts = null;
+    if (p.self){
+      const x = A.x + na.w / 2, y = A.y, k = Math.min(na.h / 3, 12);
+      d = `M${dgR(x)} ${dgR(y - k)}C${dgR(x + 46)} ${dgR(y - k - 28)} ${dgR(x + 46)} ${dgR(y + k + 28)} ${dgR(x)} ${dgR(y + k)}`;
+      lp = [x + 42 + e.lw / 2, y]; grow(x, y - k - 28, x + 46 + e.lw, y + k + 28);
+    } else {
+      pts = p.pts.map(q => [...q]); pts[0] = dgClip(A, pts[1], na); pts[pts.length - 1] = dgClip(B, pts[pts.length - 2], nb);
+      d = dgCurve(pts); lp = p.label || pts[Math.floor(pts.length / 2)];
+    }
+    const sw = e.line === 'thick' ? 3.2 : e.line === 'invisible' ? 0 : 1.6, dash = e.line === 'dotted' ? ' stroke-dasharray="3 4"' : e.line === 'dashed' ? ' stroke-dasharray="7 5"' : '';
+    out += `<path class="dg-edge" d="${d}" fill="none" stroke="${th.line}" stroke-width="${sw}"${dash}${e.ms ? ` marker-start="url(#${e.ms}-s)"` : ''}${e.me ? ` marker-end="url(#${e.me})"` : ''}/>`;
+    if (e.lb){
+      const [x, y] = lp; grow(x - e.lw / 2, y - e.lh / 2, x + e.lw / 2, y + e.lh / 2);
+      labels += `<rect x="${dgR(x - e.lw / 2)}" y="${dgR(y - e.lh / 2)}" width="${dgR(e.lw)}" height="${dgR(e.lh)}" rx="3" fill="${th.bg}" fill-opacity=".9"/>` + dgText(x, y, e.lb.ls, th.text, { size: 12 });
+    }
+    if (pts) [[e.c1, 0, 1], [e.c2, pts.length - 1, pts.length - 2]].forEach(([c, a, b]) => {
+      if (!c) return; const dx = pts[b][0] - pts[a][0], dy = pts[b][1] - pts[a][1], l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l;
+      const x = pts[a][0] + ux * 20 - uy * 12, y = pts[a][1] + uy * 20 + ux * 12; labels += dgText(x, y, c, th.muted, { size: 12 }); grow(x - 20, y - 10, x + 20, y + 10);
+    });
+  });
+  out += labels;
+  nodes.forEach(v => {
+    const p = L.pos.get(v.id); grow(p.x - v.w / 2, p.y - v.h / 2, p.x + v.w / 2, p.y + v.h / 2);
+    out += `<g class="dg-node" data-id="${esc(v.id)}">${v.draw ? v.draw(p.x, p.y, th) : dgNode(v, p.x, p.y, th, g)}</g>`;
+  });
+  return { w: maxX - minX, h: maxY - minY, body: `<g transform="translate(${dgR(-minX)},${dgR(-minY)})">${out}</g>`, defs: dgMarkers(th.line, th.bg) };
+}
+/* An edge into a subgraph (flowchart) or composite state lands on one of its members. */
+function dgRetarget(g, pickIn, pickOut){
+  const subs = new Map((g.subs || []).map(s => [s.id, s])), deep = (s, last) => { const ids = [...s.nodes]; s.subs.forEach(c => ids.push(...deep(c, last))); return ids; };
+  for (const [id, s] of subs){
+    const members = deep(s).filter(m => m !== id); if (!members.length) continue;
+    const inT = pickIn(s) || members[0], outT = pickOut(s) || members[members.length - 1];
+    g.edges.forEach(e => { if (e.to === id) e.to = inT; if (e.from === id) e.from = outT; });
+    if (g.nodes.has(id) && !g.nodes.get(id).declared){ g.nodes.delete(id); (g.subs || []).forEach(o => o.nodes = o.nodes.filter(m => m !== id)); }
+  }
+}
+
+/* ── flowchart ───────────────────────────────────────────────── */
+const DG_SHAPES = [['(((', ')))', 'dcircle'], ['([', '])', 'stadium'], ['[[', ']]', 'sub'], ['[(', ')]', 'cyl'], ['((', '))', 'circle'], ['{{', '}}', 'hex'],
+  ['[/', ['/]', '\\]'], ['para', 'trap']], ['[\\', ['\\]', '/]'], ['paraAlt', 'trapAlt']], ['>', ']', 'flag'], ['[', ']', 'rect'], ['(', ')', 'round'], ['{', '}', 'diamond']];
+const DG_END = { '>': 'dgm-arrow', '<': 'dgm-arrow', o: 'dgm-circle', x: 'dgm-cross' };
+function dgFlowParse(head, body){
+  const g = { dir: dgDir(head.split(/\s+/)[1], 1), nodes: new Map(), edges: [], subs: [], classDefs: {}, styles: {} }, stack = [];
+  const node = id => {
+    let v = g.nodes.get(id);
+    if (!v){ v = { id, label: id, shape: 'rect', cls: [], sub: null }; g.nodes.set(id, v); }
+    if (!v.sub && stack.length){ v.sub = stack[stack.length - 1]; v.sub.nodes.push(id); }
+    return v;
+  };
+  const readNode = (s, i, ln) => {
+    const m = /^[\p{L}\p{N}_$][\p{L}\p{N}_$.]*/u.exec(s.slice(i));
+    if (!m) throw new DgError(ln, s.slice(i).trim() ? `Expected a node id at “${s.slice(i, i + 24).trim()}”` : 'This line ends with an arrow but no node after it');
+    const id = m[0]; i += id.length; let label = null, shape = null;
+    for (const [op, cl, sh] of DG_SHAPES){
+      if (!s.startsWith(op, i)) continue;
+      const closes = [].concat(cl), shapes = [].concat(sh); let j = i + op.length, k = -1, which = 0, txt;
+      if (s[j] === '"'){ const qe = s.indexOf('"', j + 1); if (qe < 0) throw new DgError(ln, `Unclosed quote in node ${id}`); txt = s.slice(j + 1, qe); j = qe + 1; while (s[j] === ' ') j++; closes.forEach((c, ci) => { if (k < 0 && s.startsWith(c, j)){ k = j; which = ci; } }); }
+      else closes.forEach((c, ci) => { const p = s.indexOf(c, j); if (p >= 0 && (k < 0 || p < k)){ k = p; which = ci; } });
+      if (k < 0) throw new DgError(ln, `Missing “${closes[0]}” to close node ${id}`);
+      label = (txt ?? s.slice(j, k)).trim(); shape = shapes[which]; i = k + closes[which].length; break;
+    }
+    let cls = null; const cm = /^:::([\w-]+)/.exec(s.slice(i)); if (cm){ cls = cm[1]; i += cm[0].length; }
+    return { id, label, shape, cls, i };
+  };
+  const readLink = (s, i) => {
+    const rest = s.slice(i);
+    let m = /^([<ox])?(--|==|-\.)\s+(.+?)\s+(-{2,}|={2,}|\.+-)([>ox])?(?=\s|$|[\p{L}\p{N}_"])/u.exec(rest), r;
+    if (m){
+      const line = m[2] === '==' ? 'thick' : m[2] === '-.' ? 'dotted' : 'solid';
+      r = { start: m[1], end: m[5], line, label: m[3], minlen: line === 'dotted' ? m[4].length - 1 : m[4].length - (m[5] ? 1 : 2), i: i + m[0].length };
+    } else {
+      m = /^([<ox])?(-{2,}|={2,}|-\.+-|~~~)([>ox])?/.exec(rest); if (!m) return null;
+      const line = m[2] === '~~~' ? 'invisible' : m[2][0] === '=' ? 'thick' : m[2].includes('.') ? 'dotted' : 'solid';
+      r = { start: m[1], end: m[3], line, label: '', minlen: line === 'dotted' ? m[2].length - 2 : line === 'invisible' ? 1 : m[2].length - (m[3] ? 1 : 2), i: i + m[0].length };
+      let j = r.i; while (s[j] === ' ') j++;
+      if (s[j] === '|'){ const e = s.indexOf('|', j + 1); if (e < 0) throw new DgError(0, 'Unclosed |label|'); r.label = s.slice(j + 1, e).trim(); r.i = e + 1; }
+    }
+    if (r.start && !r.end) r.start = r.start === '<' ? null : r.start;   // "o--" / "x--" without an end mark are ids, not marks
+    return r;
+  };
+  const stmt = (s, ln) => {
+    let i = 0; const groups = [], links = [];
+    const ws = () => { while (s[i] === ' ' || s[i] === '\t') i++; };
+    const group = () => { const out = []; for (;;){ ws(); const n = readNode(s, i, ln); i = n.i; out.push(n); ws(); if (s[i] === '&'){ i++; continue; } return out; } };
+    groups.push(group());
+    for (;;){
+      ws(); if (i >= s.length) break;
+      let l; try { l = readLink(s, i); } catch (e){ throw new DgError(ln, e.message); }
+      if (!l) throw new DgError(ln, `Can't read “${s.slice(i, i + 24)}” — expected an arrow such as -->, ---, -.-> or ==>`);
+      i = l.i; links.push(l); groups.push(group());
+    }
+    groups.flat().forEach(n => { const v = node(n.id); if (n.label !== null){ v.label = n.label; v.shape = n.shape; v.declared = true; } if (n.cls) v.cls.push(n.cls); });
+    links.forEach((l, k) => groups[k].forEach(a => groups[k + 1].forEach(b => g.edges.push({ from: a.id, to: b.id, label: l.label, line: l.line, ms: DG_END[l.start] || null, me: DG_END[l.end] || null, minlen: Math.max(1, l.minlen) }))));
+  };
+  for (const { s, n } of body){
+    const t = s.replace(/;\s*$/, ''); let m;
+    if ((m = /^subgraph\s+(.+)$/.exec(t))){
+      const raw = m[1].trim(), mm = /^([\w$.-]+)\s*\[\s*"?(.*?)"?\s*\]$/.exec(raw), title = mm ? mm[2] : raw.replace(/^"(.*)"$/, '$1'), id = mm ? mm[1] : /^[\w$.-]+$/.test(raw) ? raw : title;
+      const sg = { id, title, nodes: [], subs: [], parent: stack[stack.length - 1] || null }; if (sg.parent) sg.parent.subs.push(sg); g.subs.push(sg); stack.push(sg); continue;
+    }
+    if (t === 'end'){ if (!stack.length) throw new DgError(n, '“end” without a matching subgraph'); stack.pop(); continue; }
+    if (/^direction\s+\w+$/.test(t) || /^(click|linkStyle|accTitle|accDescr)\b/.test(t)) continue;
+    if ((m = /^classDef\s+([\w,-]+)\s+(.+)$/.exec(t))){ const st = dgStyle(m[2]); m[1].split(',').forEach(k => g.classDefs[k] = st); continue; }
+    if ((m = /^class\s+(.+?)\s+([\w-]+)$/.exec(t))){ m[1].split(',').forEach(k => node(k.trim()).cls.push(m[2])); continue; }
+    if ((m = /^style\s+([\w$.-]+)\s+(.+)$/.exec(t))){ g.styles[m[1]] = dgStyle(m[2]); continue; }
+    stmt(t, n);
+  }
+  if (stack.length) throw new DgError(body.length ? body[body.length - 1].n : 1, `subgraph “${stack[stack.length - 1].title}” is missing its “end”`);
+  dgRetarget(g, () => null, () => null);
+  return g;
+}
+const dgFlow = (head, body, th) => dgGraph(dgFlowParse(head, body), th);
+
+/* ── state diagram ──────────────────────────────────────────── */
+function dgState(head, body, th){
+  const g = { dir: 'TB', nodes: new Map(), edges: [], subs: [], classDefs: {}, styles: {} }, stack = [], comp = new Map();
+  let nn = 0, noteOpen = null;
+  const scope = () => stack[stack.length - 1] || null;
+  const node = id => {
+    let v = g.nodes.get(id);
+    if (!v){ v = { id, label: id, shape: 'round', cls: [], sub: null, desc: [] }; g.nodes.set(id, v); }
+    if (!v.sub && scope() && !comp.has(id)){ v.sub = scope(); v.sub.nodes.push(id); }
+    return v;
+  };
+  const ref = (tok, isEnd) => {
+    if (tok !== '[*]') return node(tok).id;
+    const sc = scope(), id = (sc ? sc.id : '') + (isEnd ? '\u2063end' : '\u2063start'), v = node(id); v.shape = isEnd ? 'end' : 'start'; v.label = ''; v.declared = true; return id;
+  };
+  const tok = '(\\[\\*\\]|[\\w.$-]+)(?::::[\\w-]+)?';
+  for (const { s, n } of body){
+    let m;
+    if (noteOpen){ if (/^end\s*note$/i.test(s)){ noteOpen = null; continue; } noteOpen.label += (noteOpen.label ? '<br>' : '') + s; continue; }
+    if ((m = /^direction\s+(\w+)$/.exec(s))){ if (!stack.length) g.dir = dgDir(m[1], n); continue; }
+    if (s === '}'){ if (!stack.length) throw new DgError(n, '“}” without a matching state … {'); stack.pop(); continue; }
+    if (s === '--' || /^(hide empty description|scale|accTitle|accDescr|click)\b/.test(s)) continue;
+    if ((m = /^classDef\s+([\w,-]+)\s+(.+)$/.exec(s))){ const st = dgStyle(m[2]); m[1].split(',').forEach(k => g.classDefs[k] = st); continue; }
+    if ((m = /^class\s+(.+?)\s+([\w-]+)$/.exec(s))){ m[1].split(',').forEach(k => node(k.trim()).cls.push(m[2])); continue; }
+    if ((m = /^state\s+(?:"([^"]*)"\s+as\s+)?([\w.$-]+)\s*(<<(fork|join|choice)>>)?\s*(\{)?$/.exec(s))){
+      const id = m[2];
+      if (m[5]){
+        const sg = { id, title: m[1] || id, nodes: [], subs: [], parent: scope() }; if (sg.parent) sg.parent.subs.push(sg); g.subs.push(sg); comp.set(id, sg); stack.push(sg);
+        const v = g.nodes.get(id); if (v && v.sub) v.sub.nodes = v.sub.nodes.filter(x => x !== id);
+        continue;
+      }
+      const v = node(id); v.declared = true; if (m[1]) v.label = m[1];
+      if (m[4]){ v.shape = m[4] === 'choice' ? 'choice' : 'fork'; v.label = ''; }
+      continue;
+    }
+    if ((m = /^note\s+(left|right)\s+of\s+([\w.$-]+)\s*(?::\s*(.*))?$/i.exec(s))){
+      const id = '\u2063note' + nn++, v = node(id); v.shape = 'note'; v.label = m[3] || ''; v.declared = true;
+      g.edges.push({ from: node(m[2]).id, to: id, line: 'dotted', minlen: 1 });
+      if (m[3] === undefined) noteOpen = v; continue;
+    }
+    if ((m = new RegExp(`^${tok}\\s*-->\\s*${tok}\\s*(?::\\s*(.*))?$`).exec(s))){
+      g.edges.push({ from: ref(m[1], false), to: ref(m[2], true), label: m[3] || '', line: 'solid', me: 'dgm-arrow', minlen: 1 }); continue;
+    }
+    if ((m = /^([\w.$-]+)\s*:\s*(.+)$/.exec(s))){ node(m[1]).desc.push(m[2]); continue; }
+    if ((m = /^([\w.$-]+)(?::::[\w-]+)?$/.exec(s))){ node(m[1]).declared = true; continue; }
+    throw new DgError(n, `Can't read “${s}” — expected A --> B, state X { … }, or X : description`);
+  }
+  if (stack.length) throw new DgError(body.length ? body[body.length - 1].n : 1, `state “${stack[stack.length - 1].id}” is missing its closing }`);
+  if (noteOpen) throw new DgError(body.length ? body[body.length - 1].n : 1, 'A note is missing its “end note”');
+  g.nodes.forEach(v => { if (v.desc && v.desc.length) v.label = [v.label, ...v.desc].join('<br>'); });
+  for (const id of comp.keys()) { const v = g.nodes.get(id); if (v) v.declared = false; }
+  dgRetarget(g, s => g.nodes.has(s.id + '\u2063start') ? s.id + '\u2063start' : null, s => g.nodes.has(s.id + '\u2063end') ? s.id + '\u2063end' : null);
+  return dgGraph(g, th);
+}
+
+/* ── class diagram ──────────────────────────────────────────── */
+function dgClass(head, body, th){
+  const g = { dir: 'TB', nodes: new Map(), edges: [], subs: [] }, gen = s => s.replace(/~([^~]*)~/g, '<$1>');
+  let open = null, nn = 0;
+  const C = raw => {
+    const id = raw.replace(/~.*$/, ''); let c = g.nodes.get(id);
+    if (!c){ c = { id, name: gen(raw), attrs: [], methods: [], ann: '', shape: 'rect' }; g.nodes.set(id, c); }
+    else if (raw.includes('~')) c.name = gen(raw);
+    return c;
+  };
+  const member = (c, m) => { m = m.trim(); if (!m) return; if (/^<<.*>>$/.test(m)){ c.ann = m; return; } (/\)/.test(m) ? c.methods : c.attrs).push(m); };
+  const name = '([A-Za-z_][\\w]*(?:~[^~]*~)?)';
+  const REL = new RegExp(`^${name}\\s*(?:"([^"]*)"\\s*)?(<\\||\\*|o|<)?(--|\\.\\.)(\\|>|\\*|o|>)?\\s*(?:"([^"]*)"\\s*)?${name}\\s*(?::\\s*(.+))?$`);
+  const MS = { '<|': 'dgm-tri', '|>': 'dgm-tri', '*': 'dgm-dia', o: 'dgm-odia', '<': 'dgm-open', '>': 'dgm-open' };
+  for (const { s, n } of body){
+    let m;
+    if (open){ if (s === '}'){ open = null; continue; } member(open, s); continue; }
+    if ((m = /^direction\s+(\w+)$/.exec(s))){ g.dir = dgDir(m[1], n); continue; }
+    if ((m = new RegExp(`^class\\s+${name}\\s*(?:\\[\\s*"[^"]*"\\s*\\])?\\s*(\\{)?\\s*(?::::[\\w-]+)?$`).exec(s))){ const c = C(m[1]); if (m[2]) open = c; continue; }
+    if ((m = /^<<(.+)>>\s+([A-Za-z_]\w*)$/.exec(s))){ C(m[2]).ann = `<<${m[1]}>>`; continue; }
+    if ((m = /^note\s+for\s+([A-Za-z_]\w*)\s+"(.*)"$/.exec(s))){ const id = '\u2063note' + nn++; g.nodes.set(id, { id, label: m[2], shape: 'note' }); g.edges.push({ from: id, to: C(m[1]).id, line: 'dotted', minlen: 1 }); continue; }
+    if ((m = /^note\s+"(.*)"$/.exec(s))){ const id = '\u2063note' + nn++; g.nodes.set(id, { id, label: m[1], shape: 'note' }); continue; }
+    if ((m = REL.exec(s))){
+      const a = C(m[1]), b = C(m[7]);
+      g.edges.push({ from: a.id, to: b.id, label: m[8] || '', line: m[4] === '..' ? 'dashed' : 'solid', ms: MS[m[3]] || null, me: MS[m[5]] || null, c1: m[2] || '', c2: m[6] || '', minlen: 1 }); continue;
+    }
+    if ((m = new RegExp(`^${name}\\s*:\\s*(.+)$`).exec(s))){ member(C(m[1]), m[2]); continue; }
+    if (/^(namespace\b|\}|classDef|style|click|link|callback|cssClass|accTitle|accDescr)/.test(s)) continue;
+    throw new DgError(n, `Can't read “${s}” — expected class X { … }, X : member, or a relation like A <|-- B`);
+  }
+  if (open) throw new DgError(body.length ? body[body.length - 1].n : 1, `class ${open.id} is missing its closing }`);
+  const fmt = m => { let s = gen(m), it = false, ul = false; if (/\)\*|\*$/.test(s)){ it = true; s = s.replace(/\)\*/, ')').replace(/\*$/, ''); } if (/\)\$|\$$/.test(s)){ ul = true; s = s.replace(/\)\$/, ')').replace(/\$$/, ''); } return { s: s.trim(), it, ul }; };
+  g.nodes.forEach(c => {
+    if (c.shape === 'note') return;
+    const A = c.attrs.map(fmt), M = c.methods.map(fmt), RH = 19, HH = c.ann ? 42 : 30;
+    const w = Math.max(110, dgW(c.name, 14, 700) + 30, c.ann ? dgW(c.ann, 12) + 30 : 0, ...[...A, ...M].map(x => dgW(x.s, 13) + 24));
+    const ha = Math.max(A.length * RH, 4) + 10, hm = Math.max(M.length * RH, 4) + 10, h = HH + ha + hm;
+    c.w = w; c.h = h;
+    c.draw = (cx, cy, th) => {
+      const x = cx - w / 2, y = cy - h / 2; let s = `<rect x="${dgR(x)}" y="${dgR(y)}" width="${dgR(w)}" height="${dgR(h)}" rx="3" fill="${th.node}" stroke="${th.stroke}" stroke-width="1.4"/>`;
+      if (c.ann) s += dgText(cx, y + 13, [c.ann], th.muted, { size: 12, italic: true });
+      s += dgText(cx, y + (c.ann ? 30 : 15), [c.name], th.text, { size: 14, weight: 700, italic: /abstract/i.test(c.ann) });
+      s += `<path d="M${dgR(x)} ${dgR(y + HH)}H${dgR(x + w)}M${dgR(x)} ${dgR(y + HH + ha)}H${dgR(x + w)}" stroke="${th.stroke}" stroke-width="1.1"/>`;
+      A.forEach((a, i) => s += dgText(x + 10, y + HH + 5 + RH * i + RH / 2, [a.s], th.text, { size: 13, anchor: 'start', italic: a.it, deco: a.ul ? 'underline' : '' }));
+      M.forEach((a, i) => s += dgText(x + 10, y + HH + ha + 5 + RH * i + RH / 2, [a.s], th.text, { size: 13, anchor: 'start', italic: a.it, deco: a.ul ? 'underline' : '' }));
+      return s;
+    };
+  });
+  return dgGraph(g, th);
+}
+
+/* ── entity-relationship ───────────────────────────────────── */
+function dgEr(head, body, th){
+  const g = { dir: 'TB', nodes: new Map(), edges: [], subs: [] }, unq = s => s.replace(/^"(.*)"$/, '$1');
+  const E = id => { let e = g.nodes.get(id); if (!e){ e = { id, attrs: [], shape: 'rect' }; g.nodes.set(id, e); } return e; };
+  const L = { '|o': 'dgm-zone', '||': 'dgm-one', '}o': 'dgm-zmany', '}|': 'dgm-many' }, R = { 'o|': 'dgm-zone', '||': 'dgm-one', 'o{': 'dgm-zmany', '|{': 'dgm-many' };
+  const ent = '([\\w-]+|"[^"]+")';
+  let open = null;
+  for (const { s, n } of body){
+    let m;
+    if (open){
+      if (s === '}'){ open = null; continue; }
+      m = /^([\w()[\],.-]+)\s+([\w*-]+)(?:\s+((?:PK|FK|UK)(?:\s*,\s*(?:PK|FK|UK))*))?(?:\s+"([^"]*)")?$/.exec(s);
+      if (!m) throw new DgError(n, `Can't read the attribute “${s}” — expected: type name [PK|FK|UK] ["comment"]`);
+      open.attrs.push({ type: m[1], name: m[2], keys: (m[3] || '').replace(/\s+/g, ''), cmt: m[4] || '' }); continue;
+    }
+    if ((m = /^direction\s+(\w+)$/.exec(s))){ g.dir = dgDir(m[1], n); continue; }
+    if ((m = new RegExp(`^${ent}\\s*\\{$`).exec(s))){ open = E(unq(m[1])); continue; }
+    if ((m = new RegExp(`^${ent}\\s*(\\|o|\\|\\||\\}o|\\}\\|)(--|\\.\\.)(o\\||\\|\\||o\\{|\\|\\{)\\s*${ent}\\s*:\\s*(.+)$`).exec(s))){
+      g.edges.push({ from: E(unq(m[1])).id, to: E(unq(m[5])).id, label: unq(m[6].trim()), line: m[3] === '..' ? 'dashed' : 'solid', ms: L[m[2]], me: R[m[4]], minlen: 1 }); continue;
+    }
+    if ((m = new RegExp(`^${ent}$`).exec(s))){ E(unq(m[1])); continue; }
+    throw new DgError(n, `Can't read “${s}” — expected A ||--o{ B : label, or ENTITY { … }`);
+  }
+  if (open) throw new DgError(body.length ? body[body.length - 1].n : 1, `${open.id} is missing its closing }`);
+  g.nodes.forEach(e => {
+    const RH = 24, HH = 32, cols = ['type', 'name', 'keys', 'cmt'].map(k => e.attrs.map(a => a[k]));
+    const cw = cols.map((c, i) => c.some(Boolean) ? Math.max(...c.map(t => t ? dgW(t, 13, i === 1 ? 500 : 400) + 18 : 0)) : 0);
+    const w = Math.max(dgW(e.id, 14, 700) + 40, cw.reduce((a, b) => a + b, 0) + 6, 120), h = HH + e.attrs.length * RH;
+    e.w = w; e.h = h;
+    e.draw = (cx, cy, th) => {
+      const x = cx - w / 2, y = cy - h / 2;
+      let s = `<rect x="${dgR(x)}" y="${dgR(y)}" width="${dgR(w)}" height="${dgR(h)}" rx="3" fill="${th.node}" stroke="${th.stroke}" stroke-width="1.4"/>`;
+      s += `<path d="M${dgR(x + .7)} ${dgR(y + HH)}V${dgR(y + 3)}q0 -2.3 2.3 -2.3H${dgR(x + w - 3)}q2.3 0 2.3 2.3V${dgR(y + HH)}Z" fill="${th.act}"/>` + dgText(cx, y + HH / 2, [e.id], th.text, { size: 14, weight: 700 });
+      e.attrs.forEach((a, i) => {
+        const ry = y + HH + i * RH; let cx2 = x + 9;
+        s += `<path d="M${dgR(x)} ${dgR(ry)}H${dgR(x + w)}" stroke="${th.groupStroke}"/>`;
+        ['type', 'name', 'keys', 'cmt'].forEach((k, ci) => { if (a[k]) s += dgText(cx2, ry + RH / 2, [a[k]], ci === 3 ? th.muted : th.text, { size: 13, anchor: 'start', weight: ci === 1 ? 500 : 0, italic: ci === 3 }); cx2 += cw[ci]; });
+      });
+      return s;
+    };
+  });
+  return dgGraph(g, th);
+}
+
+/* ── sequence diagram ───────────────────────────────────────── */
+function dgSeq(head, body, th){
+  const parts = [], pmap = new Map(), ev = [], stack = []; let auto = false, title = '';
+  const P = (id, label, kind) => { let p = pmap.get(id); if (!p){ p = { id, label: label || id, kind: kind || 'participant', i: parts.length }; pmap.set(id, p); parts.push(p); } else { if (label) p.label = label; if (kind) p.kind = kind; } return p; };
+  for (const { s, n } of body){
+    let m;
+    if ((m = /^(?:create\s+)?(participant|actor)\s+(.+?)(?:\s+as\s+(.+))?$/i.exec(s))){ P(m[2].trim(), m[3] && m[3].trim(), m[1].toLowerCase()); continue; }
+    if (/^(destroy|links?|properties|details|accTitle|accDescr)\b/i.test(s)) continue;
+    if (/^autonumber\b/i.test(s)){ auto = true; continue; }
+    if ((m = /^title\s*:?\s*(.+)$/i.exec(s))){ title = m[1]; continue; }
+    if ((m = /^(activate|deactivate)\s+(.+)$/i.exec(s))){ ev.push({ k: m[1].toLowerCase(), p: P(m[2].trim()), n }); continue; }
+    if ((m = /^note\s+(left of|right of|over)\s+([^:]+?)\s*:\s*(.*)$/i.exec(s))){ ev.push({ k: 'note', pos: m[1].toLowerCase(), ps: m[2].split(',').map(x => P(x.trim())), text: m[3], n }); continue; }
+    if ((m = /^(loop|alt|opt|par|critical|break|rect)\b\s*(.*)$/i.exec(s))){ const b = { k: 'open', type: m[1].toLowerCase(), label: m[2], n }; ev.push(b); stack.push(b); continue; }
+    if (/^box\b/i.test(s)){ stack.push({ type: 'box' }); continue; }
+    if ((m = /^(else|and|option)\b\s*(.*)$/i.exec(s))){ if (!stack.length || stack[stack.length - 1].type === 'box') throw new DgError(n, `“${m[1]}” outside an alt / par / critical block`); ev.push({ k: 'mid', label: m[2], n }); continue; }
+    if (/^end$/i.test(s)){ if (!stack.length) throw new DgError(n, '“end” without a matching loop / alt / opt / par block'); if (stack.pop().type !== 'box') ev.push({ k: 'close', n }); continue; }
+    if ((m = /^(.+?)\s*(<<-->>|<<->>|-->>|->>|--x|-x|--\)|-\)|-->|->)\s*([+-]?)\s*([^:]+?)\s*(?::(.*))?$/.exec(s))){ ev.push({ k: 'msg', a: P(m[1].trim()), b: P(m[4].trim()), arrow: m[2], act: m[3], text: (m[5] || '').trim(), n }); continue; }
+    throw new DgError(n, `Can't read “${s}” — expected a message like Alice->>Bob: Hello`);
+  }
+  if (stack.length) throw new DgError(body.length ? body[body.length - 1].n : 1, `A ${stack[stack.length - 1].type} block is missing its “end”`);
+  if (!parts.length) throw new DgError(1, 'Add a message, like:  Alice->>Bob: Hello');
+  const FS = 13, LH = FS * 1.3, PH = 40, tw = s => Math.max(0, ...dgSplit(s).map(l => dgW(l, FS)));
+  const PW = parts.map(p => Math.max(dgW(p.label, 14, 500) + 28, 84));
+  const gaps = parts.slice(1).map((p, i) => (PW[i] + PW[i + 1]) / 2 + 30);
+  let leftNeed = 0, rightNeed = 0;
+  const need = (i, j, d) => { if (i > j) [i, j] = [j, i]; if (i === j) return; let cur = 0; for (let k = i; k < j; k++) cur += gaps[k]; if (cur < d){ const add = (d - cur) / (j - i); for (let k = i; k < j; k++) gaps[k] += add; } };
+  for (const e of ev){
+    if (e.k === 'msg'){ const w = tw(e.text) + (auto ? 24 : 0); if (e.a === e.b){ if (e.a.i < parts.length - 1) need(e.a.i, e.a.i + 1, w + 70); else rightNeed = Math.max(rightNeed, w + 60); } else need(e.a.i, e.b.i, w + 40); }
+    if (e.k === 'note'){
+      e.w = Math.max(tw(e.text) + 20, 60); const i = Math.min(...e.ps.map(p => p.i)), j = Math.max(...e.ps.map(p => p.i));
+      if (e.pos === 'left of'){ if (i > 0) need(i - 1, i, e.w + 24); else leftNeed = Math.max(leftNeed, e.w + 20); }
+      else if (e.pos === 'right of'){ if (j < parts.length - 1) need(j, j + 1, e.w + 24); else rightNeed = Math.max(rightNeed, e.w + 20); }
+      else if (i !== j) need(i, j, e.w - 50);
+    }
+  }
+  const X = [Math.max(PW[0] / 2, leftNeed)]; gaps.forEach((g, k) => X.push(X[k] + g));
+  let minX = X[0] - PW[0] / 2, maxX = X[X.length - 1] + Math.max(PW[PW.length - 1] / 2, rightNeed);
+  const bound = (a, b) => { minX = Math.min(minX, a); maxX = Math.max(maxX, b); };
+  const actSt = new Map(parts.map(p => [p, []])), acts = [], blocks = [], bst = [];
+  const openA = (p, y) => actSt.get(p).push(y), closeA = (p, y) => { const st = actSt.get(p); if (st.length){ const y0 = st.pop(); acts.push({ p, y0, y1: y, lvl: st.length }); } };
+  const ax = (p, side) => { const d = actSt.get(p).length; return d ? X[p.i] + (d - 1) * 5 + (side > 0 ? 5 : -5) : X[p.i]; };
+  const touch = (a, b) => bst.forEach(bl => { bl.minX = Math.min(bl.minX, a); bl.maxX = Math.max(bl.maxX, b); });
+  let y = PH + 26, num = 0, fg = '';
+  const mark = { '->>': 'dgm-arrow', '-->>': 'dgm-arrow', '-x': 'dgm-cross', '--x': 'dgm-cross', '-)': 'dgm-open', '--)': 'dgm-open', '<<->>': 'dgm-arrow', '<<-->>': 'dgm-arrow' };
+  for (const e of ev){
+    if (e.k === 'msg'){
+      const ls = e.text ? dgSplit(e.text) : [], th0 = ls.length * LH, dash = e.arrow.startsWith('--') || e.arrow === '<<-->>' ? ' stroke-dasharray="6 4"' : '';
+      y += th0 + 6;
+      const me = mark[e.arrow], ms = e.arrow.startsWith('<<') ? ' marker-start="url(#dgm-arrow-s)"' : '';
+      if (e.a === e.b){
+        const x = ax(e.a, 1); if (e.act === '+') openA(e.b, y);
+        fg += `<path class="dg-msg" d="M${dgR(x)} ${dgR(y)}H${dgR(x + 34)}V${dgR(y + 22)}H${dgR(x + (e.act === '+' ? 5 : 0))}" fill="none" stroke="${th.line}" stroke-width="1.5"${dash}${me ? ` marker-end="url(#${me})"` : ''}/>`;
+        if (ls.length) fg += dgText(x + 10 + (auto ? 22 : 0), y - 6 - th0 / 2, ls, th.text, { size: FS, anchor: 'start' });
+        const right = x + 44 + tw(e.text) + (auto ? 22 : 0); bound(x, right); touch(x, right);
+        if (auto) fg += `<circle cx="${dgR(x + 2)}" cy="${dgR(y)}" r="9" fill="${th.stroke}"/>` + dgText(x + 2, y, [String(++num)], th.bg, { size: 10, weight: 700 });
+        y += 22;
+      } else {
+        const dir = Math.sign(X[e.b.i] - X[e.a.i]), x1 = ax(e.a, dir);
+        if (e.act === '+') openA(e.b, y);
+        const x2 = ax(e.b, -dir);
+        fg += `<line class="dg-msg" x1="${dgR(x1)}" y1="${dgR(y)}" x2="${dgR(x2)}" y2="${dgR(y)}" stroke="${th.line}" stroke-width="1.5"${dash}${me ? ` marker-end="url(#${me})"` : ''}${ms}/>`;
+        if (ls.length) fg += dgText((x1 + x2) / 2, y - 6 - th0 / 2, ls, th.text, { size: FS });
+        if (auto) fg += `<circle cx="${dgR(x1)}" cy="${dgR(y)}" r="9" fill="${th.stroke}"/>` + dgText(x1, y, [String(++num)], th.bg, { size: 10, weight: 700 });
+        touch(Math.min(x1, x2), Math.max(x1, x2));
+      }
+      if (e.act === '-') closeA(e.a, y);
+      y += 14;
+    } else if (e.k === 'note'){
+      const ls = dgSplit(e.text), h = ls.length * LH + 14, i = Math.min(...e.ps.map(p => p.i)), j = Math.max(...e.ps.map(p => p.i));
+      let x1, x2;
+      if (e.pos === 'left of'){ x2 = ax(e.ps[0], -1) - 10; x1 = x2 - e.w; }
+      else if (e.pos === 'right of'){ x1 = ax(e.ps[0], 1) + 10; x2 = x1 + e.w; }
+      else { x1 = X[i] - 25; x2 = X[j] + 25; if (x2 - x1 < e.w){ const c = (x1 + x2) / 2; x1 = c - e.w / 2; x2 = c + e.w / 2; } }
+      y += 6;
+      fg += `<g class="dg-note"><rect x="${dgR(x1)}" y="${dgR(y)}" width="${dgR(x2 - x1)}" height="${dgR(h)}" rx="2" fill="${th.note}" stroke="${th.noteStroke}"/>${dgText((x1 + x2) / 2, y + h / 2, ls, th.text, { size: FS })}</g>`;
+      bound(x1, x2); touch(x1, x2); y += h + 10;
+    } else if (e.k === 'open'){
+      y += 10; const b = { type: e.type, label: e.label, y0: y, minX: Infinity, maxX: -Infinity, mids: [] }; blocks.push(b); bst.push(b); y += e.type === 'rect' ? 12 : 32;
+    } else if (e.k === 'mid'){
+      y += 8; bst[bst.length - 1].mids.push({ y, label: e.label }); y += 30;
+    } else if (e.k === 'close'){
+      y += 6; const b = bst.pop(); b.y1 = y; y += 12;
+      if (b.minX === Infinity){ b.minX = X[0]; b.maxX = X[X.length - 1]; }
+      const tab = dgW(b.type, 12, 700) + 22, lab = b.label && b.type !== 'rect' ? dgW(`[${b.label}]`, 12) + 16 : 0;
+      b.x0 = b.minX - 16; b.x1 = Math.max(b.maxX + 16, b.x0 + tab + lab + 10, ...b.mids.map(md => b.x0 + dgW(`[${md.label}]`, 12) + 30));
+      bound(b.x0, b.x1); touch(b.x0, b.x1);
+    } else if (e.k === 'activate') openA(e.p, y);
+    else if (e.k === 'deactivate') closeA(e.p, y);
+  }
+  y += 16; parts.forEach(p => { while (actSt.get(p).length) closeA(p, y); });
+  const yEnd = y;
+  let bg = '', frames = '', lines = '', heads = '';
+  blocks.forEach(b => {
+    if (b.type === 'rect'){ const col = /^[#\w\s.,%()-]+$/.test(b.label) && b.label ? b.label : th.group; bg += `<rect x="${dgR(b.x0)}" y="${dgR(b.y0)}" width="${dgR(b.x1 - b.x0)}" height="${dgR(b.y1 - b.y0)}" fill="${col}" opacity=".6"/>`; return; }
+    const tab = dgW(b.type, 12, 700) + 22;
+    frames += `<g class="dg-block"><rect x="${dgR(b.x0)}" y="${dgR(b.y0)}" width="${dgR(b.x1 - b.x0)}" height="${dgR(b.y1 - b.y0)}" fill="none" stroke="${th.muted}" stroke-width="1"/>`
+      + `<path d="M${dgR(b.x0)} ${dgR(b.y0)}H${dgR(b.x0 + tab)}V${dgR(b.y0 + 13)}L${dgR(b.x0 + tab - 7)} ${dgR(b.y0 + 21)}H${dgR(b.x0)}Z" fill="${th.group}" stroke="${th.muted}" stroke-width="1"/>`
+      + dgText(b.x0 + tab / 2 - 3, b.y0 + 10.5, [b.type], th.text, { size: 12, weight: 700 })
+      + (b.label ? dgText(b.x0 + tab + 10, b.y0 + 10.5, [`[${b.label}]`], th.muted, { size: 12, anchor: 'start' }) : '')
+      + b.mids.map(md => `<path d="M${dgR(b.x0)} ${dgR(md.y)}H${dgR(b.x1)}" stroke="${th.muted}" stroke-dasharray="5 4"/>` + (md.label ? dgText((b.x0 + b.x1) / 2, md.y + 12, [`[${md.label}]`], th.muted, { size: 12 }) : '')).join('') + '</g>';
+  });
+  parts.forEach((p, i) => {
+    lines += `<path d="M${dgR(X[i])} ${PH}V${dgR(yEnd)}" stroke="${th.muted}" stroke-width="1" stroke-dasharray="4 4"/>`;
+    [0, yEnd].forEach(y0 => {
+      if (p.kind === 'actor'){
+        const cx = X[i], t = y0 + 2;
+        heads += `<g class="dg-part" fill="none" stroke="${th.stroke}" stroke-width="1.6"><circle cx="${dgR(cx)}" cy="${dgR(t + 6)}" r="6" fill="${th.node}"/><path d="M${dgR(cx)} ${dgR(t + 12)}V${dgR(t + 22)}M${dgR(cx - 9)} ${dgR(t + 15)}H${dgR(cx + 9)}M${dgR(cx)} ${dgR(t + 22)}L${dgR(cx - 7)} ${dgR(t + 30)}M${dgR(cx)} ${dgR(t + 22)}L${dgR(cx + 7)} ${dgR(t + 30)}"/></g>` + dgText(cx, t + 39, p.label, th.text, { size: 13, weight: 500 });
+      } else heads += `<g class="dg-part"><rect x="${dgR(X[i] - PW[i] / 2)}" y="${dgR(y0)}" width="${dgR(PW[i])}" height="${PH}" rx="4" fill="${th.node}" stroke="${th.stroke}" stroke-width="1.4"/>${dgText(X[i], y0 + PH / 2, p.label, th.text, { size: 14, weight: 500 })}</g>`;
+    });
+  });
+  const actSvg = acts.map(a => `<rect x="${dgR(X[a.p.i] + a.lvl * 5 - 5)}" y="${dgR(a.y0)}" width="10" height="${dgR(Math.max(4, a.y1 - a.y0))}" fill="${th.act}" stroke="${th.stroke}" stroke-width="1"/>`).join('');
+  const w = maxX - minX, h = yEnd + PH + 4;
+  return { w, h, title, body: `<g transform="translate(${dgR(-minX)},0)">${bg}${lines}${actSvg}${frames}${fg}${heads}</g>`, defs: dgMarkers(th.line, th.bg) };
+}
+
+/* ── Gantt ─────────────────────────────────────────────────── */
+function dgGantt(head, body, th){
+  let title = '', fmt = 'YYYY-MM-DD', axis = '', excl = false, sec = '';
+  const tasks = [], ids = new Map(), last = body.length ? body[body.length - 1].n : 1;
+  for (const { s, n } of body){
+    let m;
+    if ((m = /^title\s+(.+)$/.exec(s))){ title = m[1]; continue; }
+    if ((m = /^dateFormat\s+(.+)$/.exec(s))){ fmt = m[1].trim(); continue; }
+    if ((m = /^axisFormat\s+(.+)$/.exec(s))){ axis = m[1].trim(); continue; }
+    if ((m = /^excludes\s+(.+)$/.exec(s))){ excl = /weekends/i.test(m[1]); continue; }
+    if (/^(todayMarker|tickInterval|includes|weekday|weekend|inclusiveEndDates|topAxis|displayMode|accTitle|accDescr|click)\b/.test(s)) continue;
+    if ((m = /^section\s+(.+)$/.exec(s))){ sec = m[1]; continue; }
+    if ((m = /^([^:]+?)\s*:\s*(.*)$/.exec(s))){
+      const meta = m[2].split(',').map(x => x.trim()).filter(Boolean), tags = new Set();
+      while (meta.length && /^(done|active|crit|milestone)$/.test(meta[0])) tags.add(meta.shift());
+      let id = null, a = null, b = null;
+      if (meta.length >= 3) [id, a, b] = meta; else if (meta.length === 2) [a, b] = meta; else if (meta.length === 1) b = meta[0];
+      else throw new DgError(n, `Task “${m[1]}” needs a start and an end or a duration, like 2026-01-05, 3d`);
+      const t = { name: m[1], sec, tags, id, a, b, n, i: tasks.length }; tasks.push(t); if (id) ids.set(id, t); continue;
+    }
+    throw new DgError(n, `Can't read “${s}” — expected section …, or Task name : start, duration`);
+  }
+  if (!tasks.length) throw new DgError(last, 'Add a task, like:  Design : 2026-01-05, 3d');
+  const toks = [], re = new RegExp('^' + fmt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/YYYY|YY|MM|M|DD|D|HH|H|mm|ss/g, t => { toks.push(t); return t === 'YYYY' ? '(\\d{4})' : '(\\d{1,2})'; }) + '$');
+  const pd = s => { const m = re.exec(s.trim()); if (!m) return null; const f = { YYYY: 1970, MM: 1, DD: 1, HH: 0, mm: 0, ss: 0 }; toks.forEach((t, i) => { const v = +m[i + 1]; f[{ M: 'MM', D: 'DD', H: 'HH', YY: 'YYYY' }[t] || t] = t === 'YY' ? 2000 + v : v; }); return Date.UTC(f.YYYY, f.MM - 1, f.DD, f.HH, f.mm, f.ss); };
+  const DAY = 864e5, weekend = t => { const d = new Date(t).getUTCDay(); return d === 0 || d === 6; };
+  const skip = t => { if (!excl) return t; while (weekend(t)) t = Math.floor(t / DAY) * DAY + DAY; return t; };
+  const addDur = (t, s) => {
+    const m = /^(\d+(?:\.\d+)?)\s*(ms|s|m|h|d|w)$/.exec(s); if (!m) return null;
+    const u = { ms: 1, s: 1e3, m: 6e4, h: 36e5, d: DAY, w: 7 * DAY }[m[2]]; if (!excl || u < DAY) return t + +m[1] * u;
+    let left = +m[1] * u / DAY; t = skip(t); while (left > 0){ const st = Math.min(1, left); t += st * DAY; left -= st; if (left > 0) t = skip(t); } return t;
+  };
+  const done = new Map(), busy = new Set();
+  const resolve = t => {
+    if (done.has(t)) return done.get(t);
+    if (busy.has(t)) throw new DgError(t.n, `Task “${t.name}” ends up depending on itself`);
+    busy.add(t); let start, end;
+    const dep = d => { const o = ids.get(d); if (!o) throw new DgError(t.n, `There's no task with the id “${d}”`); return resolve(o); };
+    if (t.a === null){ const prev = tasks[t.i - 1]; if (!prev) throw new DgError(t.n, 'The first task needs a start date'); start = resolve(prev).end; }
+    else if (/^after\s+/.test(t.a)) start = Math.max(...t.a.replace(/^after\s+/, '').split(/\s+/).map(d => dep(d).end));
+    else if ((start = pd(t.a)) === null) throw new DgError(t.n, `Can't read the start “${t.a}” — expected a date like ${fmt}, or after <id>`);
+    start = skip(start);
+    if (/^until\s+/.test(t.b)) end = Math.min(...t.b.replace(/^until\s+/, '').split(/\s+/).map(d => dep(d).start));
+    else if ((end = addDur(start, t.b)) === null && (end = pd(t.b)) === null) throw new DgError(t.n, `Can't read the end “${t.b}” — expected a duration like 3d or a date like ${fmt}`);
+    const r = { start, end: Math.max(end, start) }; busy.delete(t); done.set(t, r); return r;
+  };
+  tasks.forEach(t => Object.assign(t, resolve(t)));
+  const t0 = Math.min(...tasks.map(t => t.start)), t1 = Math.max(t0 + DAY, ...tasks.map(t => t.end)), span = t1 - t0;
+  const secs = []; tasks.forEach(t => { let s = secs[secs.length - 1]; if (!s || s.name !== t.sec){ s = { name: t.sec, tasks: [] }; secs.push(s); } s.tasks.push(t); });
+  const LW = Math.max(0, ...secs.map(s => s.name ? dgW(s.name, 13, 600) + 24 : 0)), CW = 760, RH = 30, AX = 30, px = CW / span;
+  const X = t => LW + (t - t0) * px;
+  const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'], WD = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const strf = (t, f) => { const d = new Date(t), p = v => String(v).padStart(2, '0'); return f.replace(/%([YymdebBaAHMS%])/g, (_, k) => ({ Y: d.getUTCFullYear(), y: p(d.getUTCFullYear() % 100), m: p(d.getUTCMonth() + 1), d: p(d.getUTCDate()), e: d.getUTCDate(), b: MON[d.getUTCMonth()], B: MON[d.getUTCMonth()], a: WD[d.getUTCDay()], A: WD[d.getUTCDay()], H: p(d.getUTCHours()), M: p(d.getUTCMinutes()), S: p(d.getUTCSeconds()), '%': '%' })[k]); };
+  const steps = [[36e5, 'h'], [3 * 36e5, 'h'], [6 * 36e5, 'h'], [12 * 36e5, 'h'], [DAY, 'd'], [2 * DAY, 'd'], [7 * DAY, 'w'], [14 * DAY, 'w'], [30 * DAY, 'M', 1], [91 * DAY, 'M', 3], [365 * DAY, 'M', 12]];
+  const [step, unit, months] = steps.find(([s]) => span / s <= 12) || steps[steps.length - 1];
+  const ticks = [];
+  if (unit === 'M'){ const d = new Date(t0); let y = d.getUTCFullYear(), m = d.getUTCMonth(); if (Date.UTC(y, m, 1) < t0) m++; for (let t; (t = Date.UTC(y, m, 1)) <= t1; m += months) ticks.push(t); }
+  else { let t = Math.ceil(t0 / step) * step; if (unit === 'w'){ t = Math.ceil(t0 / DAY) * DAY; while (new Date(t).getUTCDay() !== 1) t += DAY; } for (; t <= t1; t += step) ticks.push(t); }
+  const fmtTick = t => axis ? strf(t, axis) : unit === 'h' ? strf(t, '%H:%M') : unit === 'M' ? strf(t, months === 12 ? '%Y' : '%b %Y') : strf(t, '%b %e');
+  let s = '', y = AX, maxX = LW + CW;
+  secs.forEach((sc, k) => {
+    const h = sc.tasks.length * RH;
+    s += `<rect x="0" y="${y}" width="${dgR(LW + CW)}" height="${h}" fill="${k % 2 ? th.bg : th.group}"/>`;
+    if (sc.name) s += dgText(10, y + h / 2, [sc.name], th.text, { size: 13, weight: 600, anchor: 'start' });
+    sc.tasks.forEach((t, i) => t.row = y + i * RH);
+    y += h;
+  });
+  ticks.forEach(t => { s += `<path d="M${dgR(X(t))} ${AX - 4}V${y}" stroke="${th.groupStroke}" stroke-width="1"/>` + dgText(X(t), AX - 14, [fmtTick(t)], th.muted, { size: 12 }); });
+  const now = Date.now(); if (now >= t0 && now <= t1) s += `<path d="M${dgR(X(now))} ${AX - 4}V${y}" stroke="#e5484d" stroke-width="1.5"/>`;
+  tasks.forEach(t => {
+    const crit = t.tags.has('crit'), isDone = t.tags.has('done'), act = t.tags.has('active'), ry = t.row + RH / 2, iso = new Date(t.start).toISOString().slice(0, 10), isoE = new Date(t.end).toISOString().slice(0, 10);
+    const fill = crit ? (isDone ? '#f3b0b2' : act ? '#fbd5d6' : '#e5484d') : isDone ? th.groupStroke : act ? th.act : th.stroke;
+    const stroke = crit ? '#c62f35' : act ? th.stroke : fill, ink = /^#/.test(fill) ? dgInk(fill) : th.text, tw = dgW(t.name, 12);
+    if (t.tags.has('milestone')){
+      const x = X(t.start); s += `<path class="dg-task" data-start="${iso}" data-end="${isoE}" d="M${dgR(x)} ${dgR(ry - 9)}L${dgR(x + 9)} ${dgR(ry)}L${dgR(x)} ${dgR(ry + 9)}L${dgR(x - 9)} ${dgR(ry)}Z" fill="${crit ? '#e5484d' : th.text}"/>` + dgText(x + 14, ry, [t.name], th.text, { size: 12, anchor: 'start' });
+      maxX = Math.max(maxX, x + 20 + tw); return;
+    }
+    const x = X(t.start), w = Math.max(3, (t.end - t.start) * px);
+    s += `<rect class="dg-task" data-start="${iso}" data-end="${isoE}" x="${dgR(x)}" y="${dgR(t.row + 5)}" width="${dgR(w)}" height="${RH - 10}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1.2"/>`;
+    if (tw + 14 <= w) s += dgText(x + w / 2, ry, [t.name], ink, { size: 12 });
+    else if (x + w + 8 + tw <= LW + CW + 160) { s += dgText(x + w + 6, ry, [t.name], th.text, { size: 12, anchor: 'start' }); maxX = Math.max(maxX, x + w + 10 + tw); }
+    else s += dgText(x - 6, ry, [t.name], th.text, { size: 12, anchor: 'end' });
+  });
+  return { w: maxX, h: y + 4, title, body: s };
+}
+
+/* ── pie ───────────────────────────────────────────────────── */
+function dgPie(head, body, th){
+  let title = (/\btitle\s+(.+)$/.exec(head) || [])[1] || '', show = /\bshowData\b/.test(head); const sl = [];
+  for (const { s, n } of body){
+    let m;
+    if ((m = /^title\s+(.+)$/.exec(s))){ title = m[1]; continue; }
+    if (s === 'showData'){ show = true; continue; }
+    if ((m = /^"([^"]+)"\s*:\s*(-?[\d.]+)$/.exec(s))){ if (!(+m[2] >= 0)) throw new DgError(n, 'Slice values must be zero or more'); sl.push({ label: m[1], v: +m[2] }); continue; }
+    throw new DgError(n, `Can't read “${s}” — expected "Label" : 42`);
+  }
+  const tot = sl.reduce((a, x) => a + x.v, 0);
+  if (!sl.length || !(tot > 0)) throw new DgError(body.length ? body[body.length - 1].n : 1, 'Add at least one slice above zero, like:  "Dogs" : 42');
+  const r = 140, cx = 150, cy = 150, pt = a => `${dgR(cx + Math.cos(a) * r)} ${dgR(cy + Math.sin(a) * r)}`; let a = -Math.PI / 2, s = '', lg = '';
+  sl.forEach((x, i) => {
+    const f = x.v / tot, a2 = a + f * Math.PI * 2, col = th.pal[i % th.pal.length];
+    if (f >= .9999) s += `<circle class="dg-slice" cx="${cx}" cy="${cy}" r="${r}" fill="${col}"/>`;
+    else if (f > 0) s += `<path class="dg-slice" d="M${cx} ${cy}L${pt(a)}A${r} ${r} 0 ${f > .5 ? 1 : 0} 1 ${pt(a2)}Z" fill="${col}" stroke="${th.bg}" stroke-width="2"/>`;
+    if (f >= .04){ const m = (a + a2) / 2; s += dgText(cx + Math.cos(m) * r * .64, cy + Math.sin(m) * r * .64, [`${Math.round(f * 1000) / 10}%`], dgInk(col), { size: 13, weight: 600 }); }
+    const ly = 34 + i * 26;
+    lg += `<rect x="330" y="${ly - 8}" width="16" height="16" rx="3" fill="${col}"/>` + dgText(354, ly, [x.label + (show ? `  ${x.v}` : '')], th.text, { size: 14, anchor: 'start' });
+    a = a2;
+  });
+  const lw = Math.max(...sl.map(x => dgW(x.label + (show ? `  ${x.v}` : ''), 14)));
+  return { w: 354 + lw + 8, h: Math.max(300, 34 + sl.length * 26), title, body: s + lg };
+}
+
+/* ── mind map ──────────────────────────────────────────────── */
+function dgMind(head, body, th){
+  const items = body.filter(l => !/^(::icon\(|:::)/.test(l.s)).map(l => ({ ind: l.t.match(/^\s*/)[0].replace(/\t/g, '    ').length, s: l.s, n: l.n }));
+  if (!items.length) throw new DgError(1, 'Add a root and some indented branches under “mindmap”');
+  const parse = s => {
+    const m = /^([\w-]*)\s*(\(\(|\)\)|\{\{|\(|\)|\[)(.*?)(\)\)|\(\(|\}\}|\)|\(|\])$/.exec(s);
+    const shape = m ? { '((': 'circle', '))': 'bang', '{{': 'hex', '(': 'round', ')': 'cloud', '[': 'square' }[m[2]] : 'plain';
+    return { text: (m ? m[3] : s).trim().replace(/^"(.*)"$/, '$1').replace(/^`(.*)`$/, '$1'), shape, kids: [] };
+  };
+  const root = Object.assign(parse(items[0].s), { ind: items[0].ind, depth: 0 }), stack = [root];
+  for (const it of items.slice(1)){
+    while (stack.length > 1 && stack[stack.length - 1].ind >= it.ind) stack.pop();
+    if (it.ind <= root.ind) throw new DgError(it.n, 'A mind map has one root — indent this line under it');
+    const nd = Object.assign(parse(it.s), { ind: it.ind, depth: stack[stack.length - 1].depth + 1 }); stack[stack.length - 1].kids.push(nd); stack.push(nd);
+  }
+  const size = nd => { const fs = nd.depth ? 14 : 16, b = dgBox(nd.text, fs, nd.depth < 2 ? 600 : 400); nd.fs = fs; nd.ls = b.ls; nd.w = b.w + (nd.depth ? 26 : 36); nd.h = b.h + (nd.depth ? 14 : 22); if (nd.shape === 'circle'){ nd.w = nd.h = Math.max(nd.w, nd.h); } nd.kids.forEach(size); };
+  size(root);
+  const VG = 12, HG = 46, hOf = nd => nd.sh = Math.max(nd.h, nd.kids.reduce((a, k) => a + hOf(k), 0) + VG * Math.max(0, nd.kids.length - 1));
+  root.kids.forEach(hOf);
+  const leaves = nd => nd.kids.length ? nd.kids.reduce((a, k) => a + leaves(k), 0) : 1, total = root.kids.reduce((a, k) => a + leaves(k), 0);
+  const right = [], left = []; let acc = 0;
+  root.kids.forEach((k, i) => { (acc < total / 2 || i === 0 ? right : left).push(k); acc += leaves(k); k.branch = i; });
+  const place = (nd, x, top, side) => {
+    nd.x = x; nd.y = top + nd.sh / 2; let t = top + (nd.sh - (nd.kids.reduce((a, k) => a + k.sh, 0) + VG * Math.max(0, nd.kids.length - 1))) / 2;
+    nd.kids.forEach(k => { k.branch = nd.branch; place(k, x + side * (nd.w / 2 + HG + k.w / 2), t, side); t += k.sh + VG; });
+  };
+  root.x = 0; root.y = 0;
+  [[right, 1], [left, -1]].forEach(([list, side]) => { const H = list.reduce((a, k) => a + k.sh, 0) + VG * Math.max(0, list.length - 1); let t = -H / 2; list.forEach(k => { place(k, side * (root.w / 2 + HG + k.w / 2), t, side); t += k.sh + VG; }); });
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, edges = '', nodes = '';
+  const walk = nd => {
+    minX = Math.min(minX, nd.x - nd.w / 2); maxX = Math.max(maxX, nd.x + nd.w / 2); minY = Math.min(minY, nd.y - nd.h / 2); maxY = Math.max(maxY, nd.y + nd.h / 2);
+    const col = nd.depth ? th.pal[nd.branch % th.pal.length] : th.stroke, x = nd.x - nd.w / 2, y = nd.y - nd.h / 2;
+    nd.kids.forEach(k => { const sd = Math.sign(k.x - nd.x), x1 = nd.x + sd * nd.w / 2, x2 = k.x - sd * k.w / 2, mx = (x1 + x2) / 2; edges += `<path d="M${dgR(x1)} ${dgR(nd.y)}C${dgR(mx)} ${dgR(nd.y)} ${dgR(mx)} ${dgR(k.y)} ${dgR(x2)} ${dgR(k.y)}" fill="none" stroke="${th.pal[k.branch % th.pal.length]}" stroke-width="${Math.max(1.5, 4 - nd.depth)}"/>`; walk(k); });
+    const fill = nd.depth === 0 ? col : nd.depth === 1 ? col : th.bg, ink = nd.depth < 2 ? dgInk(col) : th.text, a = `fill="${fill}" stroke="${col}" stroke-width="${nd.depth < 2 ? 0 : 1.6}"`;
+    const shp = nd.shape === 'circle' ? `<circle cx="${dgR(nd.x)}" cy="${dgR(nd.y)}" r="${dgR(nd.w / 2)}" ${a}/>` : nd.shape === 'hex' ? dgShape('hex', nd.x, nd.y, nd.w, nd.h, a)
+      : `<rect x="${dgR(x)}" y="${dgR(y)}" width="${dgR(nd.w)}" height="${dgR(nd.h)}" rx="${nd.shape === 'square' ? 2 : nd.shape === 'plain' ? 6 : dgR(nd.h / 2)}" ${a}/>`;
+    nodes += `<g class="dg-mind">${shp}${dgText(nd.x, nd.y, nd.ls, ink, { size: nd.fs, weight: nd.depth < 2 ? 600 : 0 })}</g>`;
+  };
+  walk(root);
+  return { w: maxX - minX, h: maxY - minY, body: `<g transform="translate(${dgR(-minX)},${dgR(-minY)})">${edges}${nodes}</g>` };
+}
+
+/* ── entry point ───────────────────────────────────────────── */
+const DG_TYPES = { flowchart:'flow', graph:'flow', sequenceDiagram:'seq', classDiagram:'class', 'classDiagram-v2':'class', stateDiagram:'state', 'stateDiagram-v2':'state', erDiagram:'er', gantt:'gantt', pie:'pie', mindmap:'mind' };
+const DG_TYPE_NAMES = { flow:'Flowchart', seq:'Sequence diagram', class:'Class diagram', state:'State diagram', er:'Entity-relationship diagram', gantt:'Gantt chart', pie:'Pie chart', mind:'Mind map' };
+function dgRender(src, themeName = 'default'){
+  const th = DG_THEMES[themeName] || DG_THEMES.default;
+  let L = String(src).replace(/\r/g, '').split('\n').map((t, i) => ({ t: t.replace(/%%.*$/, '').trimEnd(), n: i + 1 })).filter(l => l.t.trim()), title = '';
+  if (L[0] && L[0].t.trim() === '---'){
+    const e = L.findIndex((l, i) => i && l.t.trim() === '---');
+    if (e > 0){ L.slice(1, e).forEach(l => { const m = /^\s*title:\s*(.+)$/.exec(l.t); if (m) title = m[1].trim().replace(/^["'](.*)["']$/, '$1'); }); L = L.slice(e + 1); }
+  }
+  if (!L.length) throw new DgError(1, 'Start with a diagram type, such as flowchart TD or sequenceDiagram');
+  const head = L[0].t.trim(), kw = head.split(/\s+/)[0], type = DG_TYPES[kw];
+  if (!type) throw new DgError(L[0].n, `Unknown diagram type “${kw}” — try flowchart, sequenceDiagram, classDiagram, stateDiagram-v2, erDiagram, gantt, pie or mindmap`);
+  const body = L.slice(1).map(l => ({ t: l.t, s: l.t.trim(), n: l.n }));
+  const r = { flow: dgFlow, seq: dgSeq, class: dgClass, state: dgState, er: dgEr, gantt: dgGantt, pie: dgPie, mind: dgMind }[type](head, body, th);
+  const t = r.title || title, pad = 18, tH = t ? 36 : 0, w = Math.ceil(Math.max(r.w, t ? dgW(t, 18, 600) : 0) + pad * 2), h = Math.ceil(r.h + pad * 2 + tH);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="${DG_FONT}" role="img" aria-label="${esc(DG_TYPE_NAMES[type] + (t ? ': ' + t : ''))}"><defs>${r.defs || ''}</defs><rect width="${w}" height="${h}" fill="${th.bg}"/>`
+    + (t ? dgText(w / 2, pad + 12, [t], th.text, { size: 18, weight: 600 }) : '')
+    + `<g transform="translate(${dgR((w - r.w) / 2)},${pad + tH})">${r.body}</g></svg>`;
+  return { type, svg };
+}
+
+const DG_EXAMPLES = {
+  flowchart: `flowchart TD
+    A([Start]) --> B{Is it working?}
+    B -->|Yes| C[Ship it]
+    B -->|No| D[Read the logs]
+    D --> E[(Database)]
+    D -.-> F[[Debugger]]
+    E --> G[Fix the bug]
+    F --> G
+    G --> B
+    C --> H((Done))
+    subgraph Debugging
+      D
+      E
+      F
+      G
+    end
+    classDef good fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
+    class C,H good`,
+  sequence: `sequenceDiagram
+    autonumber
+    actor U as User
+    participant W as Web app
+    participant A as API
+    participant DB as Database
+    U->>W: Click “Sign in”
+    W->>+A: POST /login
+    A->>+DB: Find user by email
+    DB-->>-A: User row
+    alt Password matches
+        A-->>W: 200 OK + session cookie
+        W-->>U: Show dashboard
+    else Wrong password
+        A-->>W: 401 Unauthorized
+        W-->>U: Show an error
+    end
+    deactivate A
+    Note over W,A: Sessions expire after 30 minutes
+    loop Every 5 minutes
+        W->>A: Refresh token
+    end`,
+  class: `classDiagram
+    class Animal {
+        <<abstract>>
+        +String name
+        +int age
+        +makeSound()* void
+        +move(int distance) void
+    }
+    class Duck {
+        +String beakColor
+        +swim() void
+    }
+    class Fish {
+        -int sizeInFeet
+        -canEat() bool
+    }
+    class Zoo {
+        +List~Animal~ animals
+        +add(Animal a) void
+    }
+    Animal <|-- Duck
+    Animal <|-- Fish
+    Zoo "1" o-- "*" Animal : houses
+    note for Duck "can fly and swim"`,
+  state: `stateDiagram-v2
+    [*] --> Draft
+    Draft --> Review : submit
+    Review --> Draft : request changes
+    Review --> Approved : approve
+    state Approved {
+        [*] --> Scheduled
+        Scheduled --> Published : publish date
+        Published --> [*]
+    }
+    Approved --> Archived : archive
+    Archived --> [*]`,
+  er: `erDiagram
+    CUSTOMER ||--o{ ORDER : places
+    ORDER ||--|{ LINE_ITEM : contains
+    PRODUCT ||--o{ LINE_ITEM : "appears in"
+    CUSTOMER {
+        int id PK
+        string name
+        string email UK
+    }
+    ORDER {
+        int id PK
+        int customer_id FK
+        date created_at
+    }
+    LINE_ITEM {
+        int order_id FK
+        int product_id FK
+        int quantity
+    }
+    PRODUCT {
+        int id PK
+        string title
+        decimal price
+    }`,
+  gantt: `gantt
+    title Website relaunch
+    dateFormat YYYY-MM-DD
+    excludes weekends
+    section Design
+    Research          :done,    r1, 2026-01-05, 5d
+    Wireframes        :done,    w1, after r1, 4d
+    Visual design     :active,  v1, after w1, 6d
+    section Build
+    Frontend          :         f1, after v1, 10d
+    Backend API       :crit,    b1, after w1, 12d
+    section Launch
+    QA and fixes      :crit,    q1, after f1, 5d
+    Go live           :milestone, after q1, 0d`,
+  pie: `pie showData
+    title Where the week goes
+    "Meetings" : 12
+    "Coding" : 18
+    "Code review" : 6
+    "Email and chat" : 7
+    "Coffee" : 3`,
+  mindmap: `mindmap
+  root((powertoy))
+    Developer
+      JSON
+      Regex
+      Diff
+    Images
+      Paint
+      Crop
+      EXIF
+    Documents
+      PDF merge
+      Sign a PDF
+    Everyday
+      Units
+      Time zones
+      Tip split`,
+};
+const DG_EXNAMES = { flowchart:'Flowchart', sequence:'Sequence diagram', class:'Class diagram', state:'State diagram', er:'ER diagram', gantt:'Gantt chart', pie:'Pie chart', mindmap:'Mind map' };
+tool({
+  id:'diagram', name:'Diagrams (Mermaid)', group:'Code',
+  blurb:'Type a flowchart, sequence diagram, class, state or ER diagram, Gantt chart, pie chart or mind map in Mermaid syntax and watch it draw as you type. Download SVG or PNG. Drawn right here, offline — no library download, nothing sent anywhere.',
+  html: `
+    <div class="row"><select id="dg-ex" style="width:auto" aria-label="Load an example"><option value="">Load an example…</option>${Object.keys(DG_EXAMPLES).map(k => `<option value="${k}">${DG_EXNAMES[k]}</option>`).join('')}</select>
+      <select id="dg-th" style="width:auto" aria-label="Theme">${Object.keys(DG_THEMES).map(k => `<option value="${k}">${k[0].toUpperCase() + k.slice(1)} theme</option>`).join('')}</select>
+      <label class="check"><input type="checkbox" id="dg-fit" checked> fit to width</label><span class="hint" id="dg-type"></span></div>
+    <textarea id="dg-src" spellcheck="false" aria-label="Diagram source" style="min-height:260px;font-family:var(--mono);font-size:.82rem">${esc(DG_EXAMPLES.flowchart)}</textarea>
+    <div class="err" id="dg-err" role="status"></div>
+    <div class="pv dgpv fit" id="dg-pv"></div>
+    <div class="row"><button class="act" id="dg-svg">Download SVG</button><button class="ghost" id="dg-png">Download PNG</button><select id="dg-scale" style="width:auto" aria-label="PNG scale"><option value="1">1×</option><option value="2" selected>2×</option><option value="3">3×</option></select><button class="ghost" id="dg-copy">Copy SVG</button></div>
+    <p class="note">Understands the common parts of Mermaid: <b>flowchart</b>/<b>graph</b> (TD, LR, BT, RL; node shapes; --&gt;, ---, -.-&gt;, ==&gt;, labels, &amp;, subgraphs, classDef/class/style), <b>sequenceDiagram</b> (participant, actor, all arrow types, +/- activation, notes, loop/alt/opt/par/critical/break/rect, autonumber), <b>classDiagram</b>, <b>stateDiagram-v2</b> (composite states, fork/join/choice, notes), <b>erDiagram</b>, <b>gantt</b> (after/until, durations, excludes weekends, done/active/crit/milestone), <b>pie</b> and <b>mindmap</b>.</p>`,
+  wire(){
+    let svg = '';
+    const pv = $('#dg-pv');
+    const render = () => {
+      try {
+        const r = dgRender($('#dg-src').value, $('#dg-th').value);
+        svg = r.svg; pv.innerHTML = svg; pv.classList.remove('stale'); $('#dg-err').textContent = ''; $('#dg-type').textContent = DG_TYPE_NAMES[r.type];
+      } catch (e){
+        if (!(e instanceof DgError)) console.warn(e);
+        $('#dg-err').textContent = e instanceof DgError ? `Line ${e.line}: ${e.message}` : `Couldn't draw this: ${e.message}`; pv.classList.add('stale');
+      }
+    };
+    const later = debounced(render, 160);
+    $('#dg-src').addEventListener('input', later);
+    $('#dg-th').addEventListener('change', render);
+    $('#dg-fit').addEventListener('change', () => pv.classList.toggle('fit', $('#dg-fit').checked));
+    $('#dg-ex').addEventListener('change', () => {
+      const k = $('#dg-ex').value; if (!k) return; const ta = $('#dg-src'); ta.value = DG_EXAMPLES[k];
+      ta.dispatchEvent(new Event('input', { bubbles: true })); $('#dg-ex').value = ''; render();
+    });
+    $('#dg-svg').addEventListener('click', () => { if (svg) saveBlob(new Blob([svg], { type: 'image/svg+xml' }), 'diagram.svg'); });
+    $('#dg-png').addEventListener('click', () => {
+      if (!svg) return; const k = +$('#dg-scale').value, img = new Image(), url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+      img.onload = () => { const c = document.createElement('canvas'); c.width = img.width * k; c.height = img.height * k; const x = c.getContext('2d'); x.scale(k, k); x.drawImage(img, 0, 0); URL.revokeObjectURL(url); saveCanvas(c, 'png', 'diagram'); };
+      img.src = url;
+    });
+    $('#dg-copy').addEventListener('click', async () => {
+      const b = $('#dg-copy'); try { await navigator.clipboard.writeText(svg); b.textContent = 'Copied ✓'; } catch { b.textContent = 'Copy not allowed here'; }
+      setTimeout(() => b.textContent = 'Copy SVG', 1500);
+    });
+    if (!$('#dg-src').value.trim()) $('#dg-src').value = DG_EXAMPLES.flowchart;
+    render();
   }
 });
 
