@@ -963,6 +963,57 @@ t('paint: shapes, fill, picker, text, undo/redo and new canvas', async () => {
   $('#pnt-size').value = '1080x1080'; $('#pnt-new').click(); eq(cv.width, 1080); eq(cv.height, 1080); eq(px(400, 400), '255,255,255');
   $('#pnt-undo').click(); eq(cv.width, 800);
 });
+t('diagrams: every example renders well-formed SVG of the right type', async () => {
+  const r = await W().eval(`JSON.stringify(Object.keys(DG_EXAMPLES).map(k => { const r = dgRender(DG_EXAMPLES[k]); const d = new DOMParser().parseFromString(r.svg, 'image/svg+xml'); return [k, r.type, !d.querySelector('parsererror'), d.querySelectorAll('.dg-node').length, d.querySelectorAll('.dg-edge').length, d.querySelectorAll('.dg-msg').length, d.querySelectorAll('.dg-task').length, d.querySelectorAll('.dg-slice').length, d.querySelectorAll('.dg-mind').length]; }))`);
+  eq(r, JSON.stringify([['flowchart','flow',true,8,9,0,0,0,0], ['sequence','seq',true,0,0,9,0,0,0], ['class','class',true,5,4,0,0,0,0], ['state','state',true,9,9,0,0,0,0],
+    ['er','er',true,4,3,0,0,0,0], ['gantt','gantt',true,0,0,0,7,0,0], ['pie','pie',true,0,0,0,0,5,0], ['mindmap','mind',true,0,0,0,0,0,16]]));
+});
+t('diagrams: flowchart syntax — shapes, link kinds, labels, chains, & and subgraph edges', async () => {
+  const r = await W().eval(`(() => { const g = dgFlowParse('flowchart LR', ['A((Hi)) & B{"Q?"} -->|yes| C[(DB)] --- D>flag]', 'C -. maybe .-> E[/in/]', 'E ==> F{{hex}}', 'F <--> G[\\\\out/]', 'G --o H & I', 'I --x J', 'subgraph S [Group]', '  K', 'end', 'J ---> S'].map((s, i) => ({ s, t: s, n: i + 2 })));
+    return JSON.stringify({ dir: g.dir, shapes: [...g.nodes.values()].map(v => v.id + ':' + v.shape).join(' '), edges: g.edges.map(e => [e.from, e.to, e.label || '', e.line, e.ms || '', e.me || '', e.minlen].join(',')) }); })()`);
+  const o = JSON.parse(r);
+  eq(o.dir, 'LR'); eq(o.shapes, 'A:circle B:diamond C:cyl D:flag E:para F:hex G:trapAlt H:rect I:rect J:rect K:rect');
+  eq(o.edges.join(' | '), 'A,C,yes,solid,,dgm-arrow,1 | B,C,yes,solid,,dgm-arrow,1 | C,D,,solid,,,1 | C,E,maybe,dotted,,dgm-arrow,1 | E,F,,thick,,dgm-arrow,1 | F,G,,solid,dgm-arrow,dgm-arrow,1 | G,H,,solid,,dgm-circle,1 | G,I,,solid,,dgm-circle,1 | I,J,,solid,,dgm-cross,1 | J,K,,solid,,dgm-arrow,2');
+});
+t('diagrams: layout keeps nodes apart and flows downwards', async () => {
+  const r = await W().eval(`(() => { const ns = 'abcdefgh'.split('').map(id => ({ id, w: 80, h: 40 })), es = [['a','b'],['a','c'],['b','d'],['c','d'],['d','e'],['a','e'],['e','f'],['f','g'],['g','h'],['h','e']].map(([from, to]) => ({ from, to }));
+    const L = dgLayout(ns, es, 'TB'); let overlap = 0, down = 0;
+    for (const a of ns) for (const b of ns) if (a !== b){ const p = L.pos.get(a.id), q = L.pos.get(b.id); if (Math.abs(p.x - q.x) < 80 && Math.abs(p.y - q.y) < 40) overlap++; }
+    es.slice(0, 9).forEach(e => { if (L.pos.get(e.to).y > L.pos.get(e.from).y) down++; });
+    const LR = dgLayout(ns, es, 'LR'); return [overlap, down, L.paths.every(p => p.pts.length >= 3), LR.pos.get('e').x > LR.pos.get('a').x]; })()`);
+  eq(JSON.stringify(r), JSON.stringify([0, 9, true, true]));
+});
+t('diagrams: gantt resolves after/until, durations and skipped weekends', async () => {
+  const r = await W().eval(`(() => { const d = new DOMParser().parseFromString(dgRender(DG_EXAMPLES.gantt).svg, 'image/svg+xml'); return [...d.querySelectorAll('.dg-task')].map(x => x.getAttribute('data-start') + '>' + x.getAttribute('data-end')).join(' '); })()`);
+  eq(r, '2026-01-05>2026-01-10 2026-01-12>2026-01-16 2026-01-16>2026-01-24 2026-01-26>2026-02-07 2026-01-16>2026-02-03 2026-02-09>2026-02-14 2026-02-16>2026-02-16');
+  const r2 = await W().eval(`(() => { const d = new DOMParser().parseFromString(dgRender('gantt\\ndateFormat DD.MM.YYYY\\nA :a, 01.03.2026, 2d\\nB :until a\\nC :b2, after a, 12h').svg, 'image/svg+xml'); return [...d.querySelectorAll('.dg-task')].map(x => x.getAttribute('data-start')).join(' '); })()`);
+  eq(r2, '2026-03-01 2026-03-03 2026-03-03');
+});
+t('diagrams: errors name the line, and labels and styles cannot inject markup', async () => {
+  const err = src => W().eval(`(() => { try { dgRender(${JSON.stringify(src)}); return 'no error'; } catch (e) { return e.line + ': ' + e.message; } })()`);
+  inc(await err('flowchart TD\n  A --> B\n  B -->'), '3: ');
+  inc(await err('nonsense\nA'), '1: Unknown diagram type');
+  inc(await err('sequenceDiagram\n  loop x\n  A->>B: hi'), 'missing its “end”');
+  inc(await err('gantt\n  A :after nope, 1d'), 'no task with the id “nope”');
+  inc(await err('flowchart TD\n  subgraph X\n  A'), 'missing its “end”');
+  const svg = await W().eval(`dgRender('flowchart LR\\n  A["<img src=x onerror=alert(1)>"] --> B\\n  style A fill:red" onload="alert(1)\\n  classDef c fill:url(javascript:x)\\n  class B c').svg`);
+  assert(!/<img|onload|onerror=|javascript/.test(svg.replace(/&lt;img src=x onerror=alert\(1\)&gt;/, '')), 'markup escaped');
+  inc(svg, '&lt;img src=x onerror=alert(1)&gt;');
+  const seq = await W().eval(`dgRender('sequenceDiagram\\n  rect rgb(0,0,0)" onload="x\\n  A->>B: <b>hi</b>\\n  end').svg`);
+  assert(!/onload|<b>/.test(seq), 'sequence escaped');
+});
+t('diagrams tool: draws on open, switches example and theme, shows errors in place', async () => {
+  await go('diagram'); await wait(50);
+  assert($('#dg-pv svg'), 'preview drawn'); eq(txt('#dg-type'), 'Flowchart');
+  $('#dg-ex').value = 'sequence'; $('#dg-ex').dispatchEvent(new Event('change')); await wait(30);
+  eq(txt('#dg-type'), 'Sequence diagram'); eq($$('#dg-pv .dg-msg').length, 9); eq($('#dg-ex').value, '');
+  $('#dg-th').value = 'dark'; $('#dg-th').dispatchEvent(new Event('change')); inc($('#dg-pv svg').innerHTML, '#16181d');
+  set('#dg-src', 'flowchart TD\n  A -->'); await wait(250);
+  inc(txt('#dg-err'), 'Line 2'); assert($('#dg-pv').classList.contains('stale'), 'stale'); assert($('#dg-pv svg'), 'last good drawing kept');
+  set('#dg-src', 'pie\n  "A" : 1\n  "B" : 3'); await wait(250); eq(txt('#dg-err'), ''); eq($$('#dg-pv .dg-slice').length, 2);
+  chk('#dg-fit', false); assert(!$('#dg-pv').classList.contains('fit'), 'fit off');
+  $('#dg-th').value = 'default'; $('#dg-th').dispatchEvent(new Event('change')); chk('#dg-fit', true); $('#dg-ex').value = 'flowchart'; $('#dg-ex').dispatchEvent(new Event('change'));
+});
 /* ---------- batch 3: design ---------- */
 t('border radius emits the shortest shorthand', async () => {
   await go('radius'); chk('#br-link', false); chk('#br-ell', false); $('#br-u').value = 'px';
