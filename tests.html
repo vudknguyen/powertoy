@@ -1929,6 +1929,23 @@ t('Shell: tools open as tabs; close, switch with Alt+number, and turn off', asyn
   W().setPref('tabs', false); assert($('#ttabs').hidden, 'tab strip hidden'); W().activate('hex', true); assert(!W().eval('saved').tabs.includes('hex'), 'no new tab while off');
   resetPrefs(); assert(!$('#ttabs').hidden, 'back on');
 });
+t('Shell: the tool list can be hidden and shown again', async () => {
+  const fr = W().frameElement, was = fr.style.width; fr.style.width = '1200px'; await wait(60);
+  resetPrefs(); await go('json'); const root = D().documentElement, aside = () => D().querySelector('.frame > aside');
+  assert(aside().offsetWidth > 100, 'list visible'); eq(txt('#railToggle span'), 'Hide list');
+  $('#railToggle').click(); assert(root.classList.contains('nav-min'), 'collapsed'); eq(aside().offsetWidth, 0); eq(W().eval('PREFS').sidebar, false);
+  eq($('#railToggle').getAttribute('aria-pressed'), 'true'); eq(txt('#railToggle span'), 'Show list');
+  assert(D().querySelector('.work').offsetLeft < 120, 'work area takes the room');
+  $('#rail [data-rail="favorites"]').click(); assert(!root.classList.contains('nav-min'), 'a rail icon brings it back'); inc(txt('#nav .navmode-h'), 'Favorites');
+  $('#rail [data-rail="favorites"]').click(); assert(root.classList.contains('nav-min'), 'the highlighted icon hides it');
+  D().dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyB', key: '∫', altKey: true, bubbles: true })); assert(!root.classList.contains('nav-min'), 'Alt+B toggles');
+  eq(JSON.parse(W().localStorage.getItem('pt-prefs')).sidebar, true);
+  W().activate('settings', true); const sw = $('#tool-settings [data-pref="sidebar"]'); assert(sw && sw.checked, 'settings switch');
+  sw.click(); assert(root.classList.contains('nav-min'), 'switch hides it'); sw.click(); assert(!root.classList.contains('nav-min'), 'and shows it');
+  W().activate('settings', true); $('#rail [data-rail="library"]').click(); assert(!root.classList.contains('nav-min'), 'from a page the icon only switches mode');
+  resetPrefs();
+  fr.style.width = was; await wait(60);
+});
 t('Shell: rail switches the sidebar between library, favorites and recent', async () => {
   resetPrefs(); await go('json');
   $('#rail [data-rail="favorites"]').click(); inc(txt('#nav .navmode-h'), 'Favorites'); assert($('#rail [data-rail="favorites"]').classList.contains('on'), 'rail shows mode');

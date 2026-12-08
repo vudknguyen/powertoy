@@ -954,6 +954,12 @@ button.ghost:hover:not(:disabled){color:var(--accent-2);border-color:var(--accen
 .rail button.on,.bottombar button.on{color:var(--accent-2)}
 .rail button.on{background:var(--tint)}
 .rail .rail-end{margin-top:auto}
+.rail #railToggle[aria-pressed=true] .rt-chev{transform:translateX(-1px) scaleX(-1);transform-origin:14.5px 12px}
+@media (min-width:841px){
+  :root.nav-min .frame{grid-template-columns:64px minmax(0,1fr)}
+  :root.nav-min .frame > aside{display:none}
+  :root.nav-min .work{border-left:0}
+}
 .work{display:flex;flex-direction:column;min-width:0;border-left:1px solid var(--border)}
 main{border-left:0}
 .ttabs{display:flex;align-items:flex-end;gap:2px;padding:.45rem .7rem 0;border-bottom:1px solid var(--border);overflow-x:auto;scrollbar-width:none;flex:none}
@@ -1192,7 +1198,8 @@ details.rules li{margin:.15rem 0}
     <button data-rail="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg><span>Library</span></button>
     <button data-rail="favorites"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3.5 2.6 5.3 5.9.9-4.25 4.1 1 5.8L12 16.9l-5.25 2.7 1-5.8L3.5 9.7l5.9-.9z"/></svg><span>Favorites</span></button>
     <button data-rail="recent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7.5V12l3 2"/><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4.5H8"/></svg><span>Recent</span></button>
-    <button data-rail="settings" class="rail-end"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></button>
+    <button type="button" id="railToggle" class="rail-end" aria-pressed="false" aria-controls="nav" title="Hide the tool list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/><path class="rt-chev" d="m15.5 10-2 2 2 2"/></svg><span>Hide list</span></button>
+    <button data-rail="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></button>
   </nav>
   <aside>
     <nav id="nav" aria-label="Tools"></nav>
@@ -12820,7 +12827,7 @@ const DG_EXAMPLES = {
 };
 const DG_EXNAMES = { flowchart:'Flowchart', sequence:'Sequence diagram', class:'Class diagram', state:'State diagram', er:'ER diagram', gantt:'Gantt chart', pie:'Pie chart', mindmap:'Mind map' };
 tool({
-  id:'diagram', name:'Diagrams (Mermaid)', group:'Code',
+  id:'diagram', name:'Diagram', group:'Code',
   blurb:'Type a flowchart, sequence diagram, class, state or ER diagram, Gantt chart, pie chart or mind map in Mermaid syntax and watch it draw as you type. Download SVG or PNG. Drawn right here, offline — no library download, nothing sent anywhere.',
   html: `
     <div class="row"><select id="dg-ex" style="width:auto" aria-label="Load an example"><option value="">Load an example…</option>${Object.keys(DG_EXAMPLES).map(k => `<option value="${k}">${DG_EXNAMES[k]}</option>`).join('')}</select>
@@ -22007,7 +22014,7 @@ const nav = $('#nav'), main = $('#main');
    is read once so an existing choice carries over. */
 const PREFS_KEY = 'pt-prefs';
 const PREF_DEFAULTS = { theme: 'system', accent: 'indigo', density: 'comfortable', text: 'm', tabs: true, remember: true, smartPaste: true,
-  blurbs: true, start: 'last', hidden: [], indent: '2', paper: 'A4', currency: 'USD' };
+  blurbs: true, sidebar: true, start: 'last', hidden: [], indent: '2', paper: 'A4', currency: 'USD' };
 const PREF_CHOICES = { theme: ['system', 'light', 'dark'], accent: ['indigo', 'teal', 'orange', 'pink', 'graphite'], density: ['comfortable', 'compact'],
   text: ['s', 'm', 'l'], start: ['last', 'home', 'pinned'], indent: ['2', '4', 'tab'], paper: ['A4', 'Letter', 'A5', 'Legal'] };
 /* Keep only known keys with values of the right shape, so an edited or old
@@ -22039,6 +22046,9 @@ function applyPrefs(){
   if (PREFS.density === 'compact') r.dataset.density = 'compact'; else delete r.dataset.density;
   if (PREFS.text === 'm') delete r.dataset.text; else r.dataset.text = PREFS.text;
   r.classList.toggle('no-blurbs', !PREFS.blurbs);
+  r.classList.toggle('nav-min', !PREFS.sidebar);
+  const rt = document.getElementById('railToggle');
+  if (rt){ rt.setAttribute('aria-pressed', String(!PREFS.sidebar)); rt.querySelector('span').textContent = PREFS.sidebar ? 'Hide list' : 'Show list'; rt.title = (PREFS.sidebar ? 'Hide' : 'Show') + ' the tool list'; }
 }
 SYS_DARK.addEventListener?.('change', () => { if (PREFS.theme === 'system') applyPrefs(); });
 applyPrefs();
@@ -22915,7 +22925,7 @@ pipeOv.addEventListener('click', e => { if (e.target === pipeOv) pipeClose(); })
 /* ═══════════════════════ app shell: rail, tabs, status bar, Settings ═══════════════════════ */
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const ALT = IS_MAC ? '⌥' : 'Alt+';
-const SHORT = { search: IS_MAC ? '⌘K' : 'Ctrl+K', settings: ALT + ',', close: ALT + 'W', jump: `${ALT}1 … ${ALT}9` };
+const SHORT = { search: IS_MAC ? '⌘K' : 'Ctrl+K', settings: ALT + ',', close: ALT + 'W', jump: `${ALT}1 … ${ALT}9`, sidebar: ALT + 'B' };
 const PAGES = new Set(['home', 'settings']);
 
 /* ── setPref: change one preference, save it, and update whatever shows it ── */
@@ -22984,10 +22994,17 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-rail]'); if (!b) return;
   const k = b.dataset.rail;
   if (PAGES.has(k)){ setNav(false); activate(k, true); return; }
+  if (!isPhone()){
+    // Like an editor's activity bar: the highlighted icon hides the list, any icon brings it back.
+    if (!PREFS.sidebar){ setPref('sidebar', true); }
+    else if (k === navMode && !PAGES.has(currentTool)){ setPref('sidebar', false); return; }
+  }
   navMode = k; buildNav(); syncRail();
   if (isPhone()) setNav(true); else nav.scrollTop = 0;
 });
 nav.addEventListener('click', e => { if (e.target.closest('[data-clear-recent]')){ saved.recent = []; persist(); buildNav(); syncHomeRecent(); } });
+
+$('#railToggle').addEventListener('click', () => setPref('sidebar', !PREFS.sidebar));
 
 /* ── status bar ── */
 function syncStatus(){ $('#st-save').textContent = PREFS.remember ? '✓ Inputs saved on this device' : 'Inputs are not saved'; }
@@ -23008,6 +23025,7 @@ document.addEventListener('keydown', e => {
   if (m && PREFS.tabs){ const id = saved.tabs[+m[1] - 1]; if (id){ e.preventDefault(); activate(id, true, true); } }
   else if (e.code === 'KeyW' && PREFS.tabs && saved.tabs.includes(currentTool)){ e.preventDefault(); closeTab(currentTool); }
   else if (e.code === 'Comma'){ e.preventDefault(); activate('settings', true); }
+  else if (e.code === 'KeyB' && !isPhone()){ e.preventDefault(); setPref('sidebar', !PREFS.sidebar); }
 });
 
 /* ── tool header actions: Copy link, Reset ── */
@@ -23063,6 +23081,7 @@ function settingsHtml(){
   <div>
   ${sec('general', 'General',
     sel('start', 'Start screen', 'What you see when you open powertoy', [['last', 'The tool I had open last'], ['home', 'Home'], ['pinned', 'My first favorite']]) +
+    sw('sidebar', 'Show the tool list', `The list beside the icons. Hide it for more room with ${SHORT.sidebar}, the Hide list button, or by clicking the highlighted icon`) +
     sw('tabs', 'Open tools in tabs', `Keep several tools open and switch with ${SHORT.jump}`) +
     sw('remember', 'Remember my inputs', 'Restore what you typed when you come back. Turning this off forgets what is saved.') +
     sw('smartPaste', 'Smart paste', 'Paste a JWT, timestamp, JSON or curl command outside a field and get offered the right tool') +
@@ -23078,7 +23097,7 @@ function settingsHtml(){
     sel('paper', 'Paper size', 'Starting page size in the PDF tools', PREF_CHOICES.paper.map(v => [v, v])) +
     sel('currency', 'Currency', 'Starting currency for invoices and documents', CURRENCIES.map(([c, s]) => [c, `${c} ${s.trim()}`])),
     'These set where a tool starts. A tool remembers what you change inside it.')}
-  ${sec('keys', 'Keyboard', [['Search tools and commands', `${SHORT.search} or /`], ['Open Settings', SHORT.settings], ['Switch to open tool 1–9', SHORT.jump], ['Close the current tool’s tab', SHORT.close], ['In search: send this output to a tool', '⇧ ↵'], ['Close a dialog or the sidebar', 'Esc']]
+  ${sec('keys', 'Keyboard', [['Search tools and commands', `${SHORT.search} or /`], ['Open Settings', SHORT.settings], ['Switch to open tool 1–9', SHORT.jump], ['Close the current tool’s tab', SHORT.close], ['Hide or show the tool list', SHORT.sidebar], ['In search: send this output to a tool', '⇧ ↵'], ['Close a dialog or the sidebar', 'Esc']]
     .map(([l, k]) => `<div class="keyrow">${l}<kbd>${esc(k)}</kbd></div>`).join(''))}
   ${sec('data', 'Data &amp; privacy', `<div class="set-meter"><div><i id="set-used-bar"></i></div><span id="set-used"></span></div>
     <div class="set-btns"><button type="button" class="ghost" id="set-export">Export settings</button><label class="check"><input type="checkbox" id="set-exp-inputs" data-nosave> include saved inputs</label>

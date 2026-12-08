@@ -17,7 +17,7 @@ app release and shows the current version. See [PACKAGING.md](PACKAGING.md).
 ## Quality
 
 - **`tests.html`** — integration suite: drives every tool in a live iframe with
-  known-answer vectors (416 tests across all 315 tools). Open it to see a pass/fail report.
+  known-answer vectors (417 tests across all 315 tools). Open it to see a pass/fail report.
 
 ## Tools
 
@@ -62,7 +62,7 @@ app release and shows the current version. See [PACKAGING.md](PACKAGING.md).
 | Code      | Commit message                      | `#commit`        |
 | Code      | GitHub URL parser                   | `#ghurl`         |
 | Code      | Regex escape                        | `#rxesc`         |
-| Code      | Diagrams (Mermaid)                  | `#diagram`       |
+| Code      | Diagram                             | `#diagram`       |
 | Code      | Web playground                      | `#playground`    |
 | Code      | Code to image                       | `#codeimg`       |
 | Code      | HTML → Markdown                     | `#htmlmd`        |
@@ -364,6 +364,8 @@ app release and shows the current version. See [PACKAGING.md](PACKAGING.md).
 - App shell: an icon rail (Home, Library, Favorites, Recent, Settings), tools that open as **tabs**
   (`⌥1`–`⌥9` / `Alt+1`–`Alt+9` to switch, `⌥W` / `Alt+W` to close), and a status bar. On a phone the
   rail becomes a bottom bar. Every tool header has ☆ Pin, **Copy link** and **Reset** (forget what you typed).
+- **Hide the tool list** for more room: the *Hide list* button on the rail, `⌥B` / `Alt+B`, clicking the
+  highlighted rail icon, or Settings → Show the tool list. Any rail icon brings it back.
 - **Settings** (`⌥,` / `Alt+,`, or the rail): start screen, tabs on/off, remember inputs, smart paste,
   tool descriptions, theme (system/light/dark), accent colour, density, text size, which groups the
   library shows, and starting JSON indent, PDF paper size and currency. Export/import settings as JSON
