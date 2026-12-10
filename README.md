@@ -1,6 +1,6 @@
 # powertoy — developer utilities
 
-A single-file webapp with 315 everyday utilities for developers and power users.
+A single-file webapp with 320 everyday utilities for developers and power users.
 Works offline from a plain `file://` open — no build, no install, no server.
 
 ## Run it
@@ -17,7 +17,7 @@ app release and shows the current version. See [PACKAGING.md](PACKAGING.md).
 ## Quality
 
 - **`tests.html`** — integration suite: drives every tool in a live iframe with
-  known-answer vectors (417 tests across all 315 tools). Open it to see a pass/fail report.
+  known-answer vectors (424 tests across all 320 tools). Open it to see a pass/fail report.
 
 ## Tools
 
@@ -88,10 +88,12 @@ app release and shows the current version. See [PACKAGING.md](PACKAGING.md).
 | Convert   | Image sharpen                       | `#sharpen`       |
 | Convert   | Extract subject                     | `#cutout`        |
 | Convert   | Scribble colorize                   | `#colorize`      |
+| Data      | Chart maker                         | `#chart`         |
 | Data      | CSV cleaner & editor                | `#csvstudio`     |
 | Data      | CSV validator, profile & chart      | `#csvprofile`    |
 | Data      | Merge & join CSV files              | `#csvjoin`       |
 | Data      | Split a CSV file                    | `#csvsplit`      |
+| Data      | Excel to CSV & JSON                 | `#xlsx`          |
 | Data      | JSON tree viewer                    | `#jsontree`      |
 | Data      | Table formatter                     | `#tablefmt`      |
 | Design    | Border radius                       | `#radius`        |
@@ -220,6 +222,7 @@ app release and shows the current version. See [PACKAGING.md](PACKAGING.md).
 | Crypto    | PEM ↔ DER                           | `#pemder`        |
 | Crypto    | Key pair generator                  | `#keygen`        |
 | Crypto    | CRC32 / Adler32                     | `#crc`           |
+| Crypto    | Bcrypt hash & check                 | `#bcrypt`        |
 | Crypto    | HMAC                                | `#hmac`          |
 | Crypto    | JWT signer                          | `#jwtsign`       |
 | Crypto    | ID decoder                          | `#iddecode`      |
@@ -246,6 +249,7 @@ app release and shows the current version. See [PACKAGING.md](PACKAGING.md).
 | PDF       | PDF header, footer & Bates numbers  | `#pdfstamp`      |
 | PDF       | PDF inspector                       | `#pdfinspect`    |
 | PDF       | Extract images from PDF             | `#pdfimages`     |
+| PDF       | PDF to images                       | `#pdf2img`       |
 | PDF       | PDF to text                         | `#pdftext`       |
 | PDF       | Remove blank pages from PDF         | `#pdfblank`      |
 | PDF       | Password-protect PDF                | `#pdfprotect`    |
@@ -301,6 +305,7 @@ app release and shows the current version. See [PACKAGING.md](PACKAGING.md).
 | Text      | JSON → types                        | `#j2t`           |
 | Text      | JSON query                          | `#jsonquery`     |
 | Text      | Markdown preview                    | `#md`            |
+| Text      | Word to Markdown & text             | `#docx`          |
 | Text      | Mock data                           | `#mock`          |
 | Text      | Whitespace inspector                | `#ws`            |
 | Text      | Slugify                             | `#slug`          |

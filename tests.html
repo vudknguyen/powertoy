@@ -1526,6 +1526,76 @@ t('PDF attachments are listed from the EmbeddedFiles tree', async () => {
   const doc = await W().pdfLoad(Uint8Array.from(pdf, c => c.charCodeAt(0))), at = W().pdfAttachments(doc); eq(at.length, 1); eq(at[0].name, 'a.txt'); eq(at[0].desc, 'note'); eq(new TextDecoder().decode(await W().pdfDecode(at[0].st)), body);
 });
 
+/* ---------- PDF to images, Excel, Word, charts, bcrypt ---------- */
+const mkPdf = (content, { box = '0 0 200 100', rot = 0, res = '' } = {}) => `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[${box}]${rot ? '/Rotate ' + rot : ''}/Resources<</Font<</F1<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>${res}>>/Contents 4 0 R>>endobj\n4 0 obj<</Length ${content.length}>>stream\n${content}\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF`;
+const pdfPx = async (src, opts) => { const w = W(), doc = await w.pdfLoad(Uint8Array.from(src, c => c.charCodeAt(0) & 255)), c = await w.pdfRenderPage(doc, doc.pages[0], opts), d = c.getContext('2d');
+  return { c, at: (x, y) => [...d.getImageData(x, y, 1, 1).data].slice(0, 3), dark: (x0, y0, x1, y1) => { const im = d.getImageData(x0, y0, x1 - x0, y1 - y0).data; let n = 0; for (let i = 0; i < im.length; i += 4) if (im[i] + im[i + 1] + im[i + 2] < 300) n++; return n; } }; };
+const near = (got, want, tol = 40) => assert(got.every((v, i) => Math.abs(v - want[i]) <= tol), `expected ~${want} got ${got}`);
+t('PDF to images: fills, strokes, clipping, inline images, text and rotation land on the right pixels', async () => {
+  const img = 'BI /W 2 /H 1 /BPC 8 /CS /RGB ID \xff\x00\xff\x00\xff\xff EI';
+  const src = mkPdf(`1 0 0 rg 10 10 50 30 re f 0 0 1 RG 4 w 100 50 m 190 50 l S q 150 10 40 20 re W n 0 1 0 rg 0 0 200 100 re f Q q 20 0 0 10 10 60 cm ${img} Q BT /F1 20 Tf 120 70 Td (Hi) Tj ET`);
+  const r = await pdfPx(src); eq(`${r.c.width}x${r.c.height}`, '200x100');
+  near(r.at(35, 75), [255, 0, 0]); near(r.at(145, 50), [0, 0, 255]); near(r.at(170, 80), [0, 255, 0]); near(r.at(120, 80), [255, 255, 255]);
+  near(r.at(14, 35), [255, 0, 255]); near(r.at(25, 35), [0, 255, 255]); assert(r.dark(118, 8, 150, 32) > 20, 'text drawn'); eq(r.dark(0, 0, 8, 8), 0);
+  const big = await pdfPx(src, { scale: 2 }); eq(`${big.c.width}x${big.c.height}`, '400x200'); near(big.at(70, 150), [255, 0, 0]);
+  const rot = await pdfPx(mkPdf('1 0 0 rg 0 0 50 100 re f', { rot: 90 })); eq(`${rot.c.width}x${rot.c.height}`, '100x200'); near(rot.at(50, 20), [255, 0, 0]); near(rot.at(50, 150), [255, 255, 255]);
+  // dashes and transparency
+  const tr = await pdfPx(mkPdf('/A gs 0 0 1 rg 0 0 100 100 re f', { res: '/ExtGState<</A<</ca 0.5>>>>' })); near(tr.at(50, 50), [128, 128, 255], 12);
+});
+t('PDF to images: shadings, functions and colour spaces', async () => {
+  const sh = '/Shading<</S<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 200 0]/Function<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[0 0 1]/N 1>>/Extend[true true]>>>>';
+  const r = await pdfPx(mkPdf('/S sh', { res: sh })); near(r.at(2, 50), [255, 0, 0], 20); near(r.at(197, 50), [0, 0, 255], 20); near(r.at(100, 50), [128, 0, 128], 25);
+  const cs = await pdfPx(mkPdf('/Sp cs 1 sc 0 0 100 100 re f 0 0 0 1 k 100 0 100 100 re f', { res: '/ColorSpace<</Sp[/Separation/Spot/DeviceCMYK<</FunctionType 2/Domain[0 1]/C0[0 0 0 0]/C1[0 1 1 0]/N 1>>]>>' }));
+  near(cs.at(50, 50), [255, 0, 0]); near(cs.at(150, 50), [0, 0, 0]);
+  const ps = W().pdfPsFn(new TextEncoder().encode('{ 2 mul dup 1 gt { pop 1 } if }'), 1); eq(ps([.3]).join(), '0.6'); eq(ps([.8]).join(), '1');
+  eq(W().pdfPsFn(new TextEncoder().encode('{ 1 index 1 index add 3 1 roll exch }'), 3)([2, 5]).join(), '7,5,2');
+});
+t('PDF to images: the tool previews the sample and reports pixel sizes', async () => {
+  await go('pdf2img'); for (let i = 0; i < 60 && !$('#p2i-grid img')?.src; i++) await wait(50);
+  assert($('#p2i-grid img').src.startsWith('data:image/png'), 'thumbnail'); inc(txt('#p2i-info'), '1240×1754'); for (let i = 0; i < 40 && $('#p2i-big').hidden; i++) await wait(50); assert(!$('#p2i-big').hidden && $('#p2i-bc').width > 300, 'big preview');
+  set('#p2i-dpi', '300'); $('#p2i-dpi').dispatchEvent(new Event('change')); inc(txt('#p2i-info'), '2480×3508');
+  set('#p2i-pages', '2'); $('#p2i-pages').dispatchEvent(new Event('change')); await wait(30); inc(txt('#p2i-err'), 'outside');
+  set('#p2i-pages', ''); $('#p2i-pages').dispatchEvent(new Event('change'));
+});
+t('Excel: reads shared and inline strings, dates, formulas, booleans and sheets', async () => {
+  const b = await W().eval(`(async () => { const D = new Date(Date.UTC(2026, 1, 3)); return xlsxRead(await xlsxBuild([{ name: 'One', rows: [['A', 'B & <c>'], [D, 0.1], [true, { f: 'B2*3', v: 0.30000000000000004 }], [null, 'x\\n"y"']] }, { name: 'Empty', rows: [] }])); })()`);
+  eq(b.sheets.length, 2); eq(b.sheets[0].name, 'One'); eq(JSON.stringify(b.sheets[0].rows), JSON.stringify([['A', 'B & <c>'], ['2026-02-03', '0.1'], ['TRUE', '0.3'], ['', 'x\n"y"']])); eq(b.sheets[1].rows.length, 0);
+  eq(W().eval('xlDate(45000.5, false)'), '2023-03-15 12:00'); eq(W().eval('xlDate(0.25, false)'), '06:00'); eq(W().eval('xlDate(1, true)'), '1904-01-02');
+  assert(W().eval('xlIsDateFmt("yyyy-mm-dd") && !xlIsDateFmt("0.00") && !xlIsDateFmt("General") && !xlIsDateFmt("\\"days\\" 0")'), 'date formats'); eq(W().eval('xlColName(0)+xlColName(25)+xlColName(26)+xlColName(701)'), 'AZAAZZ');
+  let err = ''; try { await W().xlsxRead(new Uint8Array([0xD0, 0xCF, 0x11, 0xE0, 0, 0, 0, 0])); } catch (e){ err = e.message; } inc(err, '.xls');
+  await go('xlsx'); for (let i = 0; i < 40 && !$('#xl-view table'); i++) await wait(50); inc(txt('#xl-info'), '7 rows × 6 columns'); inc(txt('#xl-view'), '2026-01-05'); inc(txt('#xl-view'), '199.75');
+  set('#xl-sheet', '1'); $('#xl-sheet').dispatchEvent(new Event('change')); inc(txt('#xl-view'), 'Support "tier 2"'); inc(txt('#xl-view'), '2023-04-03');
+});
+t('Word: headings, nested lists, links, tables and escaping', async () => {
+  const r = await W().eval(`(async () => { const d = await docxRead(await docxSample()); return { md: docxToMd(d), txt: docxToText(d), html: docxToHtml(d) }; })()`);
+  inc(r.md, '# Team handbook\n'); inc(r.md, '\n## Your first week\n'); inc(r.md, '2. Meet your buddy\n   1. coffee is on us\n3. Read the [engineering guide](https://example.com/guide)'); inc(r.md, '| Topic | Person | Channel |'); inc(r.md, '> The best time'); inc(r.md, '**sample document**'); inc(r.md, '`.docx`');
+  inc(r.txt, '• Ask early, ask often'); assert(!r.txt.includes('**'), 'plain text has no markup'); inc(r.html, '<ol><li>Set up your laptop and accounts</li><li>Meet your buddy\n<ol><li>coffee is on us</li></ol></li>');
+  const x = await W().eval(`(async () => { const d = await docxRead(await docxBuild([{ runs: ['<script>alert(1)<\\/script> a*b_c'] }, { runs: [{ t: 'bad', href: 'javascript:alert(1)' }] }])); return { md: docxToMd(d), html: docxToHtml(d) }; })()`);
+  assert(!x.html.includes('<script>') && x.html.includes('&lt;script&gt;'), 'escaped'); assert(!x.html.includes('javascript:'), 'unsafe link dropped'); inc(x.md, 'a\\*b\\_c');
+  await go('docx'); for (let i = 0; i < 40 && !val('#dx-out'); i++) await wait(50); inc(val('#dx-out'), '# Team handbook'); inc(txt('#dx-info'), '1 table');
+  $('#dx-fmt button[data-v="html"]').click(); inc(val('#dx-out'), '<h1>Team handbook</h1>'); assert($('#dx-prev h2'), 'preview rendered');
+});
+t('Chart maker: parsing, ticks, every type renders, palette order and caps', async () => {
+  const p = W().chartParse('Item;Cost\nA;"1,200"\nB;$3.50\nC;(20)\nD;'); eq(JSON.stringify(p.values), '[[1200],[3.5],[-20],[null]]'); eq(W().chartParse('a\tb\tc\nx\t1\t2').series.join(), 'b,c');
+  eq(W().chartTicks(0, 6200).join(), '0,2000,4000,6000,8000'); eq(W().chartTicks(-40, 120).join(), '-50,0,50,100,150');
+  const r = W().eval(`(() => { const D = chartParse(CHART_SAMPLE); return ['bar','hbar','line','area','pie','donut','scatter'].map(type => { const s = chartSvg(D, { type, stacked: true, values: true, title: 'T <b>' }).svg, d = new DOMParser().parseFromString(s, 'image/svg+xml'); return [!d.querySelector('parsererror'), d.querySelectorAll('[data-tip]').length, s.includes('T &lt;b&gt;')].join(); }); })()`);
+  eq(r.join(' '), 'true,18,true true,18,true true,18,true true,18,true true,6,true true,6,true true,0,true');
+  const order = W().eval(`chartSvg(chartParse('k,a,b,c\\nx,1,2,3'), { type: 'bar' }).svg.match(/<path[^>]*fill="(#[0-9a-f]+)"/g).map(m => m.slice(-8, -1)).join()`); eq(order, '#257de0,#f47230,#00b894');
+  const many = W().eval(`chartSvg(chartParse('k,' + Array.from({length: 10}, (_, i) => 's' + i).join() + '\\nx,' + Array(10).fill(1).join()), { type: 'bar' }).notes.join()`); inc(many, 'first 8');
+  const sc = W().eval(`chartSvg(chartParse('x,a,b,c,d\\n1,1,2,3,4\\n2,2,3,4,5'), { type: 'scatter' })`); inc(sc.notes.join(), 'at most 3'); eq((sc.svg.match(/<circle/g) || []).length, 6);
+  const pie = W().eval(`chartSvg(chartParse('k,v\\nA,50\\nB,30\\nC,10\\nD,1\\nE,1\\nF,1'), { type: 'pie' }).svg`); inc(pie, 'Other (3)'); inc(pie, 'A · 54%');
+  await go('chart'); await wait(50); assert($('#cht-out svg'), 'chart drawn'); $('#cht-type button[data-v="line"]').click(); assert($('#cht-out svg path[stroke-width="2"]'), 'line drawn'); assert($('#cht-stack').closest('label').hidden, 'no stacking for lines');
+});
+t('bcrypt: matches reference hashes, checks, and round-trips', async () => {
+  const w = W(); eq(w.eval('bfInit().P[0].toString(16) + bfInit().S[1023].toString(16)'), '243f6a883ac372e6');
+  for (const [pw, h] of [['', '$2a$06$DCq7YPn5Rq63x1Lad4cll.TV4S6ytwfsfvkgY8jIucDrjc8deX1s.'], ['abc', '$2a$06$If6bvum7DFjUnE9p2uDeDu0YHzrHM6tf.iqN8.yx.jNN1ILEf7h0i'], ['abcdefghijklmnopqrstuvwxyz', '$2a$06$.rCVZVOThsIa97pEDOxvGuRRgzG64bvtJ0938xuqzv18d3ZpQhstC']])
+    assert((await w.bcryptCheck(pw, h)).ok, `vector ${JSON.stringify(pw)}`);
+  const h = await w.bcryptHash('pässwörd', { cost: 5 }); assert(/^\$2b\$05\$[./A-Za-z0-9]{53}$/.test(h), h); assert((await w.bcryptCheck('pässwörd', h)).ok, 'round trip'); assert(!(await w.bcryptCheck('passwörd', h)).ok, 'wrong password');
+  let err = ''; try { w.bcryptParse('$2b$10$short'); } catch (e){ err = e.message; } inc(err, 'isn’t a bcrypt hash');
+  await go('bcrypt'); for (let i = 0; i < 80 && !txt('#bc-res'); i++) await wait(50); for (let i = 0; i < 80 && /checking/.test(txt('#bc-res')); i++) await wait(50); inc(txt('#bc-res'), 'Match');
+  set('#bc-pw', 'x'.repeat(80)); $('#bc-pw').dispatchEvent(new Event('input')); assert(!$('#bc-long').hidden, '72-byte note');
+});
+
 /* ---------- media batch 2 ---------- */
 t('time-stretch keeps pitch; pitch shift keeps length', async () => {
   const sr = 22050, n = sr, c = new Float32Array(n); for (let i = 0; i < n; i++) c[i] = .5 * Math.sin(2 * Math.PI * 440 * i / sr);
