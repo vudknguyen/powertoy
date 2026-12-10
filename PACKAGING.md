@@ -211,7 +211,7 @@ new worker and reinstall.
 ## Testing
 
 - `tests.html` — open in a browser (or serve + visit). Drives every tool in a live iframe
-  with known-answer vectors and prints a pass/fail report. 417 tests across 315 tools.
+  with known-answer vectors and prints a pass/fail report. 424 tests across 320 tools.
 
 ```bash
 python3 -m http.server 8000 & open http://localhost:8000/tests.html
